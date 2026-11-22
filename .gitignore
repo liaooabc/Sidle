@@ -1,0 +1,5 @@
+build/
+dist/
+.attic/
+*.bak
+.DS_Store

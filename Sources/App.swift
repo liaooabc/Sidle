@@ -1,0 +1,193 @@
+import AppKit
+import SwiftUI
+
+/// 手写入口而不是 `SwiftUI.App`：这个 app 是 accessory（无 Dock 图标），
+/// SwiftUI 的 `Settings` scene 会往菜单栏塞一个「设置…」，点开却是一张空窗口；
+/// 菜单栏、⌘, 这些自己管反而更可控。
+@main
+enum OrbitApp {
+    private static var delegate: AppDelegate?
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        Self.delegate = delegate
+        app.delegate = delegate
+        app.run()
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+
+    private let controller = RingController()
+    private let store = SettingsStore()
+    private lazy var settingsWindow = SettingsWindowController(store: store, controller: controller)
+    private var statusItem: NSStatusItem?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.hushixiong.Orbit"
+        if NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).count > 1 {
+            NSApp.terminate(nil)
+            return
+        }
+
+        restorePreferences()
+
+        // 调试钩子：环境变量 / 启动参数覆盖吸附位置与尺寸，方便截图验版面。
+        let env = ProcessInfo.processInfo.environment
+        let args = ProcessInfo.processInfo.arguments
+        if let raw = env["ORBIT_ANCHOR"] ?? argValue("--anchor", in: args),
+           let value = Anchor(rawValue: raw) {
+            controller.anchor = value
+        }
+        if let raw = env["ORBIT_SIZE"] {
+            controller.metrics = RingMetrics.preset(raw)
+        }
+
+        store.bind(controller)
+        // 空页提示的「去设置添加 app」：打开设置并直接落到「面板」页。
+        controller.onOpenSettings = { [weak self] in self?.openSettingsPanels() }
+        installMainMenu()
+        controller.start()
+        installStatusItem()
+
+        if env["ORBIT_DEMO"] != nil || args.contains("--demo") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.controller.presentForPreview()
+            }
+        }
+        if args.contains("--settings") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.openSettings()
+            }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// 从 `--anchor=leftCenter` 这种参数里取值。
+    private func argValue(_ name: String, in args: [String]) -> String? {
+        for arg in args where arg.hasPrefix(name + "=") {
+            return String(arg.dropFirst(name.count + 1))
+        }
+        return nil
+    }
+
+    // MARK: 偏好
+
+    private func restorePreferences() {
+        let defaults = UserDefaults.standard
+        if let raw = defaults.string(forKey: PrefKey.anchor),
+           let value = Anchor(rawValue: raw),
+           Anchor.sideAnchors.contains(value) {
+            controller.anchor = value
+        }
+        controller.metrics = RingMetrics.preset(defaults.string(forKey: PrefKey.size) ?? "medium")
+        let dwell = defaults.double(forKey: PrefKey.dwell)
+        controller.dwell = dwell > 0 ? dwell : 0.14
+        // 滚动音效：bool(forKey:) 没存过返回 false，用 object 判空区分「没设过」。
+        if defaults.object(forKey: PrefKey.soundEnabled) != nil {
+            controller.soundEnabled = defaults.bool(forKey: PrefKey.soundEnabled)
+        }
+        let vol = defaults.float(forKey: PrefKey.soundVolume)
+        controller.soundVolume = vol > 0 ? vol : 0.5
+    }
+
+    // MARK: 菜单栏
+
+    private func installStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = item.button {
+            button.image = NSImage(systemSymbolName: "circle.hexagongrid",
+                                   accessibilityDescription: "Sidle")
+            button.image?.isTemplate = true
+        }
+
+        let menu = NSMenu()
+        let settings = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        menu.addItem(settings)
+
+        let preview = NSMenuItem(title: "预览一次", action: #selector(preview), keyEquivalent: "")
+        preview.target = self
+        menu.addItem(preview)
+
+        let rescan = NSMenuItem(title: "重新扫描应用", action: #selector(rescan), keyEquivalent: "")
+        rescan.target = self
+        menu.addItem(rescan)
+
+        menu.addItem(.separator())
+
+        let quit = NSMenuItem(title: "退出 Sidle", action: #selector(quit), keyEquivalent: "q")
+        quit.target = self
+        menu.addItem(quit)
+
+        item.menu = menu
+        statusItem = item
+    }
+
+    private func installMainMenu() {
+        let main = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu(title: "Sidle")
+        appMenu.addItem(withTitle: "关于 Sidle",
+                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+                        keyEquivalent: "")
+        let settings = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        appMenu.addItem(settings)
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "隐藏 Sidle", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "退出 Sidle", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        main.addItem(editItem)
+
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "窗口")
+        windowMenu.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: "最小化",
+                           action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowItem.submenu = windowMenu
+        main.addItem(windowItem)
+
+        NSApp.mainMenu = main
+        NSApp.windowsMenu = windowMenu
+    }
+
+    // MARK: 动作
+
+    @objc private func openSettings() {
+        settingsWindow.show()
+    }
+
+    /// 空页提示按钮用：打开设置并定位到「面板」页，方便直接勾选 app。
+    private func openSettingsPanels() {
+        settingsWindow.show(section: .panels)
+    }
+
+    @objc private func preview() {
+        controller.flashPreview()
+    }
+
+    @objc private func rescan() {
+        controller.reloadApps(force: true)
+        store.refreshCount()
+    }
+
+    @objc private func quit() {
+        NSApp.terminate(nil)
+    }
+}

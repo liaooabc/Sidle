@@ -1,0 +1,855 @@
+import AppKit
+import SwiftUI
+
+/// 承载拨盘的窗口：无边框、半透明、点它不激活 App。
+final class RingPanel: NativeGlassPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// 拦截滚轮 / 拖动 / 按键的宿主视图。
+final class RingHostingView<Content: View>: NSHostingView<Content> {
+    var onScroll: ((NSEvent) -> Void)?
+    var onDrag: ((CGFloat) -> Void)?
+
+    override var acceptsFirstResponder: Bool { true }
+
+    /// SwiftUI 判空时的兜底命中区域（视图坐标，y 向下）。
+    /// 只覆盖刻度带那一段弧；弧线以外的透明区仍然返回 nil，点击穿到桌面。
+    var fallbackHitTest: ((CGPoint) -> Bool)?
+
+    /// 兜住「空白处收不到事件」的坑。
+    ///
+    /// SwiftUI 只给真正画了东西的地方做命中测试，纯透明区域（刻度带、药丸之间的缝）
+    /// 会返回 nil。窗口拿不到视图，滚轮事件就被直接丢掉 —— 表现就是「有时候滚着
+    /// 滚着卡住」。这里在 SwiftUI 判定「没有命中」时，只对弧带范围兜底返回自己；
+    /// 面板四角的透明区不再吃点击，仍然能点到桌面上。
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let hit = super.hitTest(point) { return hit }
+        // hitTest 传入的 point 已经是「self 本地坐标」（Apple API 约定），
+        // super.hitTest 也是直接用它。这里绝不能 convert(from: superview)——
+        // 那会把同一个点再转一次，flipped 不一致时 y 被翻掉，刻度条那侧整片判定
+        // 落空、滚轮穿透到桌面（只有压在药丸按钮上时走 super 才滚得动）。
+        guard bounds.contains(point) else { return nil }
+        let y = isFlipped ? point.y : bounds.height - point.y
+        guard fallbackHitTest?(CGPoint(x: point.x, y: y)) ?? false else { return nil }
+        return self
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        onScroll?(event)
+    }
+
+    private var lastPoint: NSPoint?
+
+    override func mouseDown(with event: NSEvent) {
+        lastPoint = event.locationInWindow
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let last = lastPoint else { return }
+        onDrag?(event.locationInWindow.y - last.y)
+        lastPoint = event.locationInWindow
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        lastPoint = nil
+        super.mouseUp(with: event)
+    }
+}
+
+/// 拨盘的全部生命周期：指针监听 → 触发展开 → 旋转 → 启动 → 收起。
+final class RingController {
+
+    var anchor: Anchor = .leftCenter { didSet { if anchor != oldValue { hide() } } }
+    var metrics: RingMetrics = .medium
+    var dwell: TimeInterval = 0.14
+    /// 空状态提示里「去设置添加」用；由 AppDelegate 注入，避免在控制器里抓 AppKit 全局。
+    var onOpenSettings: (() -> Void)?
+
+    /// 扫描结果（「全部」页就是它）。
+    let catalog = AppCatalog()
+    /// 用户排的页。
+    let panels = PanelStore()
+    /// 「最近使用」页的数据源：监听 app 激活，记录时间和次数。
+    let recents = RecentStore()
+    /// 当前页 + 切页过渡量，喂给 RingView。
+    private let page = PageState()
+    /// 当前页真正在滚的那串 app。
+    private var pageItems: [RingItem] = []
+    private var pageIndex = 0
+
+    /// 上次展开的位置：记页 id + 页内序号。用 id 不用序号——设置里能增删/重排页，
+    /// 序号会错位；id 才认得出是哪一页。只存起来，读写靠 UserDefaults。
+    private enum LastSpot {
+        static let panelID = "orbit.lastPanelID"
+        static let cursor = "orbit.lastCursor"
+    }
+
+    private let wheel = Wheel()
+    private var panel: RingPanel?
+    private var pollTimer: Timer?
+    private var frameTimer: Timer?
+    private var scrollMonitor: Any?
+    /// 全局滚轮兜底：本地监听只能拿到「发给本 App」的事件。鼠标压在刻度条那侧时，
+    /// 窗口偶尔判不命中，事件被系统派给桌面/别的 App，本地监听收不到 → 滚不动。
+    /// 全局监听拿得到所有 App 的滚轮，用屏幕坐标过滤到面板窗口内即可补齐。
+    /// 两者互斥（发给本 App 的不会进全局监听），不会重复计数。
+    private var globalScrollMonitor: Any?
+    private var lastMonitored: NSEvent?
+    private var candidate: (Anchor, Date)?
+    private var armed = true
+    private var hideWork: DispatchWorkItem?
+    private var lastScan = Date.distantPast
+    /// 最近一次「竖向滚 app」的时刻：滚动条停手 0.8 秒后淡出。
+    private var lastAppScroll = Date.distantPast
+    /// 调试钩子 ORBIT_BAR=1：滚动条常亮，截图验证用，正式使用不受影响。
+    private var barPinned = false
+
+    // 滚动音效：跨过一颗 app 播一次系统自带的 Pop。
+    /// 上一次发声时对准的格子；切页/重摆时同步它，避免 cur 被重置时误响一声。
+    private var lastTickIndex = 0
+    private var lastTickTime = Date.distantPast
+    /// 滚动音效开关与音量，由设置面板写入；默认开、音量 0.5。
+    var soundEnabled = true
+    var soundVolume: Float = 0.5
+    /// 拨盘外观（玻璃背景开关）。ObservableObject：设置面板直接改它，拨盘即时重绘。
+    let dialAppearance = DialAppearance()
+    /// 系统音效，复用一个实例；播前 stop 才能连续触发。
+    private lazy var tickSound: NSSound? = {
+        NSSound(contentsOfFile: "/System/Library/Sounds/Pop.aiff", byReference: true)
+    }()
+
+    // 横向切页的手势账本。
+    /// 翻一页需要的横向位移。26pt 大约是一根手指在触控板上轻扫一下的距离。
+    private let pageStep: CGFloat = 26
+    /// 当前手势里累积的横向位移，够一个 `pageStep` 就翻一页，翻完清零。
+    private var pageAccum: CGFloat = 0
+    /// 上一次翻页的时刻。触控板一次横扫能发几十个事件，靠它限速，
+    /// 否则高速滑动会 0.1 秒内连跳好几页。
+    private var lastFlip = Date.distantPast
+
+    // 边界「下拉刷新式续翻」：最近一次有位移的滚动输入时刻。
+    // 鼠标滚轮没有 phase，靠它判断「停手了」；触控板走 .ended/.cancelled。
+    private var lastEdgeInput = Date.distantPast
+    /// 最近一次边界拉伸是不是触控板（phase 非空）。帧定时器只对鼠标做停手兜底：
+    /// 触控板手指停住还没抬时绝不能翻页，必须等 .ended。
+    private var lastEdgeHadPhase = false
+
+    // MARK: 启动
+
+    func start() {
+        reloadApps(force: true)
+        recents.start()
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            self?.poll()
+        }
+        timer.tolerance = 0.008
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
+    }
+
+    func reloadApps(force: Bool = false) {
+        guard force || Date().timeIntervalSince(lastScan) > 30 else { return }
+        lastScan = Date()
+        let scanned = Catalog.scan()
+        if !scanned.isEmpty { catalog.update(scanned) }
+    }
+
+    // MARK: 指针轮询
+
+    private func poll() {
+        if previewMode { return }
+        let point = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
+        else { return }
+        let zone = anchor.hotZone(in: screen.frame)
+
+        if let panel {
+            // 从设置面板点「预览」时，指针本来就是离开面板的，不能让它 0.26s 后收起来。
+            if previewUntil != nil || panel.frame.insetBy(dx: -24, dy: -24).contains(point) {
+                cancelHide()
+            } else {
+                scheduleHide()
+            }
+            if !zone.contains(point) { armed = true }
+            return
+        }
+
+        guard armed else {
+            if !zone.contains(point) { armed = true }
+            return
+        }
+
+        guard zone.contains(point) else {
+            candidate = nil
+            return
+        }
+
+        if let current = candidate, current.0 == anchor {
+            if Date().timeIntervalSince(current.1) >= dwell {
+                candidate = nil
+                show(on: screen)
+            }
+        } else {
+            candidate = (anchor, Date())
+        }
+    }
+
+    /// 调试用：直接展开，不需要指针进热区，也不自动收起。
+    private var previewMode = false
+    /// 非 nil 时面板强制常开（设置面板里点「预览」后的几秒）。
+    private var previewUntil: Date?
+
+    func presentForPreview() {
+        previewMode = true
+        guard let screen = NSScreen.main else { return }
+        show(on: screen)
+    }
+
+    // MARK: 展开 / 收起
+
+    private func show(on screen: NSScreen) {
+        reloadApps()
+        // 没有一页也要弹：空状态由视图层画一句「去设置里添加页面」的提示。
+        // 只有连一个 app 都扫不到时才不弹（那种情况弹出来也是空壳）。
+        guard !catalog.all.isEmpty else { return }
+
+        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
+        let frame = layout.frame(on: screen.frame, anchor: anchor)
+
+        // 回到上次那页、那颗：翻到哪就记到哪，下次展开接着用。
+        // 页被删了就退回第一页；页内序号超范围（设里改过 app）就夹回末尾。
+        let defaults = UserDefaults.standard
+        let savedID = defaults.string(forKey: LastSpot.panelID)
+        let savedCursor = defaults.integer(forKey: LastSpot.cursor)
+        let savedIndex = savedID.flatMap { id in panels.panels.firstIndex(where: { $0.id == id }) }
+        pageIndex = min(max(savedIndex ?? 0, 0), max(panels.panels.count - 1, 0))
+        pageItems = pageItemsFor(pageIndex)
+        wheel.reset(count: pageItems.count)
+        if !pageItems.isEmpty {
+            wheel.seed(CGFloat(min(max(savedCursor, 0), pageItems.count - 1)))
+        }
+        // 调试钩子：ORBIT_AT=0 直接摆到第一个、=999 摆到最后，截图验版面用。
+        if let raw = ProcessInfo.processInfo.environment["ORBIT_AT"], let value = Double(raw) {
+            wheel.seed(CGFloat(value))
+        }
+        resyncTick()
+        wheel.appeared = false
+        // 每次展开都是「没在滚」的状态：位置条先藏着，滚一下才淡入。
+        wheel.barVisible = false
+        lastAppScroll = .distantPast
+        lastEdgeInput = .distantPast
+        lastEdgeHadPhase = false
+        wheel.releasePull()
+        clearPullHint()
+        barPinned = ProcessInfo.processInfo.environment["ORBIT_BAR"] == "1"
+        if barPinned { wheel.barVisible = true }
+
+        page.items = pageItems
+        page.index = pageIndex
+        page.total = panels.panels.count
+        page.isRecent = panels.panels.indices.contains(pageIndex)
+            && panels.panels[pageIndex].isRecent
+        page.opacity = 1
+        page.shift = 0
+        Debug.log("show pages=\(panels.panels.map { $0.name }) index=\(pageIndex) "
+                  + "items=\(pageItems.count) first=\(pageItems.first?.name ?? "-")")
+
+        let hosting = RingHostingView(rootView: RingRoot(wheel: wheel,
+                                                         page: page,
+                                                         catalog: catalog,
+                                                         dialAppearance: dialAppearance,
+                                                         metrics: metrics,
+                                                         layout: layout,
+                                                         onLaunch: { [weak self] item in
+                                                             self?.launch(item)
+                                                         },
+                                                         onPickPage: { [weak self] index in
+                                                             self?.pickPage(index)
+                                                         },
+                                                         onOpenSettings: { [weak self] in
+                                                             self?.onOpenSettings?()
+                                                         }))
+        // 兜底命中区对齐「整片面板背景」：半径从「刻度内侧」一直铺到「药丸末端」
+        // （和 RingView.panelBackdrop 同范围），角度在可见扇区内。
+        // 小夭要的是「刻度条往屏幕内到 app 那一整片都能滚」，不能只有药丸那一条
+        // 细底衬能滚——看得到玻璃背景的地方就该能滚。药丸自身仍走 super 命中。
+        let bandIn = metrics.tickRadius - 60
+        let bandOut = metrics.arcRadius + metrics.chipWidth + metrics.cardPadding
+        let bandHalfAngle = metrics.tickSpan + 0.03
+        hosting.fallbackHitTest = { [layout] point in
+            let dx = point.x - layout.center.x
+            let dy = point.y - layout.center.y
+            let radius = sqrt(dx * dx + dy * dy)
+            guard radius >= bandIn, radius <= bandOut else { return false }
+            var delta = atan2(dy, dx) - layout.angle
+            while delta > .pi { delta -= 2 * .pi }
+            while delta < -.pi { delta += 2 * .pi }
+            return abs(delta) <= bandHalfAngle
+        }
+        // 滚动按 Apple 的列表来：手指走「一颗药丸的弧长」（≈46pt）就翻一颗，1:1。
+        // 事件只累积 target，真正的推进在帧定时器里做（见 startFrameTimer）。
+        hosting.onScroll = { [weak self] event in
+            self?.applyScroll(event)
+        }
+        hosting.onDrag = { [weak self] delta in
+            guard let self else { return }
+            self.wheel.nudge(-delta / self.metrics.chipPitch, precise: true)
+            self.markAppScroll()
+        }
+
+        let panel = RingPanel(contentRect: frame,
+                              styleMask: [.borderless, .nonactivatingPanel],
+                              backing: .buffered,
+                              defer: false)
+        panel.isOpaque = false
+        // 窗口自身不铺底色：矩形底色在浅色壁纸/白窗口上会比周围暗 1%，
+        // 一整块方块看得见。改由 SwiftUI 沿弧线画一层同样 0.008 的药丸带
+        // （见 RingView.hitBand / chip 的底衬）—— 肉眼看不见，但像素存在，
+        // 滚轮事件仍然进得来；弧线以外的区域彻底透明，点击直接穿到桌面。
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        // 跟随系统深浅色。调试时可用 ORBIT_APPEARANCE=light / dark 钉死一种，
+        // 方便不动系统设置就验证两套配色（原生玻璃的明暗也吃这个 appearance）。
+        switch ProcessInfo.processInfo.environment["ORBIT_APPEARANCE"] {
+        case "light": panel.appearance = NSAppearance(named: .aqua)
+        case "dark": panel.appearance = NSAppearance(named: .darkAqua)
+        default: panel.appearance = nil
+        }
+        // 台前调度（Stage Manager）开启时，屏幕左侧会多出一条 app 缩略图带，
+        // 它的窗口层级比 .floating 高，会把拨盘压在下面（药丸左端、刻度、指针
+        // 全被遮住一半）。提到 .popUpMenu（101，与 Dock 右键菜单同级）后，
+        // 缩略图带、Dock、普通窗口都在拨盘下面。
+        panel.level = .popUpMenu
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.animationBehavior = .none
+        panel.isMovable = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.contentView = hosting
+        panel.alphaValue = 1
+        panel.orderFrontRegardless()
+        self.panel = panel
+        Debug.log("show \(anchor.rawValue) frame=\(frame) size=\(layout.size) center=\(layout.center)")
+
+        startFrameTimer()
+        // 滚动事件再补一条本地监听：宿主视图偶尔会因为鼠标停在透明区域、
+        // 或者指针恰好压在药丸上而被 SwiftUI 的命中测试吃掉，事件就断了。
+        // 监听拿到的是同一批事件，用事件对象本身去重，不会算两次。
+        if scrollMonitor == nil {
+            scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self else { return event }
+                Debug.log("mon dx=\(event.scrollingDeltaX) dy=\(event.scrollingDeltaY) "
+                          + "ph=\(event.phase.rawValue) win=\(event.windowNumber)")
+                self.lastMonitored = event
+                self.deliverScroll(event)
+                return event
+            }
+        }
+        // 全局兜底：拿所有 App 的滚轮，只处理鼠标确实落在面板窗口里的那些。
+        // 发给本 App 的事件不会进全局监听，所以和上面的本地监听互斥、不重复。
+        if globalScrollMonitor == nil {
+            globalScrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self, let panel = self.panel else { return }
+                let mouse = NSEvent.mouseLocation
+                guard panel.frame.contains(mouse) else { return }
+                self.deliverScroll(event)
+            }
+        }
+
+        DispatchQueue.main.async { [weak self] in
+            self?.wheel.appeared = true
+        }
+
+        // 调试钩子：ORBIT_PAGE=1 展开后直接切到第 2 页，截图验页点 / 换页用。
+        if let raw = ProcessInfo.processInfo.environment["ORBIT_PAGE"], let value = Int(raw), value > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+                self?.pickPage(value)
+            }
+        }
+    }
+
+    func hide() {
+        hideWork?.cancel()
+        hideWork = nil
+        guard let panel else { return }
+        self.panel = nil
+        armed = false
+        cancelHide()
+        stopFrameTimer()
+        removeScrollMonitor()
+        rememberSpot()
+        wheel.appeared = false
+        wheel.barVisible = false
+        lastAppScroll = .distantPast
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) {
+            panel.orderOut(nil)
+            panel.contentView = nil
+        }
+    }
+
+    private func scheduleHide() {
+        guard hideWork == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.hideWork = nil
+            self?.hide()
+        }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26, execute: work)
+    }
+
+    private func cancelHide() {
+        hideWork?.cancel()
+        hideWork = nil
+    }
+
+    // MARK: 设置面板用的小接口
+
+    /// 已收录的 app 数量（设置面板里显示）。
+    var appCount: Int { catalog.all.count }
+
+    /// 一次性改写各项偏好，设置面板和菜单栏共用。
+    func apply(anchor: Anchor, sizeName: String, dwell: Double,
+               soundEnabled: Bool, soundVolume: Float) {
+        self.anchor = anchor
+        self.metrics = RingMetrics.preset(sizeName)
+        self.dwell = dwell
+        self.soundEnabled = soundEnabled
+        self.soundVolume = soundVolume
+    }
+
+    /// 从设置面板点「预览」：先把盘摆出来，几秒后自己收掉，
+    /// 期间不因为指针不在面板上而立刻收起。
+    func flashPreview(seconds: TimeInterval = 4.5) {
+        previewUntil = Date().addingTimeInterval(seconds)
+        if panel == nil, let screen = NSScreen.main {
+            show(on: screen)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            self?.previewUntil = nil
+            self?.hide()
+        }
+    }
+
+    // MARK: 滚动
+
+    /// 滚动事件统一入口：本地监听先到，宿主视图随后还会收到同一个事件对象，别算两次。
+    private func applyScroll(_ event: NSEvent) {
+        if event === lastMonitored { return }
+        deliverScroll(event)
+    }
+
+    private func deliverScroll(_ event: NSEvent) {
+        // 先看是不是「切页」手势。触控板横扫、⌥+滚轮都走这条，
+        // 认出来就整条吃掉，不再交给竖向的 list 滚动。
+        if handlePageScroll(event) { return }
+
+        // 触控板的 delta 是精确像素；鼠标滚轮的单位是「行」，1 行 ≈ 16pt。
+        let precise = event.hasPreciseScrollingDeltas
+        let points = precise ? event.scrollingDeltaY : event.scrollingDeltaY * 16
+        let delta = -points / metrics.chipPitch   // 正=往列表后面滚
+
+        // 下拉刷新式边界：拉伸、到位提示、松手翻页统一在 consumeEdgeScroll 里处理。
+        // 被它接管的事件不再喂给 app 列表；单页只回弹、不翻页。
+        if consumeEdgeScroll(delta: delta, points: points, event: event) { return }
+
+        wheel.nudge(delta, precise: precise)
+        // 惯性收尾时系统会补一串 delta≈0 的事件。那不是「在滚」，不能拿去
+        // 刷新计时，否则位置条被这些零位移事件一直点亮，永远淡不出去。
+        if abs(points) > 1 { markAppScroll() }
+    }
+
+    /// 竖滚撞到本页末尾/开头后的「下拉刷新式续翻」。
+    ///
+    /// 规则（小夭要的"下拉刷新"手感）：到边界先停住，继续朝外拉 → 整盘被拉出、
+    /// 边缘浮出文字提示；拉过 `pullThreshold`（约 1.7 格）提示变「松开翻页」并冻结；
+    /// 这一步手势松手时就翻到相邻页。没拉到位就松手 → 弹簧回弹，不翻。
+    /// 往回滚（朝列表内）→ 撤销拉伸与提示。惯性尾巴吞掉，不拉伸也不翻。
+    /// 多页才翻；单页只保留橡皮筋回弹。返回 true 表示事件已被接管。
+    private func consumeEdgeScroll(delta: CGFloat, points: CGFloat, event: NSEvent) -> Bool {
+        // 空页（count == 0）也要能续翻：没有列表可滚，任何方向的滚动都按
+        // 「在边界外拉」处理，往尾拉翻下一页、往头拉翻上一页。
+        let emptyPage = wheel.count == 0
+
+        let now = Date()
+        let momentum = !event.momentumPhase.isEmpty
+        let phase = event.phase
+        let atTailPos = emptyPage || wheel.target >= CGFloat(wheel.count - 1) - 0.02
+        let atHeadPos = emptyPage || wheel.target <= 0.02
+
+        // 是否正在一次「拉伸」里（正在拉，或拉到位停住等松手）。
+        let pulling = wheel.pullHeld || abs(wheel.rubber) > 0.001
+
+        // 惯性尾巴：吞掉、不拉伸、不改提示——它就是上一次手势的收尾。
+        if momentum {
+            return pulling || (phase.isEmpty && (atTailPos || atHeadPos))
+        }
+
+        if abs(points) > 0.5 { lastEdgeInput = now }
+
+        // 松手信号：触控板手势真的结束，或鼠标滚轮停手超时。
+        let released = (phase == .ended || phase == .cancelled)
+                    || (phase.isEmpty && now.timeIntervalSince(lastEdgeInput) > 0.18)
+
+        if released && pulling {
+            finishPull()
+            return true
+        }
+
+        // 朝哪侧边界外拉：tail=+1、head=-1、朝内或没动=0。
+        let edge: Int
+        if atTailPos && delta > 0 { edge = 1 }
+        else if atHeadPos && delta < 0 { edge = -1 }
+        else { edge = 0 }
+
+        if edge != 0 {
+            // 还在朝外拉：按纯位移阻尼累加拉伸（手感不变），刷新提示。
+            // 快慢不在这里衰减——只在「到位」判定处要求拉够时长，挡住快速甩。
+            guard abs(points) > 0.5 else { return true }
+            lastEdgeHadPhase = !phase.isEmpty
+            wheel.stretch(by: delta)
+            refreshPullHint()
+            return true
+        }
+
+        // 朝列表内滚：撤销这次拉伸与提示，放手让 app 列表正常滚。
+        if pulling && delta != 0 {
+            wheel.releasePull()
+            clearPullHint()
+        }
+        return false
+    }
+
+    /// 松手结算：到位就翻页（接着滚动方向，页顺序连贯），没到位交回弹簧回弹。
+    /// 触控板的 .ended 与鼠标的停手兜底都走这里，保证只结算一次。
+    private func finishPull() {
+        let ready = wheel.pullHeld
+        let dir = wheel.rubber >= 0 ? 1 : -1
+        wheel.releasePull()
+        clearPullHint()
+        if ready, panels.panels.count > 1 {
+            flip(by: dir, fromEdge: true)
+        }
+    }
+
+    /// 按当前拉伸量刷新下拉提示：只有「稳稳拉到位」才出「松开翻页」四个字并冻结，
+    /// 其余时候一律不显示任何文字。拉的过程中不弹字。
+    ///
+    /// 关键：拉过阈值还不够，必须这次拉伸已持续 `pullMinDuration`（0.35s）。
+    /// 到页尾快速甩一下 rubber 也会冲过阈值，但耗时远小于门槛 → 不锁定、不提示，
+    /// 松手直接回弹、不翻页。慢拉到位才允许翻。快慢只在判定层区分，手感完全不动。
+    private func refreshPullHint() {
+        guard panels.panels.count > 1 else { return }
+        let dir = wheel.rubber >= 0 ? 1 : -1
+        let nextIndex = pageIndex + dir
+        // 没到位、或到头/尾那一侧没有下一页了，都不出字。
+        guard abs(wheel.rubber) >= Wheel.pullThreshold,
+              panels.panels.indices.contains(nextIndex) else {
+            clearPullHint()
+            return
+        }
+        // 快速甩冲到位：不入位、不锁定，交回弹簧回弹（finishPull 时 pullHeld=false → 不翻）。
+        guard wheel.pullSteady() else {
+            clearPullHint()
+            return
+        }
+        wheel.holdPull()
+        wheel.pullHint = "松开翻页"
+    }
+
+    private func clearPullHint() {
+        if wheel.pullHint != nil { wheel.pullHint = nil }
+    }
+
+    /// 竖向滚过 app 列表：位置条亮起，并刷新「停手计时」。
+    /// 惯性事件也会走这里，所以一甩到底的整段滑动都算在滚。
+    /// 切页手势在 `handlePageScroll` 里就被吞了，不会走到这里 —— 按小夭
+    /// 选的方案，横滑切页时位置条保持隐藏。
+    private func markAppScroll() {
+        lastAppScroll = Date()
+        if !wheel.barVisible { wheel.barVisible = true }
+    }
+
+    /// 面板刚摆好 / 切页 / 重摆时调用：把「上次发声的格子」对齐到当前 cur，
+    /// 防止这些非滚动的位置跳变被误判成「滚过一格」而响一声。
+    private func resyncTick() {
+        lastTickIndex = Int(wheel.cur.rounded())
+    }
+
+    /// 跨格发声：只在竖向滚 app 的帧推进里调用。cur 的整数部分变了才算跨过一格。
+    /// 节流 60ms——一甩到底时 cur 一帧能跳好几格，逐个播会糊成一片噪音。
+    private func tickIfCrossed() {
+        let index = Int(wheel.cur.rounded())
+        guard index != lastTickIndex else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastTickTime) > 0.06 else { return }
+        lastTickIndex = index
+        lastTickTime = now
+        guard soundEnabled, let sound = tickSound else { return }
+        sound.volume = soundVolume
+        sound.stop()
+        sound.play()
+    }
+
+
+    // MARK: 切页
+
+    /// 这一条事件是切页还是翻 app？
+    ///
+    /// 判据：横向位移压过纵向。触控板横扫时手指总带点上下偏，门槛定太高
+    /// （原来 1.4 倍）会让整段手势被判成「竖向滚动」——于是滑半天页不动、
+    /// 只有 app 列表在跳。放宽到 1.05，只要横向占优就当切页。
+    /// ⌥ 按住时整条当切页（鼠标滚轮没有横轴）。
+    private func handlePageScroll(_ event: NSEvent) -> Bool {
+        guard panels.panels.count > 1 else { return false }
+
+        let precise = event.hasPreciseScrollingDeltas
+        let option = event.modifierFlags.contains(.option)
+        let axis: CGFloat
+        if option {
+            // ⌥ + 向上滚 = 上一页，和竖着翻 app 的方向感一致。
+            axis = precise ? event.scrollingDeltaY : event.scrollingDeltaY * 16
+        } else {
+            let dx = event.scrollingDeltaX
+            let dy = event.scrollingDeltaY
+            guard abs(dx) > 1.0, abs(dx) > abs(dy) * 1.05 else { return false }
+            axis = dx
+        }
+
+        // 横向手势结束后，系统还会补发一串「惯性」（momentum）事件：phase 为空、
+        // momentumPhase 非空，dx 从 70 一路衰减到 30 左右。那不是新的滑动，
+        // 是上一次的尾巴 —— 吃掉，但不再翻页，否则一甩能连翻三四页。
+        //
+        // 这条必须在方向判定之后：纵向滚动的惯性 dy 大、dx 小，上面就 return false
+        // 交给竖向列表了，不能在这里被一并吃掉。
+        if !event.momentumPhase.isEmpty { return true }
+
+        let phase = event.phase
+        if phase == .began {
+            pageAccum = 0
+        } else if phase == .ended || phase == .cancelled {
+            // 手势结束：没攒够一页的那点位移丢掉，不留半拉状态。
+            pageAccum = 0
+            return true
+        } else if phase.isEmpty, Date().timeIntervalSince(lastFlip) > 0.35 {
+            // 鼠标滚轮没有 began/ended，靠「距上次翻页够久」判断是新的一格。
+            pageAccum = 0
+        }
+
+        pageAccum += axis
+        guard abs(pageAccum) >= pageStep else { return true }
+        let direction = pageAccum < 0 ? 1 : -1
+        pageAccum = 0
+        flip(by: direction)
+        return true
+    }
+
+    /// 点页点 / 手势共用：跳到指定页。空页也能停：要能看到空页提示、从那里再翻走。
+    func pickPage(_ index: Int) {
+        guard panels.panels.indices.contains(index), index != pageIndex else { return }
+        transition(to: pageItemsFor(index), index: index,
+                   direction: index > pageIndex ? 1 : -1)
+    }
+
+    private func flip(by delta: Int, fromEdge: Bool = false) {
+        // 0.12s 限速：一个手势可以连翻（滑多远翻多远），但不会一帧跳三四页。
+        // 原来的 0.30s + 「一个手势只许翻一页」会让滑到底也只走一页，手感发木。
+        guard Date().timeIntervalSince(lastFlip) > 0.12 else { return }
+        let count = panels.panels.count
+        guard count > 1 else { return }
+
+        // 循环规则分两种：
+        // - 横滑切页（fromEdge=false）：首尾循环，第 0 页往左 → 最后一页，反之亦然。
+        //   取模绕回，避开 Swift 负数取模得负。
+        // - 竖滚续翻（fromEdge=true）：不循环。到第 0 页的头 / 最后一页的尾就停住，
+        //   配合橡皮筋回弹，保住页与页的顺序、层级；越界直接返回，不翻页。
+        //
+        // 空页不再跳过：页点是位置指示，点/翻到空页也要停住显示空页提示，
+        // 否则用户排了一页空页却永远看不到、也改不了。
+        let next: Int
+        if fromEdge {
+            next = pageIndex + delta
+            guard panels.panels.indices.contains(next) else { return }
+        } else {
+            next = (pageIndex + delta + count) % count
+        }
+        guard next != pageIndex else { return }
+        lastFlip = Date()
+        transition(to: pageItemsFor(next), index: next, direction: delta, fromEdge: fromEdge)
+    }
+
+    /// 记住当前所在页 + 页内选中序号，供下次展开恢复。
+    /// 页用 id 存（增删/重排页后仍认得出）；序号取 `cur` 四舍五入那一颗。
+    private func rememberSpot() {
+        guard panels.panels.indices.contains(pageIndex) else { return }
+        let defaults = UserDefaults.standard
+        defaults.set(panels.panels[pageIndex].id, forKey: LastSpot.panelID)
+        defaults.set(Int(wheel.cur.rounded()), forKey: LastSpot.cursor)
+    }
+
+    /// 换页：内容立刻替换，视觉上用「压暗 → 回亮 + 小幅回弹」表现切换。
+    ///
+    /// 原来是「淡出 0.10s → 异步换内容 → 从另一侧滑入」。连续翻页时那段
+    /// asyncAfter 会让两次翻页的回调抢着改 pageIndex，页数就乱跳；而且
+    /// 每个手势只翻一页加上两段动画，滑起来发木、不跟手。
+    ///
+    /// 改成同步换内容 + 一段动画：任意连续触发都只是覆盖上一次的状态，
+    /// 不会错位。位移只有 12pt，窗口边缘裁不到。
+    private func transition(to items: [RingItem], index: Int, direction: Int, fromEdge: Bool = false) {
+        guard panel != nil else { return }
+
+        // 切页后位置变了：橡皮筋/提示一律清零，避免跨页残留。
+        // reset() 已经把 rubber/pullHeld 清了，这里再补掉提示文案。
+        clearPullHint()
+
+        pageIndex = index
+        pageItems = items
+        page.items = items
+        page.index = index
+        page.total = panels.panels.count
+        page.isRecent = panels.panels.indices.contains(index) && panels.panels[index].isRecent
+        // 横滑切页：只把位置夹进新一页范围、不归零，避免整列药丸瞬间跳一下。
+        // 竖滚到边界续滚翻页：让所有页连成一条有序长带子，落点接着滚动方向。
+        //   往下翻（在本页尾）→ 落新页第一个，继续朝下顺序往下；
+        //   往上翻（在本页头）→ 落新页最后一个，继续朝上顺序往回。
+        wheel.reset(count: items.count)
+        if fromEdge {
+            wheel.seed(direction > 0 ? 0 : CGFloat(max(items.count - 1, 0)))
+        }
+        resyncTick()
+        rememberSpot()
+        Debug.log("flip -> \(index) items=\(items.count) first=\(items.first?.name ?? "-")")
+
+        // 不做位移。整盘沿屏幕边弹 12pt 再回来，就是刚才那种「跳」。
+        // 只留一次很浅的提亮，用来交代「内容换过了」。
+        var snap = Transaction()
+        snap.disablesAnimations = true
+        withTransaction(snap) {
+            page.shift = 0
+            page.opacity = 0.82
+        }
+        withAnimation(.easeOut(duration: 0.14)) {
+            page.opacity = 1
+        }
+    }
+
+    private func pageItemsFor(_ index: Int) -> [RingItem] {
+        guard panels.panels.indices.contains(index) else { return [] }
+        return catalog.items(for: panels.panels[index], recentIDs: recents.orderedIDs)
+    }
+
+    /// 设置面板里改完页内容后回调：正在展示的那一页如果对不上了就重摆。
+    func refreshPage() {
+        pageIndex = min(pageIndex, max(panels.panels.count - 1, 0))
+        page.total = panels.panels.count
+        page.isRecent = panels.panels.indices.contains(pageIndex)
+            && panels.panels[pageIndex].isRecent
+        guard panel != nil else { return }
+        let items = pageItemsFor(pageIndex)
+        guard items.map({ $0.id }) != pageItems.map({ $0.id }) else { return }
+        pageItems = items
+        wheel.reset(count: items.count)
+        wheel.seed(0)
+        resyncTick()
+        page.items = items
+        page.index = pageIndex
+    }
+
+    /// 面板开着的这段时间常驻的帧定时器：每帧把 `wheel.cur` 朝 target 推进一次。
+    ///
+    /// 以前是「滚动进来就开一个 60Hz 定时器，追上了就关掉」。那条路有两个坑：
+    /// 一是触控板一秒能发上百个事件，每个事件都直接改 `cur`，一帧里重绘十几次液态玻璃，
+    /// 渲染排队越积越多，看起来就是滚着滚着不动了；二是定时器的开/关靠
+    /// 「这一帧有没有追上」来判断，中途出现边界钳制、隐藏面板之类的交错时容易漏掉一次收尾，
+    /// 定时器停在了「还有一截没追完」的状态。常驻定时器两条都解决：
+    /// 重绘被压到每帧最多一次，且只要面板还在，推进一定不会停。
+    private func startFrameTimer() {
+        guard frameTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.wheel.advance()
+            self.tickIfCrossed()
+            // 停手 0.8 秒后把位置条淡出（淡出动画由视图层的 .animation 负责）。
+            // 挂在帧定时器上而不是另起 Timer：面板收起时帧定时器一起停，
+            // 不会留个计时器在后台把状态改来改去。
+            if self.wheel.barVisible, !self.barPinned,
+               Date().timeIntervalSince(self.lastAppScroll) > 0.8 {
+                self.wheel.barVisible = false
+            }
+            // 鼠标滚轮没有 phase，到位冻结后不会再来 .ended 事件；停手超时兜底结算。
+            // 触控板手指停住还没抬时 lastEdgeHadPhase=true，绝不能在这里翻页。
+            if self.wheel.pullHeld, !self.lastEdgeHadPhase,
+               Date().timeIntervalSince(self.lastEdgeInput) > 0.18 {
+                self.finishPull()
+            }
+        }
+        timer.tolerance = 0.004
+        RunLoop.main.add(timer, forMode: .common)
+        frameTimer = timer
+    }
+
+    private func stopFrameTimer() {
+        frameTimer?.invalidate()
+        frameTimer = nil
+    }
+
+    private func removeScrollMonitor() {
+        if let scrollMonitor {
+            NSEvent.removeMonitor(scrollMonitor)
+            self.scrollMonitor = nil
+        }
+        if let globalScrollMonitor {
+            NSEvent.removeMonitor(globalScrollMonitor)
+            self.globalScrollMonitor = nil
+        }
+        lastMonitored = nil
+    }
+
+    // MARK: 启动应用
+
+    private func launch(_ item: RingItem) {
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: item.url, configuration: config, completionHandler: nil)
+        hide()
+    }
+}
+
+/// 把轮播状态喂给 RingView。
+private struct RingRoot: View {
+    @ObservedObject var wheel: Wheel
+    @ObservedObject var page: PageState
+    /// 观察 catalog 的自定义名：设置面板里改完名，拨盘视图立刻用新名重绘。
+    @ObservedObject var catalog: AppCatalog
+    /// 观察玻璃背景开关：设置面板里关掉，拨盘立刻变透明。
+    @ObservedObject var dialAppearance: DialAppearance
+    let metrics: RingMetrics
+    let layout: BandLayout
+    let onLaunch: (RingItem) -> Void
+    let onPickPage: (Int) -> Void
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        RingView(dialAppearance: dialAppearance,
+                 items: page.items,
+                 customNames: catalog.customNames,
+                 metrics: metrics,
+                 layout: layout,
+                 cur: wheel.cur,
+                 rubber: wheel.rubber,
+                 pullHint: wheel.pullHint,
+                 appeared: wheel.appeared,
+                 barVisible: wheel.barVisible,
+                 contentOpacity: page.opacity,
+                 shift: page.shift,
+                 pageIndex: page.index,
+                 pageCount: page.total,
+                 onLaunch: onLaunch,
+                 onPickPage: onPickPage,
+                 isRecentPage: page.isRecent,
+                 onOpenSettings: onOpenSettings)
+    }
+}

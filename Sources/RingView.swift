@@ -1,0 +1,927 @@
+import AppKit
+import SwiftUI
+
+/// 拨盘状态：`cur` 是指针当前对准的项（浮点，便于平滑滚动）。
+///
+/// 输入只改 `target`，`cur` 由外部帧定时器每帧推进一次：触控板一次甩动后
+/// 系统会连着发 momentum 事件（一秒上百个），若每个事件都直接改 `cur`，
+/// SwiftUI 就得在一秒里重建上百次「液态玻璃药丸 + 带阴影的刻度带」，
+/// 渲染排队积压时会表现为「滚着滚着卡住」。记账和渲染解耦后，
+/// 一秒最多推进 60 次，手感还是 1:1。
+final class Wheel: ObservableObject {
+    @Published var cur: CGFloat = 0
+    @Published var appeared = false
+    /// 滚动位置条是否可见：只在竖向滚动时亮起，停手约 0.8 秒后淡出。
+    /// 由控制器记账，视图只管按它淡入淡出。
+    @Published var barVisible = false
+
+    /// 橡皮筋：滚到头/尾还朝外滚时，整盘沿弧被拉出去的视觉量（单位：格，正=往尾、负=往头）。
+    /// 纯视觉偏移——不进 target/cur，不改选中判定、滚动条、音效计数、翻页账本。
+    @Published var rubber: CGFloat = 0
+    /// 下拉刷新式提示：nil=不显示；拉到边界外由控制器写入文案。
+    /// 纯展示状态，不参与任何判定。
+    @Published var pullHint: String? = nil
+    /// 拉到位后冻结回弹、停在拉伸处等松手（像下拉刷新「松开刷新」那一下）。
+    /// 没到位时保持 false，松手后由弹簧自由回弹。
+    var pullHeld = false
+    /// 到位阈值（格）：rubber 涨到这么多就进入「松开翻页」。
+    static let pullThreshold: CGFloat = 1.7
+    /// 拉伸阻尼：手指越界位移只有这个比例计入 rubber。越小越"拽"、
+    /// 要拉更远才到位——给足下拉阻力感，而不是轻轻一碰就翻页。
+    static let pullDamping: CGFloat = 0.5
+    /// 稳拉门槛（秒）：一次拉伸要持续这么久才算「稳稳拉到位」、允许翻页。
+    /// 到页尾快速甩一下，rubber 也会冲过阈值，但耗时远小于此 → 判为甩动，
+    /// 不锁定、不提示，松手直接回弹不翻页。只有慢慢拉到位的才翻。
+    /// 放在翻页判定层，完全不动拉伸/回弹手感。
+    static let pullMinDuration: TimeInterval = 0.35
+    /// 回弹速度（格/帧）。弹簧用：加速度 = -k·位移，拉得越远弹得越快。
+    private var rubberVel: CGFloat = 0
+    /// 最近一次拉伸输入，用来判断「手松了」再回弹。
+    private var lastRubberInput = Date.distantPast
+    /// 本次拉伸的起点；rubber 归零后再次拉伸会重记。用来算「拉到位花了多久」。
+    private var pullBeganAt: Date? = nil
+
+    private(set) var target: CGFloat = 0
+    private(set) var count: Int = 0
+    /// 最近一次输入是不是触控板/拖动的精确像素，决定这一帧怎么跟进。
+    private(set) var precise = true
+
+    /// 最近一次滚动输入的时间。只有「手停了」才允许吸附，滚动中绝不插手。
+    private var lastInput = Date.distantPast
+    /// 正在吸附到整数格：这期间 cur 走慢速缓动，不再瞬时贴合 target。
+    private var settling = false
+
+    func reset(count: Int) {
+        self.count = count
+        // 切页/重摆直接落在整数格，免得停手后又缓缓吸一下看着像在跳。
+        target = min(max(target, 0), CGFloat(max(count - 1, 0))).rounded()
+        cur = target
+        settling = false
+        lastInput = .distantPast
+        rubber = 0
+        rubberVel = 0
+        pullHeld = false
+        pullHint = nil
+        lastRubberInput = .distantPast
+        pullBeganAt = nil
+    }
+
+    /// 调试用：直接把拨盘摆到某一格（验证滚到首/尾时的版面）。
+    func seed(_ position: CGFloat) {
+        guard position.isFinite else { return }
+        target = min(max(position, 0), CGFloat(max(count - 1, 0))).rounded()
+        cur = target
+        settling = false
+        lastInput = .distantPast
+    }
+
+    /// 累积目标位置。列表是有限的：滚到第一个 / 最后一个就停住。
+    func nudge(_ delta: CGFloat, precise: Bool) {
+        guard delta.isFinite else { return }
+        self.precise = precise
+        target = min(max(target + delta, 0), CGFloat(max(count - 1, 0)))
+        guard target.isFinite else { target = 0; return }
+        lastInput = Date()
+        settling = false
+    }
+
+    /// 边界处朝外继续滚：按越界位移累加拉伸（**无上限**，拉多远算多远）。
+    /// 只改 `rubber`，不碰 target/cur，所以选中项、滚动条、音效都不受影响。
+    /// - Parameter delta: 以「格」为单位的越界位移，正=往尾、负=往头。
+    func stretch(by delta: CGFloat) {
+        guard delta.isFinite, delta != 0 else { return }
+        // 新的一次拉伸（上回已回弹到 0）记下起点，用来算「拉到位花了多久」。
+        if abs(rubber) < 0.001 { pullBeganAt = Date() }
+        // 真·弹簧不封顶，但按阻尼打折：手指拉 1 格只计入 pullDamping 格，
+        // 要拉得更远才到位，手上才有"拽住"的阻力感。清掉回弹速度，这一下"顶"是干净的。
+        // 这里不按速率衰减——手感（慢拉省力、回弹幅度）保持原样，快慢只在翻页判定层区分。
+        rubber += delta * Self.pullDamping
+        rubberVel = 0
+        lastRubberInput = Date()
+    }
+
+    /// 这次拉伸是否已经拉够了最小时长（稳稳拉，而非快速甩）。
+    func pullSteady() -> Bool {
+        guard let began = pullBeganAt else { return false }
+        return Date().timeIntervalSince(began) >= Self.pullMinDuration
+    }
+
+    /// 拉到位：冻结在当前拉伸处，等松手。这样手指停在"到位"处不动时，
+    /// 盘不会因 0.08s 输入超时自己弹回去，看着像没拉住。
+    func holdPull() {
+        pullHeld = true
+        rubberVel = 0
+        lastRubberInput = .distantPast
+    }
+
+    /// 没到位就松手：解冻，交回弹簧自由回弹。
+    func releasePull() {
+        pullHeld = false
+        lastRubberInput = .distantPast
+    }
+
+    /// 每帧按弹簧物理把橡皮筋弹回 0。手还在往外拉时不弹（靠时间戳判断），松手后才开始。
+    /// 胡克定律：加速度 = -k·位移，所以拉得越远、回弹峰值速度越大（正比），弹得越猛越快。
+    /// k=0.25 / 阻尼 0.55：接近临界阻尼，几乎不过冲（不抖），约 0.3s 归位。
+    /// rubber 是 @Published，改动会自己触发重绘，无需返回值。
+    private func relaxRubber() {
+        guard rubber != 0 || rubberVel != 0 else { return }
+        guard !pullHeld else { return }   // 拉到位后停在原处等松手，不回弹
+        guard Date().timeIntervalSince(lastRubberInput) > 0.08 else { return }
+        let k: CGFloat = 0.25
+        let damping: CGFloat = 0.55
+        rubberVel = (rubberVel - k * rubber) * damping
+        rubber += rubberVel
+        // 收敛阈值：位移和速度都极小才归零，免得尾部一直微微抖。
+        if abs(rubber) < 0.002, abs(rubberVel) < 0.01 {
+            rubber = 0
+            rubberVel = 0
+        }
+    }
+
+    /// 每帧推进一次。返回 true 表示 `cur` 变了、需要重绘。
+    @discardableResult
+    func advance() -> Bool {
+        settleIfIdle()
+        relaxRubber()
+
+        let delta = target - cur
+        guard delta.isFinite else {
+            cur = target
+            settling = false
+            return true
+        }
+        // 吸附：平滑滑到整数格，不是瞬移。选中的药丸回到弧顶正中，
+        // 和固定中心刻度、那一格刻度三者精确重合。
+        if settling {
+            if abs(delta) < 0.002 {
+                cur = target
+                settling = false
+                return true
+            }
+            cur += delta * 0.28
+            return true
+        }
+        if abs(delta) < 0.0005 {
+            guard cur != target else { return false }
+            cur = target
+            return true
+        }
+        if precise {
+            cur = target          // 触控板 / 拖动：一帧内直接对齐，1:1 跟手
+        } else {
+            cur += delta * 0.40   // 鼠标滚轮：两帧过渡，不然一格一格瞬移
+        }
+        return true
+    }
+
+    /// 停手 0.22 秒、且 cur 已追上 target 时，把落点吸到最近的整数格。
+    /// 只要还有滚动输入（含惯性收尾的零位移事件）就绝不插手，不打断手势。
+    private func settleIfIdle() {
+        guard !settling else { return }
+        guard Date().timeIntervalSince(lastInput) > 0.22 else { return }
+        guard abs(target - cur) < 0.02 else { return }
+        let snapped = target.rounded()
+        guard abs(target - snapped) > 0.01 else { return }
+        target = snapped
+        settling = true
+    }
+}
+
+/// 拨盘的玻璃背景开关。ObservableObject：设置面板改了，拨盘视图立刻重绘，
+/// 不必重建整个 NSPanel（命中区、滚轮监听都保持不变）。
+final class DialAppearance: ObservableObject {
+    @Published var backdrop: Bool {
+        didSet { UserDefaults.standard.set(backdrop, forKey: PrefKey.dialBackdrop) }
+    }
+    init() {
+        let defaults = UserDefaults.standard
+        // 没存过 = 默认开；只有显式关掉才写 false。
+        let has = defaults.object(forKey: PrefKey.dialBackdrop) != nil
+        backdrop = has ? defaults.bool(forKey: PrefKey.dialBackdrop) : true
+    }
+}
+
+struct RingView: View {
+    /// 玻璃背景开关，由设置面板的「通用」页写入。
+    @ObservedObject var dialAppearance: DialAppearance
+    let items: [RingItem]
+    /// 用户自定义的拨盘显示名（bundle id → 短名）。只影响拨盘，不动 app 真名。
+    let customNames: [String: String]
+    let metrics: RingMetrics
+    let layout: BandLayout
+    let cur: CGFloat
+    /// 橡皮筋拉伸量（格）：滚到头/尾还朝外滚时整盘沿弧多滑出去的那一点。
+    let rubber: CGFloat
+    /// 下拉刷新式提示文案，nil=不显示。拉到边界外由控制器按到位状态写。
+    let pullHint: String?
+    let appeared: Bool
+    /// 滚动位置条是否可见：不滚动时隐藏，滚动时淡入。
+    let barVisible: Bool
+    /// 切页过渡：整层的不透明度与沿屏幕边方向的位移。
+    let contentOpacity: Double
+    let shift: CGFloat
+    let pageIndex: Int
+    let pageCount: Int
+    let onLaunch: (RingItem) -> Void
+    let onPickPage: (Int) -> Void
+    /// 当前页是「最近使用」时，空页提示换成「还没有使用记录」，不给去设置的按钮。
+    let isRecentPage: Bool
+    /// 空状态下点「去设置添加」用——打开设置面板。
+    let onOpenSettings: () -> Void
+
+    private var center: CGPoint { layout.center }
+    private var angle: CGFloat { layout.angle }
+
+    /// 视点的槽位坐标：`cur` 在两端会被夹住，夹住的那一截就是整盘外滑的量。
+    ///
+    /// 拨盘是有限的，选中项如果永远钉在弧顶，滚到第一个就是「中间一颗、
+    /// 下面 4 颗、上面空 4 格」，滚到最后一个反过来。所以到端头时让整盘
+    /// （药丸 + 指针一起）往外滑几格，选中那颗就贴到弧的端头上，两头不空。
+    private var focusPosition: CGFloat {
+        let last = CGFloat(items.count - 1)
+        // 药丸比可见槽位还少时居中最匀，硬贴边反而一边死空。
+        guard last > metrics.edgePad * 2 else { return cur + rubber }
+        // rubber 是纯视觉拉伸：整盘沿弧多滑出去一点，但不改变谁被选中（选中仍看 cur）。
+        return min(max(cur, metrics.edgePad), last - metrics.edgePad) + rubber
+    }
+
+    @Environment(\.colorScheme) private var scheme
+
+    /// 跟着系统外观走的墨色：深色模式白、浅色模式黑。
+    /// 刻度和滚动条直接用它画，不再叠反色光晕——那层边会随深浅模式黑白翻转，
+    /// 看着像多了一圈奇怪的光影。
+    private var ink: Color { scheme == .dark ? .white : .black }
+
+    /// 刻度和滚动条共用的一根线的规格，保证两者长度、粗细完全一致。
+    /// 刻度自身只有「每 3 根的长刻度」会额外粗到 3.9，那是刻度的强调，不参与对齐。
+    private var tickLineLength: CGFloat { metrics.tickLength * 1.32 }
+    private var tickLineWeight: CGFloat { 3.1 }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            // 盘的内容单独一层：切页时整层淡出/位移，页点留在原地不动
+            // （它是位置指示，跟着一起滑走会看着像也换页了）。
+            content
+                .opacity(contentOpacity)
+                .offset(shiftSize)
+            pageDots
+        }
+        .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+        .opacity(appeared ? 1 : 0)
+        .scaleEffect(appeared ? 1 : 0.94, anchor: .center)
+        .animation(.easeOut(duration: 0.16), value: appeared)
+    }
+
+    private var content: some View {
+        ZStack(alignment: .topLeading) {
+            // 隐形底衬：只沿弧铺，不再是整块矩形。见 hitBand 注释。
+            hitBand
+            // 整盘玻璃底：沿弧铺一层系统磨砂，把刻度+药丸一起托住，
+            // 背后窗口/壁纸的颜色被挡住，可读性不再看背景脸色。弧外仍全透明。
+            // 开关只控制这一层；图标药丸自己的玻璃底始终保留（见 chip 的 background）。
+            if dialAppearance.backdrop { panelBackdrop }
+            // 滚动条压在窗口最边上，得先画，否则会盖住药丸。
+            scrollBar
+            ticks
+            chips
+            // 一页都没有时，在药丸该在的位置画一句提示，点一下打开设置。
+            emptyHint
+            // 下拉刷新式翻页提示：贴着被拉出的那一端，拉够变「松开翻页」。
+            pullHintView
+        }
+    }
+
+    /// 下拉刷新式提示：到位时在弧上显示「松开翻页」。
+    /// 位置往弧中央收，文字调淡、去加粗、轻微模糊。
+    @ViewBuilder
+    private var pullHintView: some View {
+        if let text = pullHint {
+            let dir: CGFloat = rubber >= 0 ? 1 : -1
+            let a = angle + dir * metrics.chipSpan * 0.5
+            let p = arcPoint(a)
+            // 往屏幕内挪一点，别压在弧边上。
+            let inset: CGFloat = 34
+            let cx: CGFloat = layout.edge == .left ? p.x + inset
+                            : layout.edge == .right ? p.x - inset : p.x
+            let cy: CGFloat = layout.edge == .bottom ? p.y - inset
+                            : layout.edge == .top ? p.y + inset : p.y
+            Text(text)
+                .font(.system(size: 12.5, weight: .regular))
+                .foregroundStyle(ink.opacity(0.55))
+                .lineLimit(1)
+                .fixedSize()
+                .blur(radius: 0.6)
+                .position(x: cx, y: cy)
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// 空页提示：始终保底一页，所以当这页没勾任何 app 时，在药丸该在的位置
+    /// 画一行字 + 按钮，点一下打开设置的「面板」页去勾选 app。刻度是盘的一部分照常画。
+    /// 文字块和 app 药丸用同一套玻璃底（ChipBackdrop），不直接浮在空里。
+    @ViewBuilder
+    private var emptyHint: some View {
+        if items.isEmpty {
+            let p = arcPoint(angle)
+            // 贴左/右时把提示卡片放到 app 药丸那条中线上（弧点往里半颗药丸宽），
+            // 避开外侧的刻度带；贴上下时仍用原来的小幅内移。
+            let inset: CGFloat = (layout.edge == .left || layout.edge == .right)
+                ? metrics.chipWidth / 2 : 26
+            let cx: CGFloat = layout.edge == .left ? p.x + inset
+                            : layout.edge == .right ? p.x - inset : p.x
+            let cy: CGFloat = layout.edge == .bottom ? p.y - inset
+                            : layout.edge == .top ? p.y + inset : p.y
+            VStack(spacing: 8) {
+                if isRecentPage {
+                    Text("还没有使用记录")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(ink.opacity(0.9))
+                } else {
+                    Text("这页还没有 app")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(ink.opacity(0.9))
+                    Button { onOpenSettings() } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10, weight: .bold))
+                            Text("点击添加 app")
+                                .font(.system(size: 12.5, weight: .medium))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 4.5)
+                        .background(Capsule().fill(Color.blue))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 12)
+            .padding(.horizontal, 14)
+            // 贴左/右时文字横向展开；贴上下时给够宽，别挤成竖排。
+            // 和普通空页提示卡同宽，两页视觉一致。
+            .frame(width: 170)
+            .background { ChipBackdrop(radius: metrics.chipRadius) }
+            .overlay {
+                RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
+                    .strokeBorder(ink.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.6)
+            }
+            .shadow(color: .black.opacity(scheme == .dark ? 0.26 : 0.14), radius: 12, y: 4)
+            .position(x: cx, y: cy)
+        }
+    }
+
+    /// 整盘背景：跟 hitBand 同一条扇环，画成液态玻璃（macOS 26+）。
+    /// 两端按弧角渐隐，跟刻度、药丸的端头虚化对齐，不留硬切的方块边。
+    /// 老系统退回 ultraThinMaterial，保证还能用。
+    private var panelBackdrop: some View {
+        let rIn = metrics.tickRadius - 60
+        // 药丸从 arcRadius 处往屏幕内横长最多 chipWidth，底要盖到它末端。
+        let rOut = metrics.arcRadius + metrics.chipWidth + metrics.cardPadding
+        let span = metrics.tickSpan + 0.03
+        let band = ArcBandShape(center: center, angle: angle, rIn: rIn, rOut: rOut, span: span)
+        // 沿弧方向两端渐隐：内层 70% 全显，最外 30% 收到 0。
+        let fade = LinearGradient(
+            gradient: Gradient(stops: [
+                .init(color: .clear, location: 0),
+                .init(color: .white, location: 0.30),
+                .init(color: .white, location: 0.70),
+                .init(color: .clear, location: 1),
+            ]),
+            startPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 0),
+                                  y: angle == 0 ? 0 : (angle == .pi ? 1 : 0.5)),
+            endPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 1),
+                                y: angle == 0 ? 1 : (angle == .pi ? 0 : 0.5))
+        )
+        // 液态玻璃：跟药丸同源的 .regular.tint，深色压暗、浅色提亮把底托住。
+        // 钉住活跃态——贴边面板成不了 key window，不钉就被系统降级成厚白磨砂。
+        // tint 比药丸淡一些（药丸 0.38/0.45），背景不该比里面的药丸还抢眼。
+        return Group {
+            if #available(macOS 26.0, *) {
+                band.fill(.clear)
+                    .glassEffect(.regular
+                                    .tint(scheme == .dark ? Color.black.opacity(0.16)
+                                                          : Color.white.opacity(0.20))
+                                    .interactive(false),
+                                 in: band)
+                    .materialActiveAppearance(.active)
+                    .environment(\.appearsActive, true)
+            } else {
+                band.fill(.ultraThinMaterial)
+                    .overlay(band.fill(scheme == .dark ? Color.black.opacity(0.06)
+                                                       : Color.white.opacity(0.09)))
+            }
+        }
+        .mask(band.fill(fade))
+        .allowsHitTesting(false)
+    }
+
+    /// 切页位移：贴在左右两侧时沿屏幕边（竖直）走，贴上下时横向走。
+    private var shiftSize: CGSize {
+        switch layout.edge {
+        case .left, .right: return CGSize(width: 0, height: shift)
+        case .bottom, .top: return CGSize(width: shift, height: 0)
+        }
+    }
+
+    // MARK: 页指示
+
+    /// 几个小圆点，竖着排在贴屏幕边的那条空档里（窗口靠边一侧有 `apexInset`
+    /// 那么宽的透明区，正好用）。页多于 5 个就换成「2/7」的文字，免得排不下。
+    ///
+    /// 底下垫一条和 app 药丸同款的液态玻璃竖条：几个点直接浮在空里太散，
+    /// 有了底板才像一块页码牌，材质也跟药丸是同一套。
+    @ViewBuilder
+    private var pageDots: some View {
+        if pageCount > 1 {
+            let vertical = layout.edge == .left || layout.edge == .right
+            Group {
+                if pageCount <= 5 {
+                    if vertical {
+                        VStack(spacing: 0) {
+                            ForEach(0..<pageCount, id: \.self) { pageDot($0) }
+                        }
+                    } else {
+                        HStack(spacing: 0) {
+                            ForEach(0..<pageCount, id: \.self) { pageDot($0) }
+                        }
+                    }
+                } else {
+                    Text("\(min(pageIndex + 1, pageCount))/\(pageCount)")
+                        .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(ink.opacity(0.72))
+                        .frame(width: vertical ? 22 : 34, height: vertical ? 34 : 22)
+                }
+            }
+            // 竖条要做成「一条线」，窄边只给 6：条宽 = 点的横向 frame 10 + 12 = 22，
+            // 圆角取半宽 11，正好是一条圆头胶囊。
+            .padding(vertical ? EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
+                              : EdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4))
+            // 页码条玻璃底：图标面板的一部分，始终保留，不受整盘背景开关影响。
+            .background { ChipBackdrop(radius: 11, tintScale: 0.55) }
+            .overlay {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(ink.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.6)
+            }
+            .shadow(color: .black.opacity(scheme == .dark ? 0.14 : 0.08), radius: 5, y: 2)
+            .animation(.easeOut(duration: 0.16), value: pageCount)
+            .position(dotsAnchor)
+        }
+    }
+
+    private var dotsAnchor: CGPoint {
+        let inset = metrics.cardInset + 8
+        switch layout.edge {
+        case .left: return CGPoint(x: inset, y: layout.size.height / 2)
+        case .right: return CGPoint(x: layout.size.width - inset, y: layout.size.height / 2)
+        case .bottom: return CGPoint(x: layout.size.width / 2, y: layout.size.height - inset)
+        case .top: return CGPoint(x: layout.size.width / 2, y: inset)
+        }
+    }
+
+    private func pageDot(_ index: Int) -> some View {
+        let active = index == pageIndex
+        // 不用 Button：macOS 的 Button 自带最小高度，会把 VStack 的间距撑成
+        // 一宽一窄。圆圈 + tap 手势，尺寸完全由 frame 决定。
+        //
+        // 点本身 7pt，外面 10×15 的点击区：横向只留 10（条就那么宽），
+        // 纵向 15 让三颗排开后有 8pt 的视觉间隙。
+        // 有玻璃底板兜着，不用再叠 shadow —— 那圈光晕在底板上会糊成毛边。
+        //
+        // 全部用刻度同色的墨点，不上彩色：当前页实心放大，其余淡一点，
+        // 靠大小/深浅区分「现在在哪儿」，不靠颜色。
+        return Circle()
+            .fill(ink.opacity(active ? 0.9 : 0.42))
+            .frame(width: 7, height: 7)
+            .scaleEffect(active ? 1.14 : 1)
+            .frame(width: 10, height: 15)
+            .contentShape(Rectangle())
+            .onTapGesture { onPickPage(index) }
+            .animation(.easeOut(duration: 0.14), value: active)
+    }
+
+    // MARK: 隐形底衬（接手窗口底色）
+
+    /// 窗口底色已经从整块矩形改成 `.clear`，否则浅色壁纸/白底上会看出一个方块：
+    /// 0.008 的底色压在白上就是 253 对 255，一块矩形边界肉眼能分辨。
+    ///
+    /// 但像素不能真没有 —— 全透明像素在 WindowServer 那一层不参与命中，
+    /// 滚轮会穿透到背后的窗口（表现为「滚着滚着卡住」）。所以这里沿刻度带
+    /// 画一条同 alpha（0.008）的弧形带：看不见，但像素在，事件进得来；
+    /// 弧线以外彻底透明，点击直接穿到桌面。药丸那一段的底衬在 `chip` 里按颗铺，
+    /// 两段在 r≈470 处接上，中间不留缝。
+    private var hitBand: some View {
+        let rIn = metrics.tickRadius - 60
+        // 和 panelBackdrop / fallbackHitTest 同范围：看得到玻璃的地方都得有像素兜底，
+        // 刻度条往屏幕内到药丸末端整片滚轮事件才进得来（旧版只到 arcRadius+6，
+        // 刻度条那侧之外的缝会穿透到桌面）。
+        let rOut = metrics.arcRadius + metrics.chipWidth + metrics.cardPadding
+        let span = metrics.tickSpan + 0.03
+        let steps = 40
+        let path = Path { p in
+            var outer: [CGPoint] = []
+            var inner: [CGPoint] = []
+            outer.reserveCapacity(steps + 1)
+            inner.reserveCapacity(steps + 1)
+            for i in 0...steps {
+                let a = angle - span + 2 * span * CGFloat(i) / CGFloat(steps)
+                outer.append(CGPoint(x: center.x + cos(a) * rOut, y: center.y + sin(a) * rOut))
+                inner.append(CGPoint(x: center.x + cos(a) * rIn, y: center.y + sin(a) * rIn))
+            }
+            p.addLines(outer + inner.reversed())
+            p.closeSubpath()
+        }
+        return path
+            .fill(Color.black.opacity(0.008))
+            .allowsHitTesting(false)
+    }
+
+    // MARK: 刻度
+
+    private var ticks: some View {
+        let rt = metrics.tickRadius
+        // 整盘跟着拨盘转过的角。刻度是刻在盘上的，所以永远铺满整个可见扇区，
+        // 只在两端进出——不能像固定序号那样整片滑出可视范围后全部消失。
+        // rubber 让整盘沿弧多转出去一点（橡皮筋），和药丸的 focusPosition 同步。
+        let dial = -(cur + rubber) * metrics.chipStep
+        let step = metrics.tickStep
+        let half = metrics.tickSpan
+        let count = Int(ceil(half / step)) + 2
+        // 用「刻度序号」定位：rel = i*step + dial，序号随盘连续移动，
+        // 长刻度的身份也跟着刻度走，不会在换序号时闪。
+        let base = Int((-dial / step).rounded())
+
+        return ZStack(alignment: .topLeading) {
+            ForEach((base - count)...(base + count), id: \.self) { i in
+                let rel = CGFloat(i) * step + dial
+                if abs(rel) <= half {
+                    let a = angle + rel
+                    let t = abs(rel) / half
+                    let dim = 1 - t * t
+                    // 端头虚化，跟药丸同一套：内侧 60% 原样，最外 40% 按 1.6 次
+                    // 幂渐隐到 0。不然一列实线一直顶到扇区尽头，比药丸还抢眼。
+                    let tail = max(0, (t - 0.6) / 0.4)
+                    let vis = pow(1 - tail, 1.6)
+                    // 浅色模式下是黑刻度压在亮底上，同样的透明度会比深色模式
+                    // 显得淡一截，最外侧那几根几乎只剩一层灰。所以浅色模式
+                    // 起点抬到 0.75、衰减放缓，最深那根直接到实黑。
+                    let base: Double = scheme == .dark ? 0.42 : 0.75
+                    let gain: Double = scheme == .dark ? 0.48 : 0.25
+                    // 长度/粗细都读共享常量，滚动条读同一组，保证规格一致。
+                    // 长刻度 3.9 只是刻度自身的强调；原来 16×2.4 在 Retina 上偏细碎。
+                    let w = tickLineLength * (0.88 + 0.12 * dim)
+                    let h = abs(i) % 3 == 0 ? 3.9 : tickLineWeight
+                    // 就一根纯墨色刻度，不叠反色细边、不加光晕。
+                    Capsule()
+                        .fill(ink.opacity((base + gain * dim) * vis))
+                        .frame(width: w, height: h)
+                        .rotationEffect(.radians(a))
+                        .position(x: center.x + cos(a) * rt, y: center.y + sin(a) * rt)
+                }
+            }
+            // 固定中心刻度：永远停在弧顶正中（rel=0），不跟着 dial 转。
+            // 动态刻度经过正中时会与它重合，但同色同材质，叠加后只是更实一点，
+            // 不会像两根错位的线。比普通刻度长、用长刻度的粗细，作稳定的中心标记。
+            Capsule()
+                .fill(ink.opacity(scheme == .dark ? 0.9 : 1.0))
+                .frame(width: tickLineLength * 1.7, height: 3.9)
+                .rotationEffect(.radians(angle))
+                .position(x: center.x + cos(angle) * rt, y: center.y + sin(angle) * rt)
+        }
+        .allowsHitTesting(false)
+    }
+
+    // MARK: 图标
+
+    private var chips: some View {
+        let half = metrics.chipSpan
+        let fade = metrics.chipFade
+        let step = metrics.chipStep
+        let focus = focusPosition
+        let reach = Int(ceil(half / step)) + 1
+        let low = max(0, Int(floor(focus)) - reach)
+        let high = min(items.count - 1, Int(ceil(focus)) + reach)
+
+        return ZStack(alignment: .topLeading) {
+            if low <= high {
+                ForEach(low...high, id: \.self) { idx in
+                    let rel = (CGFloat(idx) - focus) * step
+                    let ratio = abs(rel)
+                    if ratio < half {
+                        let tail = max(0, (ratio - fade) / max(half - fade, 0.0001))
+                        // 选中 = 离 `cur` 最近的那颗。不能按「谁在弧顶」来判：
+                        // 滚到两端时弧顶那颗已经不是选中的了。
+                        let selected = abs(CGFloat(idx) - cur) < 0.5
+                        // 滚到端头时选中那颗正好落在淡出区里，会淡成一块灰片。
+                        // 它是当前要启动的那一颗，永远不许淡。
+                        let vis = selected ? 1 : (ratio <= fade ? 1 : pow(1 - tail, 1.6))
+                        chip(item: items[idx], rel: rel, vis: vis, isSelected: selected)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 药丸贴弧线的点：弧心 + 半径 × 方向。
+    private func arcPoint(_ a: CGFloat) -> CGPoint {
+        CGPoint(x: center.x + cos(a) * metrics.arcRadius,
+                y: center.y + sin(a) * metrics.arcRadius)
+    }
+
+    /// 药丸宽度按名字长度算，长短不一才像视频里那样参差。
+    ///
+    /// 量宽度必须用**实际渲染的字号 + 字重**：文字是 14.5pt，选中项是 medium。
+    /// 早先用 15.2 + 宽余量兜底，结果每个药丸右端都多空一截，白占地方。
+    private func chipWidth(for name: String) -> CGFloat {
+        // 宽度同时吃「字号」和「当前尺寸档」：只按名字缓存的话，切小/中/大之后
+        // 高度缩放了、宽度还是旧档的值，药丸比例会变形。key 里带上尺寸参数。
+        let key = ChipWidthCache.Key(name: name,
+                                     minWidth: metrics.chipMinWidth,
+                                     maxWidth: metrics.chipWidth,
+                                     height: metrics.chipHeight)
+        if let cached = ChipWidthCache.shared.widths[key] { return cached }
+        let font = NSFont.systemFont(ofSize: 14.5, weight: .medium)
+        let text = (name as NSString).size(withAttributes: [.font: font]).width
+        // 左边距 + 圆标 + **两个** HStack 间距 10×2 + 右边距 12，再留 2pt 抗锯齿余量。
+        // 注意 Spacer 前也有一个 spacing，只算一个 10 会少 10pt → 名字被压成省略号。
+        let leftPad = chipIconInset
+        let chrome = leftPad + chipIconSize + 10 + 10 + 12
+        let width = min(max(text + chrome + 2, metrics.chipMinWidth), metrics.chipWidth)
+        ChipWidthCache.shared.widths[key] = width
+        return width
+    }
+
+    /// 图标上下各留的空隙。左边距取同一个值，图标圆心才会跟药丸端部的
+    /// 那段圆弧同心 —— 两条弧同心、半径只差这一圈，看起来才是「同一套弧度」。
+    private var chipIconInset: CGFloat { 3.5 }
+    /// 图标直径：顶到离药丸上下边只剩 `chipIconInset`。
+    private var chipIconSize: CGFloat { metrics.chipHeight - chipIconInset * 2 }
+
+    /// 药丸左边那枚图标：按 Apple Watch 列表的样子——满幅圆形、没有方角。
+    ///
+    /// macOS 图标是 Big Sur 那种圆角方形，而且画布四周还留了约 10% 透明边。
+    /// 直接裁圆会得到「一圈黑边 + 缩在里面的方块」，所以先放大到
+    /// 边角越过圆形边界，再整体裁圆 —— 看上去就是一整枚圆形图标。
+    @ViewBuilder
+    private func chipIcon(_ item: RingItem, size: CGFloat, isSelected: Bool) -> some View {
+        ZStack {
+            if let icon = item.icon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    // 1.26 = 1 / 0.805：Big Sur 图标画布留白约 19.5%，
+                    // 放大到图标的直边刚好越过圆形边界，裁完才是满幅圆。
+                    .frame(width: size * 1.26, height: size * 1.26)
+            } else {
+                Circle()
+                    .fill(LinearGradient(colors: [item.color, item.deepColor],
+                                         startPoint: .topLeading,
+                                         endPoint: .bottomTrailing))
+                Text(item.glyph)
+                    .font(.system(size: size * 0.47, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.96))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay {
+            if isSelected {
+                // 预选框：跟刻度同色的墨环，套在圆形图标外沿。放在 clipShape 之后，
+                // 环画在图标边界上，不被裁掉。线宽克制，不喧宾夺主。
+                Circle()
+                    .strokeBorder(ink.opacity(0.9), lineWidth: 2.2)
+            } else {
+                Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+            }
+        }
+    }
+
+    private func chip(item: RingItem, rel: CGFloat, vis: CGFloat, isSelected: Bool) -> some View {
+        let a = angle + rel
+        let p = arcPoint(a)
+        // 用拨盘显示名（有短名就用短名）算宽度，药丸才会跟着变短。
+        let shownName = customNames[item.id] ?? item.name
+        let w = chipWidth(for: shownName)
+        let h = metrics.chipHeight
+
+        // 药丸不旋转（视频里全是水平的），只是把贴弧的那条边对准弧线。
+        let pos: CGPoint
+        switch layout.edge {
+        case .left: pos = CGPoint(x: p.x + w / 2, y: p.y)
+        case .right: pos = CGPoint(x: p.x - w / 2, y: p.y)
+        case .bottom: pos = CGPoint(x: p.x, y: p.y - h / 2)
+        case .top: pos = CGPoint(x: p.x, y: p.y + h / 2)
+        }
+
+        return ZStack {
+            // 药丸这一段的隐形底衬（见 hitBand 注释）：比药丸略大，
+            // 高度取「相邻两颗的间距」而不是药丸高度，正好把 3.4pt 的缝也盖住，
+            // 滚轮在缝里不会漏到桌面上。alpha 0.008，看不见。
+            RoundedRectangle(cornerRadius: metrics.chipRadius + 3, style: .continuous)
+                .fill(Color.black.opacity(0.008))
+                .frame(width: w + 10, height: metrics.chipPitch + 4)
+
+            Button {
+                onLaunch(item)
+            } label: {
+                HStack(spacing: 10) {
+                    chipIcon(item, size: chipIconSize, isSelected: isSelected)
+
+                    Text(shownName)
+                        .font(.system(size: 14.5, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(ink.opacity(isSelected ? 1 : 0.82))
+                        .lineLimit(1)
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, chipIconInset)
+                .padding(.trailing, 12)
+                .frame(width: w, height: h)
+                // 图标药丸的玻璃底：用户要求这个面板永远存在、不能关，
+                // 所以不受 dialAppearance.backdrop 控制；开关只管整盘那圈磨砂。
+                .background { ChipBackdrop(radius: metrics.chipRadius) }
+                .overlay {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
+                            .strokeBorder(ink.opacity(scheme == .dark ? 0.16 : 0.12), lineWidth: 0.8)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .shadow(color: .black.opacity(scheme == .dark ? 0.26 : 0.14), radius: 12, y: 4)
+            .environment(\.layoutDirection, layout.edge == .right ? .rightToLeft : .leftToRight)
+            .scaleEffect(isSelected ? 1.02 : 0.98)
+            .opacity(vis)
+        }
+        .position(pos)
+        .zIndex(Double(100 - abs(rel) / max(metrics.chipSpan, 0.001) * 100))
+    }
+
+    // MARK: 滚动位置条
+
+    /// 一条沿着刻度弧内侧走的小弧线，跟着刻度带一起弯——不能是直竖线，
+    /// 否则窗口一高，两端就戳到弧的上下外面去了。
+    private var scrollBar: some View {
+        let total = max(items.count, 1)
+        let span = metrics.tickSpan
+        // 位置条不跑整条刻度带：只在中间 60% 的弧上往来，两头留空。
+        // 跑满全程时，它从扇区一端滑到另一端，像条跟着刻度走的长线，
+        // 反而比刻度还抢眼；收进中段才像「一段指示」。
+        let travel: CGFloat = 0.60
+        let tSpan = span * travel
+        // 贴在刻度带内侧（往药丸那边挪一点），半径比刻度大一档。
+        let rBar = metrics.tickRadius + metrics.tickLength / 2 + 32
+        let progress = min(max(cur / CGFloat(max(total - 1, 1)), 0), 1)
+        // 长度 / 粗细只比刻度多一点点：完全等长等粗时，位置条会混进刻度带里
+        // 认不出来。长度 ×1.25、线宽 +0.4 都是轻微区分，不回到早先 34pt/4 那么抢眼。
+        // 不再按「可见几颗 / 总数」伸缩，长度固定。
+        let barLength = tickLineLength * 1.25
+        let lw = tickLineWeight + 0.4
+        // .round 圆头两端各多伸 lw/2，减掉才是想要的视觉长度。
+        let barArcLength = max(barLength - lw, 1)
+        let frac = min(1, barArcLength / max(rBar * 2 * tSpan, 1))
+        let from = progress * (1 - frac)
+        // 颜色跟刻度、页点统一用墨色（深色白、浅色黑），不叠光晕或反色描边。
+
+        // 自己采样画弧：addArc 的 clockwise 在 SwiftUI 坐标系里容易搞反方向，
+        // 采样能保证起点一定在弧的上端（progress = 0）。
+        let arc = Path { p in
+            let steps = 48
+            var points: [CGPoint] = []
+            points.reserveCapacity(steps + 1)
+            for i in 0...steps {
+                let a = angle - tSpan + 2 * tSpan * CGFloat(i) / CGFloat(steps)
+                points.append(CGPoint(x: center.x + cos(a) * rBar,
+                                      y: center.y + sin(a) * rBar))
+            }
+            p.addLines(points)
+        }
+
+        // 整条一次 stroke，圆头收尾就够了：不做首尾逐段虚化，也不叠反色细边。
+        let seg = arc.trim(from: from, to: min(from + frac, 1))
+        let style = StrokeStyle(lineWidth: lw, lineCap: .round)
+        return seg.stroke(ink.opacity(0.9), style: style)
+            .opacity(barVisible ? 1 : 0)
+            .animation(.easeInOut(duration: 0.15), value: barVisible)
+            .allowsHitTesting(false)
+    }
+}
+
+/// 沿拨盘弧线的一圈扇环，给整盘背景的液态玻璃当 Shape 用（`.glassEffect(in:)` 只吃 Shape）。
+/// 直接铺在窗口坐标里，不跟着 rect 缩放。
+private struct ArcBandShape: Shape {
+    let center: CGPoint
+    let angle: CGFloat
+    let rIn: CGFloat
+    let rOut: CGFloat
+    let span: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let steps = 40
+        var outer: [CGPoint] = []
+        var inner: [CGPoint] = []
+        outer.reserveCapacity(steps + 1)
+        inner.reserveCapacity(steps + 1)
+        for i in 0...steps {
+            let a = angle - span + 2 * span * CGFloat(i) / CGFloat(steps)
+            outer.append(CGPoint(x: center.x + cos(a) * rOut, y: center.y + sin(a) * rOut))
+            inner.append(CGPoint(x: center.x + cos(a) * rIn, y: center.y + sin(a) * rIn))
+        }
+        p.addLines(outer + inner.reversed())
+        p.closeSubpath()
+        return p
+    }
+}
+
+// MARK: - 底材
+
+/// 药丸底：macOS 26 用原生 Dock 那一档玻璃，否则退回深色半透明。
+///
+/// 三层缺一不可（Tungsten Edge 的路子）：
+///   1. `NativeGlassPlate` + 私有 variant 3 —— 底板色、随背景明暗的 1px 亮边、内折射全由系统画；
+///   2. `NativeBackdrop`（3/255 的 behindWindow 订阅层）—— `NativeGlass` 内部已带。
+///      少了它 WindowServer 不持续喂背景数据，玻璃「只透不雾」，看着就像一块半透明色片；
+///   3. 窗口自称永远活跃 —— `RingPanel` 继承 `NativeGlassPanel` 已处理。
+///
+/// **不要再叠黑色蒙层 / 手绘描边**：variant 自带亮边与底板，叠上去就是双层白边 + 一层白雾，
+/// 越叠越不像玻璃（之前药丸「完全没有玻璃效果」就是这两条一起犯的）。
+struct ChipBackdrop: View {
+    let radius: CGFloat
+    /// tint 强度倍率。药丸里装着图标和名字，压得实一点才托得住；
+    /// 页码条那种「空」的物件调到 0.55，否则一块实心黑片比里面三个点还抢眼。
+    var tintScale: Double = 1
+
+    @Environment(\.colorScheme) private var scheme
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+    }
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            // Tungsten Edge 的视图级那一层：.materialActiveAppearance(.active)
+            // + appearsActive 缺一不可。贴边面板永远成不了 key window、NSApp 也不活跃，
+            // 不把这两句钉住，系统会把液态玻璃降级成一块厚白磨砂 —— 看着「完全没有玻璃感」。
+            //
+            // 明暗由环境 colorScheme 决定（窗口跟随系统外观）。但 `.regular` 玻璃很通透，
+            // 深浅只靠背景决定：压在浅色壁纸/白色窗口上时，深色模式也会被照成一块白片，
+            // 白字直接读不出来。所以再按外观给一层同色 tint 把底色压实：
+            // 深色 → 黑 tint 压暗，浅色 → 白 tint 提亮。tint 只染色，不破坏模糊和高光。
+            shape
+                .fill(.clear)
+                .glassEffect(.regular
+                                .tint(scheme == .dark ? Color.black.opacity(0.38 * tintScale)
+                                                      : Color.white.opacity(0.45 * tintScale))
+                                .interactive(false),
+                             in: shape)
+                .materialActiveAppearance(.active)
+                .environment(\.appearsActive, true)
+        } else {
+            shape
+                .fill(scheme == .dark ? Color.black.opacity(0.42 * tintScale)
+                                      : Color.white.opacity(0.55 * tintScale))
+                .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+        }
+    }
+}
+
+/// 整块卡片的底。
+struct CardBackdrop: View {
+    let radius: CGFloat
+
+    var body: some View {
+        if #available(macOS 26.0, *), NativeGlassPrivate.isAvailable {
+            ZStack {
+                NativeGlassPlate(cornerRadius: radius, variant: NativeGlassPrivate.dockVariant)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(Color.black.opacity(0.44))
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.8)
+            }
+            .shadow(color: .black.opacity(0.34), radius: 18, y: 6)
+        } else {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.7)
+                )
+                .shadow(color: .black.opacity(0.34), radius: 18, y: 6)
+        }
+    }
+}
+
+/// 药丸宽度只跟名字有关，量一次就够。滚动时每帧都要算 8 颗，
+/// 每次都走一遍 `NSFont.size(withAttributes:)` 是白扔的 CPU。
+final class ChipWidthCache {
+    struct Key: Hashable {
+        let name: String
+        let minWidth: CGFloat
+        let maxWidth: CGFloat
+        let height: CGFloat
+    }
+    static let shared = ChipWidthCache()
+    var widths: [Key: CGFloat] = [:]
+}

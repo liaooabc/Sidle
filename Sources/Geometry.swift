@@ -1,0 +1,363 @@
+import AppKit
+import SwiftUI
+
+// MARK: - 吸附位置
+
+/// 面板贴哪条屏幕边。四个角 = 贴着那条边的靠角位置。
+enum Edge {
+    case left, right, bottom, top
+}
+
+/// 屏幕上的吸附点。
+enum Anchor: String, CaseIterable, Identifiable {
+    case leftBottom, leftCenter, leftTop
+    case rightBottom, rightCenter, rightTop
+    case bottomCenter, topCenter
+
+    var id: String { rawValue }
+
+    /// 目前只开放左右两侧（上/中/下三个位置）。上下两边先留着，
+    /// 等两侧手感定下来再放出来。
+    static let sideAnchors: [Anchor] = [.leftTop, .leftCenter, .leftBottom,
+                                        .rightTop, .rightCenter, .rightBottom]
+
+    var title: String {
+        switch self {
+        case .leftBottom: return "左下角"
+        case .leftCenter: return "左侧中间"
+        case .leftTop: return "左上角"
+        case .rightBottom: return "右下角"
+        case .rightCenter: return "右侧中间"
+        case .rightTop: return "右上角"
+        case .bottomCenter: return "底部中间"
+        case .topCenter: return "顶部中间"
+        }
+    }
+
+    var edge: Edge {
+        switch self {
+        case .leftBottom, .leftCenter, .leftTop: return .left
+        case .rightBottom, .rightCenter, .rightTop: return .right
+        case .bottomCenter: return .bottom
+        case .topCenter: return .top
+        }
+    }
+
+    /// 沿边的位置：0 = 边起点，0.5 = 中点，1 = 边终点（左/右边：起点在下）。
+    var along: CGFloat {
+        switch self {
+        case .leftBottom, .rightBottom: return 0
+        case .leftCenter, .rightCenter, .bottomCenter, .topCenter: return 0.5
+        case .leftTop, .rightTop: return 1
+        }
+    }
+
+    /// 指向屏幕内侧的单位向量（AppKit 坐标，y 向上）。
+    var inward: CGVector {
+        switch edge {
+        case .left: return CGVector(dx: 1, dy: 0)
+        case .right: return CGVector(dx: -1, dy: 0)
+        case .bottom: return CGVector(dx: 0, dy: 1)
+        case .top: return CGVector(dx: 0, dy: -1)
+        }
+    }
+
+    /// 热区：角上是 26×26 的方块，边上是 7pt 宽、居中的六成带。
+    func hotZone(in screen: CGRect) -> CGRect {
+        switch self {
+        case .leftBottom:
+            return CGRect(x: screen.minX, y: screen.minY, width: 26, height: 26)
+        case .leftTop:
+            return CGRect(x: screen.minX, y: screen.maxY - 26, width: 26, height: 26)
+        case .rightBottom:
+            return CGRect(x: screen.maxX - 26, y: screen.minY, width: 26, height: 26)
+        case .rightTop:
+            return CGRect(x: screen.maxX - 26, y: screen.maxY - 26, width: 26, height: 26)
+        case .leftCenter:
+            return CGRect(x: screen.minX, y: screen.midY - screen.height * 0.30,
+                          width: 7, height: screen.height * 0.60)
+        case .rightCenter:
+            return CGRect(x: screen.maxX - 7, y: screen.midY - screen.height * 0.30,
+                          width: 7, height: screen.height * 0.60)
+        case .bottomCenter:
+            return CGRect(x: screen.midX - screen.width * 0.30, y: screen.minY,
+                          width: screen.width * 0.60, height: 7)
+        case .topCenter:
+            return CGRect(x: screen.midX - screen.width * 0.30, y: screen.maxY - 7,
+                          width: screen.width * 0.60, height: 7)
+        }
+    }
+}
+
+// MARK: - 尺寸
+
+/// 全部尺寸都从参考视频量出来的比例换算：刻度弧半径 701 / 面板宽 1045 = 0.67，
+/// 药丸弧半径 884 / 刻度弧 701 = 1.26，刻度角跨度 ±32°，药丸角间距约 6°。
+struct RingMetrics {
+    /// 药丸最大宽度（真实宽度按名字长度自适应，够放图标 + 名字即可，别拖一长条）。
+    var chipWidth: CGFloat = 178
+    var chipMinWidth: CGFloat = 100
+    var chipHeight: CGFloat = 43
+    var chipRadius: CGFloat = 21
+
+    /// 刻度弧半径（弦长决定卡片高度）。
+    var tickRadius: CGFloat = 400
+    /// 一根刻度沿半径方向的长度。
+    var tickLength: CGFloat = 16
+    /// 相邻两根刻度的角间距。取药丸间距的一半（动态算，不写死）——这样每颗 app
+    /// 对应 2 根刻度，停稳在任意一颗时正中必有一根刻度，和固定中心刻度完全重合。
+    /// 写死 0.06 时和药丸间距 0.1001 不是整数倍，只有第一颗对得齐，其余都错开。
+    var tickStep: CGFloat { chipStep / 2 }
+    /// 刻度可见半角。别只跟药丸一起缩：刻度的半径比药丸弧小 16%，
+    /// 收同样的角度，刻度带会比药丸带短，弧就框不住两头。
+    var tickSpan: CGFloat = 0.505
+
+    /// 指针红条 / 滚动条蓝线的统一粗细，两处一定同宽。
+    var pointerWeight: CGFloat = 4
+
+    /// 药丸可见半角（含淡出区间）。弧跨度决定一次能看到几个图标，
+    /// 太小只能看到 4~5 个，显得空。
+    var chipSpan: CGFloat = 0.41
+    /// 从这个角开始淡出。
+    var chipFade: CGFloat = 0.26
+    /// 滚到第一个 / 最后一个时，整盘还能往外滑的槽位数（单位：颗）。
+    ///
+    /// 选中项永远吊在弧顶的话，滚到头就是「中间一颗、下面填满、上面空四格」，
+    /// 滚到尾反过来。允许越过两端滑出几格，选中那颗就能贴住弧的端头，
+    /// 两头都不留空。取 3：正好在淡出区之前，再多一格选中那颗就淡到看不清了。
+    var edgePad: CGFloat = 3
+
+    /// 刻度弧顶点距卡片内边缘的距离。
+    /// 得留够弧的弓高（r·(1-cos tickSpan) ≈ 61pt），否则弧的两端会跑到窗口外，
+    /// 刻度带和滚动条都会在上下两端被切掉。
+    var apexInset: CGFloat = 58
+    /// 刻度弧顶点到药丸贴弧边的距离（中间放指针）。
+    var gap: CGFloat = 64
+
+    /// 卡片离窗口边缘的留白。
+    var cardInset: CGFloat = 8
+    /// 卡片内部留白。
+    var cardPadding: CGFloat = 16
+
+    var arcRadius: CGFloat { tickRadius + gap }
+    /// 相邻药丸的角间距：药丸高度 + 一点缝，缝不能太大否则看到的太少。
+    var chipStep: CGFloat { 1.08 * chipHeight / arcRadius }
+    /// 一颗药丸在弧上占的长度（pt）。滚动换算的基准：
+    /// 手指在触控板上走这么多点，就正好翻一颗——这才是 Apple 那种 1:1 跟手。
+    var chipPitch: CGFloat { chipStep * arcRadius }
+
+    /// 卡片深度（从屏幕边往里长多少）。
+    var depth: CGFloat { apexInset + gap + chipWidth + cardPadding }
+    /// 卡片长度（沿屏幕边多长）。
+    var length: CGFloat { 2 * tickRadius * sin(tickSpan) + cardPadding * 2 }
+
+    func scaled(_ f: CGFloat) -> RingMetrics {
+        RingMetrics(chipWidth: chipWidth * f,
+                    chipMinWidth: chipMinWidth * f,
+                    chipHeight: chipHeight * f,
+                    chipRadius: chipRadius * f,
+                    tickRadius: tickRadius * f,
+                    tickLength: tickLength * f,
+                    tickSpan: tickSpan,
+                    chipSpan: chipSpan,
+                    chipFade: chipFade,
+                    edgePad: edgePad,
+                    apexInset: apexInset * f,
+                    gap: gap * f,
+                    cardInset: cardInset,
+                    cardPadding: cardPadding * f)
+    }
+
+    static let small = RingMetrics().scaled(0.88)
+    static let medium = RingMetrics()
+    static let large = RingMetrics().scaled(1.14)
+
+    /// 设置面板 / 偏好里用字符串存尺寸。
+    static func preset(_ name: String) -> RingMetrics {
+        switch name {
+        case "small": return .small
+        case "large": return .large
+        default: return .medium
+        }
+    }
+
+    /// 反查：当前尺寸离哪一档最近（用来在设置面板里回显选中态）。
+    var presetName: String {
+        let candidates: [(String, CGFloat)] = [("small", Self.small.tickRadius),
+                                              ("medium", Self.medium.tickRadius),
+                                              ("large", Self.large.tickRadius)]
+        let nearest = candidates.min { abs($0.1 - tickRadius) < abs($1.1 - tickRadius) }
+        return nearest?.0 ?? "medium"
+    }
+}
+
+// MARK: - 版面
+
+/// 一块贴在屏幕边上的「浅弧刻度带」。
+///
+/// 弧心在屏幕外侧：刻度弧顶点贴着屏幕边，药丸从弧线往里长，
+/// 弧度很浅（弓高只有几十 pt），所以看起来是一条带子而不是一个半圆。
+struct BandLayout {
+    let edge: Edge
+    let size: CGSize
+    /// 弧心（视图坐标，y 向下）。
+    let center: CGPoint
+    /// 指向屏幕内侧的角（视图坐标）。
+    let angle: CGFloat
+
+    init(edge: Edge, metrics: RingMetrics) {
+        self.edge = edge
+        let depth = metrics.depth + metrics.cardInset * 2
+        let length = metrics.length + metrics.cardInset * 2
+        switch edge {
+        case .left, .right:
+            size = CGSize(width: depth, height: length)
+        case .bottom, .top:
+            size = CGSize(width: length, height: depth)
+        }
+
+        let inset = metrics.cardInset + metrics.apexInset
+        let apex: CGPoint
+        switch edge {
+        case .left:
+            apex = CGPoint(x: inset, y: size.height / 2)
+            angle = 0
+        case .right:
+            apex = CGPoint(x: size.width - inset, y: size.height / 2)
+            angle = .pi
+        case .bottom:
+            apex = CGPoint(x: size.width / 2, y: size.height - inset)
+            angle = -.pi / 2
+        case .top:
+            apex = CGPoint(x: size.width / 2, y: inset)
+            angle = .pi / 2
+        }
+        center = CGPoint(x: apex.x - cos(angle) * metrics.tickRadius,
+                         y: apex.y - sin(angle) * metrics.tickRadius)
+    }
+
+    /// 窗口在屏幕坐标系里的位置（AppKit，原点左下）。
+    func frame(on screen: CGRect, anchor: Anchor) -> CGRect {
+        let margin: CGFloat = 0
+        var origin = CGPoint.zero
+        switch edge {
+        case .left:
+            origin.x = screen.minX + margin
+            origin.y = alongOrigin(screen.minY, screen.maxY, anchor.along)
+        case .right:
+            origin.x = screen.maxX - size.width - margin
+            origin.y = alongOrigin(screen.minY, screen.maxY, anchor.along)
+        case .bottom:
+            origin.y = screen.minY + margin
+            origin.x = alongOrigin(screen.minX, screen.maxX, anchor.along)
+        case .top:
+            origin.y = screen.maxY - size.height - margin
+            origin.x = alongOrigin(screen.minX, screen.maxX, anchor.along)
+        }
+
+        let rect = CGRect(x: origin.x, y: origin.y, width: size.width, height: size.height)
+        // 夹在屏幕内，避免贴角时溢出。
+        let x = min(max(rect.minX, screen.minX), max(screen.minX, screen.maxX - size.width))
+        let y = min(max(rect.minY, screen.minY), max(screen.minY, screen.maxY - size.height))
+        return CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+    }
+
+    private func alongOrigin(_ low: CGFloat, _ high: CGFloat, _ along: CGFloat) -> CGFloat {
+        let room = high - low - (edge == .left || edge == .right ? size.height : size.width)
+        if along <= 0 { return low + 12 }
+        if along >= 1 { return low + room - 12 }
+        return low + room / 2
+    }
+}
+
+// MARK: - 应用目录
+
+struct RingItem: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let url: URL
+    let hue: Double
+    /// 真实 app 图标。取不到时退回「彩色圆底 + 首字母」。
+    let icon: NSImage?
+
+    /// 图标是 NSImage，不能直接参与比较；列表本身只按 id 认身份。
+    static func == (lhs: RingItem, rhs: RingItem) -> Bool { lhs.id == rhs.id }
+
+    var glyph: String { String(name.prefix(1)).uppercased() }
+
+    var color: Color { Color(hue: hue, saturation: 0.60, brightness: 0.88) }
+    var deepColor: Color { Color(hue: hue, saturation: 0.72, brightness: 0.62) }
+}
+
+enum Catalog {
+
+    static func scan() -> [RingItem] {
+        let fm = FileManager.default
+        // 只扫应用主目录，不扫 Utilities（实用工具）——里面的系统/终端类小工具
+        // 不进拨盘，也不出现在设置面板的候选里。自动页取全部、自定义页按 id 查，
+        // 都基于这份结果，所以去掉扫描源一处即可，已保存的面板里也不会残留。
+        var roots = ["/Applications",
+                     "/System/Applications"]
+        let home = fm.homeDirectoryForCurrentUser
+        roots.append(home.appendingPathComponent("Applications").path)
+
+        var seen = Set<String>()
+        var items: [RingItem] = []
+        let selfPath = Bundle.main.bundleURL.standardizedFileURL.path
+
+        for root in roots {
+            let urls = (try? fm.contentsOfDirectory(at: URL(fileURLWithPath: root),
+                                                    includingPropertiesForKeys: nil,
+                                                    options: [.skipsHiddenFiles])) ?? []
+            for url in urls where url.pathExtension == "app" {
+                let path = url.standardizedFileURL.path
+                if path == selfPath { continue }
+                guard seen.insert(path).inserted else { continue }
+                guard let bundle = Bundle(url: url) else { continue }
+                let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                    ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                    ?? url.deletingPathExtension().lastPathComponent
+                let id = bundle.bundleIdentifier ?? path
+                items.append(RingItem(id: id, name: name, url: url,
+                                      hue: hue(for: id), icon: icon(for: url, path: path)))
+            }
+        }
+        items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return items
+    }
+
+    /// 取 app 的真实图标（Big Sur 之后的圆角方形）。
+    ///
+    /// `icon(forFile:)` 返回的是 NSWorkspace 的共享缓存对象，直接改 size 会污染
+    /// 其它调用方，所以先 copy 一份。图标本身给 64pt，2x 屏幕上按 32pt 显示刚好。
+    static func icon(for url: URL, path: String) -> NSImage? {
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        guard let image = NSWorkspace.shared.icon(forFile: path).copy() as? NSImage else { return nil }
+        image.size = NSSize(width: 64, height: 64)
+        return image
+    }
+
+    static func hue(for seed: String) -> Double {        var hash: UInt64 = 5381
+        for byte in seed.utf8 { hash = (hash &* 33) &+ UInt64(byte) }
+        return Double(hash % 360) / 360.0
+    }
+}
+
+enum Debug {
+    /// 默认关闭：滚动监听里的日志是逐事件打的，落盘 I/O 会直接拖慢滚动。
+    /// 需要排查时用 `ORBIT_DEBUG=1` 启动。
+    static let enabled = ProcessInfo.processInfo.environment["ORBIT_DEBUG"] == "1"
+
+    static func log(_ message: String) {
+        guard enabled else { return }
+        let line = "[\(Date())] \(message)\n"
+        let url = URL(fileURLWithPath: "/tmp/orbit-debug.log")
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(line.data(using: .utf8) ?? Data())
+            try? handle.close()
+        } else {
+            try? line.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+}

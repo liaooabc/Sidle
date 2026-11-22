@@ -1,0 +1,436 @@
+import AppKit
+import Combine
+import SwiftUI
+
+// MARK: - 面板模型
+
+/// 拨盘上的一页。`appIDs == nil` 表示自动页——内容由扫描结果或使用记录决定，
+/// 不需编辑；但用户可以删掉它，和别的页一样（首次安装 / 首次升级时默认放一页）。
+struct OrbitPanel: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var appIDs: [String]?
+
+    var automatic: Bool { appIDs == nil }
+    /// 「最近使用」自动页：内容来自 RecentStore，按最近启动排序。
+    /// 用固定 id 识别，老存档里没有这个字段也不需要迁移。
+    var isRecent: Bool { id == Self.recentID }
+    var appCount: Int { appIDs?.count ?? 0 }
+
+    static let allID = "orbit.panel.all"
+    static let recentID = "orbit.panel.recent"
+    static var all: OrbitPanel { OrbitPanel(id: allID, name: "全部", appIDs: nil) }
+    static var recent: OrbitPanel { OrbitPanel(id: recentID, name: "最近使用", appIDs: nil) }
+}
+
+// MARK: - 页库
+
+/// 页面的唯一真相：设置面板改它，拨盘读它，改完立刻落盘。
+///
+/// 存成 JSON 而不是「每页一个 key」：页名和顺序都是用户自己排的，
+/// 拆成多个 key 之后增删一页要动好几处，容易和内存里的顺序对不上。
+final class PanelStore: ObservableObject {
+    static let defaultsKey = "orbit.panels"
+    /// 页点最多画几个；再多就换成「3/7」这种文字。8 页够用了。
+    static let maxPages = 8
+
+    @Published private(set) var panels: [OrbitPanel]
+
+    /// 调试：ORBIT_EMPTY_APPS=1 时只在本进程内存里放一页空页，用来预览「空页提示」。
+    /// save() 在演示态直接返回，绝不写盘——用户的真实页面不受影响。
+    private var demoEmpty = false
+
+    /// 只插一次「最近使用」页：老用户升级后也能直接看到这个功能，
+    /// 但用户手动删掉之后不会再被塞回来。
+    private static let recentSeedKey = "orbit.recentSeeded"
+    /// 旧版本把这页插在第二位，升级后一次性挪到最前；之后用户自己排的序不再动。
+    private static let recentFirstKey = "orbit.recentMovedToFront"
+
+    init() {
+        panels = Self.load()
+        if ProcessInfo.processInfo.environment["ORBIT_EMPTY_APPS"] == "1" {
+            demoEmpty = true
+            panels = [OrbitPanel(id: "demo-empty", name: "空页预览", appIDs: [])]
+        } else {
+            let defaults = UserDefaults.standard
+            if !defaults.bool(forKey: Self.recentSeedKey) {
+                defaults.set(true, forKey: Self.recentSeedKey)
+                if !panels.contains(where: { $0.isRecent }), panels.count < Self.maxPages {
+                    panels.insert(.recent, at: 0)
+                    save()
+                }
+            }
+            if !defaults.bool(forKey: Self.recentFirstKey) {
+                defaults.set(true, forKey: Self.recentFirstKey)
+                if let at = panels.firstIndex(where: { $0.isRecent }), at != 0 {
+                    let moved = panels.remove(at: at)
+                    panels.insert(moved, at: 0)
+                    save()
+                }
+            }
+        }
+    }
+
+    // MARK: 读
+
+    var automaticIndex: Int {
+        panels.firstIndex(where: { $0.automatic }) ?? 0
+    }
+
+    func panel(id: String?) -> OrbitPanel? {
+        guard let id else { return nil }
+        return panels.first { $0.id == id }
+    }
+
+    func contains(_ appID: String, in panelID: String) -> Bool {
+        panel(id: panelID)?.appIDs?.contains(appID) ?? false
+    }
+
+    // MARK: 写
+
+    @discardableResult
+    func addPanel(named raw: String? = nil) -> String? {
+        guard panels.count < Self.maxPages else { return nil }
+        let name = uniqueName(raw ?? "面板 \(panels.count + 1)")
+        let created = OrbitPanel(id: UUID().uuidString, name: name, appIDs: [])
+        panels.append(created)
+        save()
+        return created.id
+    }
+
+    /// 用户删掉「最近使用」后，从设置里手动加回来。
+    /// 固定 id 让 RecentStore / 拨盘的识别保持简单；同一时间只允许一页。
+    @discardableResult
+    func addRecentPanel() -> String? {
+        guard panels.count < Self.maxPages,
+              !panels.contains(where: { $0.isRecent }) else { return nil }
+        panels.insert(.recent, at: 0)
+        save()
+        return OrbitPanel.recentID
+    }
+
+    func removePanel(id: String) {
+        guard let index = panels.firstIndex(where: { $0.id == id }) else { return }
+        // 保护页：最后一页不允许删，始终留一页兜底（里面可以没有 app）。
+        guard panels.count > 1 else { return }
+        panels.remove(at: index)
+        save()
+    }
+
+    func rename(id: String, to raw: String) {
+        guard let index = panels.firstIndex(where: { $0.id == id }),
+              !panels[index].automatic else { return }
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        panels[index].name = name
+        save()
+    }
+
+    /// 把整页挪到第 index 位之前（0...count，count=末尾）。
+    /// index 按「拖动前的顺序」解释，源页在目标之前时摘掉后目标左移一位。
+    @discardableResult
+    func movePanel(_ id: String, to index: Int) -> Bool {
+        guard let from = panels.firstIndex(where: { $0.id == id }) else { return false }
+        var at = index
+        if from < index { at -= 1 }
+        at = min(max(at, 0), panels.count - 1)
+        guard from != at else { return false }
+        let moved = panels.remove(at: from)
+        panels.insert(moved, at: at)
+        save()
+        return true
+    }
+
+    func toggle(_ appID: String, in panelID: String) {
+        guard let index = panels.firstIndex(where: { $0.id == panelID }),
+              var ids = panels[index].appIDs else { return }
+        if let at = ids.firstIndex(of: appID) {
+            ids.remove(at: at)
+        } else {
+            ids.append(appID)
+        }
+        panels[index].appIDs = ids
+        save()
+    }
+
+    /// 把 app 放到本页的「第 index 个位置之前」（0...count，count=末尾）。
+    /// 同时用于两种拖放：从左边「全部应用」拖进来 = 插入；在本页列表里拖动 = 重排。
+    /// index 按「拖放前的数组」解释（用户看到的那一行之前）；重排时源行会被先摘掉，
+    /// 若源行在目标之前，目标要左移一位，否则会往后错一格。
+    @discardableResult
+    func place(_ appID: String, in panelID: String, at index: Int) -> Bool {
+        guard let p = panels.firstIndex(where: { $0.id == panelID }),
+              var ids = panels[p].appIDs else { return false }
+        let from = ids.firstIndex(of: appID)
+        ids.removeAll { $0 == appID }
+        var at = index
+        if let from, from < index { at -= 1 }   // 重排：源在目标之前，摘掉后目标左移
+        at = min(max(at, 0), ids.count)
+        ids.insert(appID, at: at)
+        panels[p].appIDs = ids
+        save()
+        return true
+    }
+
+    /// 从本页移除 app（拖回左栏 / 点 ×）。不在页里就什么都不做。
+    func remove(_ appID: String, from panelID: String) {
+        guard let p = panels.firstIndex(where: { $0.id == panelID }),
+              var ids = panels[p].appIDs else { return }
+        guard ids.contains(appID) else { return }
+        ids.removeAll { $0 == appID }
+        panels[p].appIDs = ids
+        save()
+    }
+
+    func clear(_ panelID: String) {
+        guard let index = panels.firstIndex(where: { $0.id == panelID }),
+              panels[index].appIDs != nil else { return }
+        panels[index].appIDs = []
+        save()
+    }
+
+    private func uniqueName(_ base: String) -> String {
+        let existing = Set(panels.map { $0.name })
+        guard existing.contains(base) else { return base }
+        var n = 2
+        while existing.contains("\(base) \(n)") { n += 1 }
+        return "\(base) \(n)"
+    }
+
+    // MARK: 持久化
+
+    private func save() {
+        guard !demoEmpty else { return }
+        guard let data = try? JSONEncoder().encode(panels) else { return }
+        UserDefaults.standard.set(data, forKey: Self.defaultsKey)
+    }
+
+    private static func load() -> [OrbitPanel] {
+        let defaults = UserDefaults.standard
+        guard let data = defaults.data(forKey: defaultsKey),
+              let decoded = try? JSONDecoder().decode([OrbitPanel].self, from: data) else {
+            // 首次安装：一页默认「全部」。
+            return [.all]
+        }
+        // 保护页：老版本可能存过空数组，读回来也补一页兜底，绝不让页数为 0。
+        if decoded.isEmpty { return [.all] }
+        return Array(decoded.prefix(maxPages))
+    }
+}
+
+// MARK: - 使用记录
+
+/// 「最近使用」页的数据源：监听系统里的 app 激活事件，记下 id、时间、次数。
+///
+/// 直接听 NSWorkspace 而不是只在拨盘里点启动时记账：从 Dock / Spotlight 打开
+/// 的 app 也算「最近使用」，这页才有意义。拨盘自己不是普通 app，激活不到，
+/// 再按 bundle id 排掉自己，不会污染记录。
+final class RecentStore: ObservableObject {
+    private struct Entry: Codable {
+        var id: String
+        var lastUsed: Date
+        var count: Int
+    }
+
+    static let defaultsKey = "orbit.recentUsage"
+    /// 页上最多显示多少颗：再长就失去「最近」的意义，也让拨盘滚半天。
+    static let pageLimit = 15
+    /// 存档上限：常用 app 之外留些余量，旧记录自动淘汰。
+    static let storeLimit = 40
+
+    /// 已按最近使用排好序的 id（新 → 旧）。视图只读它，不直接碰 Entry。
+    @Published private(set) var orderedIDs: [String] = []
+
+    private var entries: [Entry] = []
+    private var observer: NSObjectProtocol?
+    /// 同一颗 app 连续激活（启动时会连发两条通知）只记一次，避免次数虚高。
+    private var lastRecord: (id: String, at: Date)?
+
+    init() {
+        entries = Self.load()
+        publish()
+    }
+
+    deinit {
+        if let observer {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
+
+    func start() {
+        guard observer == nil else { return }
+        observer = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self,
+                  let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let id = app.bundleIdentifier ?? app.bundleURL?.path,
+                  id != Bundle.main.bundleIdentifier
+            else { return }
+            self.record(id)
+        }
+    }
+
+    private func record(_ id: String) {
+        let now = Date()
+        if let last = lastRecord, last.id == id, now.timeIntervalSince(last.at) < 1 {
+            return
+        }
+        lastRecord = (id, now)
+
+        if let at = entries.firstIndex(where: { $0.id == id }) {
+            entries[at].lastUsed = now
+            entries[at].count += 1
+        } else {
+            entries.append(Entry(id: id, lastUsed: now, count: 1))
+        }
+        entries.sort { lhs, rhs in
+            if lhs.lastUsed != rhs.lastUsed { return lhs.lastUsed > rhs.lastUsed }
+            return lhs.count > rhs.count
+        }
+        if entries.count > Self.storeLimit {
+            entries.removeLast(entries.count - Self.storeLimit)
+        }
+        publish()
+        save()
+    }
+
+    private func publish() {
+        // 交给目录层先按扫描结果过滤，再截到 pageLimit。
+        // 这里如果先截断，常用终端 / 系统工具会占掉名额却显示不出来。
+        orderedIDs = entries.map(\.id)
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(entries) else { return }
+        UserDefaults.standard.set(data, forKey: Self.defaultsKey)
+    }
+
+    private static func load() -> [Entry] {
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+              let decoded = try? JSONDecoder().decode([Entry].self, from: data)
+        else { return [] }
+        return decoded.sorted { lhs, rhs in
+                if lhs.lastUsed != rhs.lastUsed { return lhs.lastUsed > rhs.lastUsed }
+                return lhs.count > rhs.count
+            }
+            .prefix(storeLimit).map { $0 }
+    }
+}
+
+// MARK: - app 目录
+
+/// 扫描结果的缓存：页面按 bundle id 查 app，拨盘按当前页取列表。
+final class AppCatalog: ObservableObject {
+    @Published private(set) var all: [RingItem] = []
+    private(set) var byID: [String: RingItem] = [:]
+
+    /// 用户自定义的显示名：bundle id → 短名。只作用于拨盘药丸；
+    /// 设置面板始终显示扫描出来的真名，方便认 app。
+    /// 按 id 存（不按名字）：app 换版本改名也不会丢自定义名。
+    private static let namesKey = "orbit.customNames"
+    @Published private(set) var customNames: [String: String] = {
+        UserDefaults.standard.dictionary(forKey: namesKey) as? [String: String] ?? [:]
+    }()
+
+    /// 拨盘上该 app 该显示的名字：有自定义短名就用它，否则用系统真名。
+    func displayName(for item: RingItem) -> String {
+        customNames[item.id] ?? item.name
+    }
+
+    /// 设置/清除自定义名。空串或纯空白 = 清除（恢复系统真名）。
+    /// 清掉空名而不是存空串，免得目录里堆一堆没用的键。
+    func setCustomName(_ raw: String, for id: String) {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var next = customNames
+        if name.isEmpty { next.removeValue(forKey: id) }
+        else { next[id] = name }
+        customNames = next
+        UserDefaults.standard.set(next, forKey: Self.namesKey)
+    }
+
+    func update(_ items: [RingItem]) {
+        all = items
+        var map: [String: RingItem] = [:]
+        map.reserveCapacity(items.count)
+        for item in items { map[item.id] = item }
+        byID = map
+    }
+
+    /// 一页真正要显示的 app。自定义页按用户勾选的顺序排；
+    /// 「最近使用」页按使用记录的顺序排；已经卸载掉的 app 直接跳过，不占位也不报错。
+    func items(for panel: OrbitPanel, recentIDs: [String] = []) -> [RingItem] {
+        if panel.isRecent {
+            // 先按目录过滤掉系统工具 / 已卸载 app，再截到一页长度。
+            return Array(recentIDs.compactMap { byID[$0] }.prefix(RecentStore.pageLimit))
+        }
+        guard let appIDs = panel.appIDs else { return all }
+        return appIDs.compactMap { byID[$0] }
+    }
+}
+
+// MARK: - 页状态
+
+/// 拨盘当前的页 + 切页过渡量。
+///
+/// `shift` 是沿屏幕边方向（左/右侧面板就是竖直方向）的位移，单位 pt；
+/// `opacity` 跟着位移一起淡出淡入。两者都由 RingController 的动画驱动，
+/// RingView 只负责渲染。
+final class PageState: ObservableObject {
+    @Published var items: [RingItem] = []
+    @Published var index = 0
+    @Published var total = 1
+    @Published var opacity: Double = 1
+    @Published var shift: CGFloat = 0
+    /// 当前页是不是「最近使用」：空页提示要按类型换文案。
+    @Published var isRecent = false
+}
+
+// MARK: - 设置面板的临时状态
+
+/// 设置里「面板」那一段的界面状态（当前看哪一页、搜索词）。
+/// 用 ObservableObject 而不是 @State：本机 swiftc 直接编宏那套起不来。
+final class PanelEditor: ObservableObject {
+    @Published var selectedID: String?
+    @Published var query = ""
+    /// 双击 app 名字就地编辑时，正在改的 bundle id + 输入框内容。
+    /// nil = 没有在改名。用 ObservableObject 而非 @State（本机 swiftc 编宏那套起不来）。
+    @Published var renamingID: String?
+    @Published var renamingText = ""
+    /// 页签双击就地改名时，正在改的页 id + 输入框内容。与 app 改名分开。
+    @Published var renamingPanelID: String?
+    @Published var renamingPanelText = ""
+
+    // 拖放态（普通 ObservableObject，不用 @State：本机裸 swiftc 编宏那套起不来）
+    /// 右栏拖动时，插入指示线画在第几位之前（0...count）；nil=不画。
+    @Published var dropInsertAt: Int?
+    /// 正在拖的 app id —— 右栏里这行半透明，给「我要把它挪走」的反馈。
+    @Published var draggingID: String?
+    /// 指针是否悬在左栏（「拖到这里移除」）；左栏据此高亮。
+    @Published var hoverCatalog = false
+
+    // 页签排序拖放态
+    /// 页签拖动时，插入指示线画在第几页之前（0...count）；nil=不画。
+    @Published var panelDropInsertAt: Int?
+    /// 正在拖的页 id —— 该页签半透明。
+    @Published var draggingPanelID: String?
+
+    /// 清掉一切拖放瞬时状态。切页 / 拖放结束都调。
+    func clearDrag() {
+        dropInsertAt = nil
+        draggingID = nil
+        hoverCatalog = false
+        panelDropInsertAt = nil
+        draggingPanelID = nil
+    }
+
+    func select(_ id: String) {
+        selectedID = id
+        query = ""
+        renamingID = nil
+        renamingPanelID = nil
+        clearDrag()
+    }
+}

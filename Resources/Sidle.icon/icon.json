@@ -1,0 +1,37 @@
+{
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "bg-light.png",
+          "name": "bg-light",
+          "opacity-specializations": [
+            {
+              "appearance": "dark",
+              "value": 0.0
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "image-name": "bg-dark.png",
+          "name": "bg-dark",
+          "opacity-specializations": [
+            {
+              "appearance": "light",
+              "value": 0.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}
