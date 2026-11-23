@@ -925,6 +925,11 @@ struct RingView: View {
 
 /// 页码圆点条：拨盘里显示的那块玻璃小牌，同时也是拖文件时提前显示的落点指示。
 /// 两处共用同一个视图，保证「先看到点、再展开面板」时外观严丝合缝。
+/// 当前页圆点的呼吸相位。用 ObservableObject 而不是 @State：本机裸 swiftc 编 @State 宏那套起不来。
+final class PageDotsBreathState: ObservableObject {
+    @Published var breathing = false
+}
+
 struct PageDotsView: View {
     let pageCount: Int
     let pageIndex: Int
@@ -933,6 +938,9 @@ struct PageDotsView: View {
     /// 面板里点圆点可以切页；落点指示窗口忽略鼠标，传 nil 即可。
     var onPick: ((Int) -> Void)? = nil
 
+    /// 当前页圆点的轻微呼吸：只缩放、不上颜色。以 1.14 为中心在 1.08↔1.20 间往复。
+    /// 用 ObservableObject 而不是 @State：本机裸 swiftc 编宏那套起不来。
+    @ObservedObject private var breath = PageDotsBreathState()
 
     @Environment(\.colorScheme) private var scheme
     private var ink: Color { scheme == .dark ? .white : .black }
@@ -970,6 +978,12 @@ struct PageDotsView: View {
             }
             .shadow(color: .black.opacity(scheme == .dark ? 0.14 : 0.08), radius: 5, y: 2)
             .animation(.easeOut(duration: 0.16), value: pageCount)
+            .onAppear {
+                // 很轻的往复呼吸：easeInOut + autoreverses，只有当前页那颗圆点在动。
+                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+                    breath.breathing = true
+                }
+            }
         }
     }
 
@@ -983,7 +997,8 @@ struct PageDotsView: View {
         return Circle()
             .fill(ink.opacity(active ? 0.9 : 0.42))
             .frame(width: 7, height: 7)
-            .scaleEffect(active ? 1.14 : 1)
+            // 当前页：静态放大 1.08 + 极轻呼吸（1.08↔1.20）；其余固定 1。只缩放不上色。
+            .scaleEffect(active ? (breath.breathing ? 1.20 : 1.08) : 1)
             .frame(width: 10, height: 15)
             .contentShape(Rectangle())
             .onTapGesture { onPick?(index) }
