@@ -17,14 +17,15 @@ private final class FolderMenuPanel: NativeGlassPanel {
 /// 拖出源的回调桥。NSHostingView 已遵循 NSDraggingSource 且方法不可覆写，
 /// 所以另外用一个轻量对象当 source，拖出结束时回调宿主清状态。
 private final class DragOutSource: NSObject, NSDraggingSource {
-    var onEnd: (() -> Void)?
+    /// 拖放结束时把系统判定的操作带回来：[] = 取消/落空，其余 = 成功落地。
+    var onEnd: ((NSDragOperation) -> Void)?
     func draggingSession(_ session: NSDraggingSession,
                          sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         .copy   // 拖到桌面默认复制一份；系统自己播拖放音效，这里不重复播
     }
     func draggingSession(_ session: NSDraggingSession,
                          endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-        onEnd?()
+        onEnd?(operation)
     }
 }
 
@@ -64,8 +65,8 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     var dragOutURLAt: ((CGPoint) -> URL?)?
     /// 拖出真正开始（超过阈值）时通知控制器冻结收起、抑制接下来的误点击。
     var onDragOutBegin: (() -> Void)?
-    /// 拖到桌面松手后通知控制器恢复自动收起。
-    var onDragOutEnd: (() -> Void)?
+    /// 拖到桌面松手后通知控制器恢复自动收起；operation 为 [] 表示取消，药丸要回来。
+    var onDragOutEnd: ((NSDragOperation) -> Void)?
     private var dragHighlight = false
 
     /// 按住文件药丸准备拖出的屏幕起点与 URL。nil = 这次按下不是可拖出的文件。
@@ -169,12 +170,12 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
                 item.setDraggingFrame(NSRect(x: local.x - 14, y: local.y - 14,
                                              width: 28, height: 28), contents: nil)
                 let source = DragOutSource()
-                source.onEnd = { [weak self] in
+                source.onEnd = { [weak self] operation in
                     guard let self else { return }
                     self.dragOutStart = nil
                     self.dragOutFile = nil
                     self.draggingOut = false
-                    self.onDragOutEnd?()
+                    self.onDragOutEnd?(operation)
                 }
                 beginDraggingSession(with: [item], event: event, source: source)
                 return
@@ -335,6 +336,11 @@ final class RingController {
     private var isPanning = false
     /// 是否正把文件药丸拖出到桌面：同样冻结收起，免得拖到一半面板没了。
     private var isDraggingOut = false
+    /// 本次拖出的文件药丸：拖影一拿起就从拨盘上摘掉，落空再放回来。
+    private var dragOutItem: RingItem?
+    private var dragOutIndex = 0
+    /// 拖出的是不是文件收藏页顶层的药丸（只有这种才真正取消收录）。
+    private var dragOutFromShelf = false
     /// 一次拖动结束后，紧接着的那次 mouseUp 会被 SwiftUI 误判成点击启动；
     /// 用时间戳压住一小段窗口内的 launch。
     private var suppressLaunchUntil = Date.distantPast
@@ -694,7 +700,13 @@ final class RingController {
             let item = self.pageItems[idx]
             guard item.kind == .file else { return nil }
             let url = item.url.standardizedFileURL
-            return FileManager.default.fileExists(atPath: url.path) ? url : nil
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            self.dragOutItem = item
+            self.dragOutIndex = idx
+            // 只有文件收藏页顶层的药丸是「收录」，拖出去才算真正拿走。
+            self.dragOutFromShelf = self.panels.panels.indices.contains(self.pageIndex)
+                && self.panels.panels[self.pageIndex].isFilePage
+            return url
         }
         hosting.onDragOutBegin = { [weak self] in
             guard let self else { return }
@@ -702,11 +714,48 @@ final class RingController {
             self.cancelHide()
             // 拖出结束的 mouseUp 会被当成点击启动文件，压一小段窗口吞掉。
             self.suppressLaunchUntil = Date().addingTimeInterval(0.4)
+            // 拖影一拿起，拨盘里这颗药丸就消失；落空了再在 onDragOutEnd 放回来。
+            guard let item = self.dragOutItem,
+                  let idx = self.pageItems.firstIndex(where: { $0.id == item.id }) else { return }
+            self.dragOutIndex = idx
+            let rest = self.pageItems.filter { $0.id != item.id }
+            withAnimation(.easeOut(duration: 0.12)) {
+                self.pageItems = rest
+                self.page.items = rest
+            }
+            let keep = min(max(Int(self.wheel.cur.rounded()), 0), max(rest.count - 1, 0))
+            self.wheel.reset(count: rest.count)
+            self.wheel.seed(CGFloat(keep))
         }
-        hosting.onDragOutEnd = { [weak self] in
+        hosting.onDragOutEnd = { [weak self] operation in
             guard let self else { return }
             self.isDraggingOut = false
-            self.armHideAfterDragLeave()
+            defer { self.armHideAfterDragLeave() }
+            let item = self.dragOutItem
+            self.dragOutItem = nil
+            guard let item else { return }
+            let succeeded = operation != []
+            if succeeded && self.dragOutFromShelf,
+               self.panels.panels.indices.contains(self.pageIndex) {
+                // 真·拿走：取消收录并删掉收藏目录里的原件（桌面已有一份副本）。
+                let panelID = self.panels.panels[self.pageIndex].id
+                let url = item.url.standardizedFileURL
+                self.panels.removeFile(from: panelID, path: url.path)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    if FileManager.default.fileExists(atPath: url.path) {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                }
+                self.refreshPage()
+            } else {
+                // 拖到一半取消 / 拖空（或文件夹里的文件只是复制出去）：药丸回到原位。
+                let items = self.pageItemsFor(self.pageIndex)
+                self.pageItems = items
+                self.page.items = items
+                self.wheel.reset(count: items.count)
+                self.wheel.seed(CGFloat(min(self.dragOutIndex, max(items.count - 1, 0))))
+            }
+            self.dragOutFromShelf = false
         }
         // 兜底命中区对齐「整片面板背景」：半径从「刻度内侧」一直铺到「药丸末端」
         // （和 RingView.panelBackdrop 同范围），角度在可见扇区内。
