@@ -363,11 +363,41 @@ final class RingController {
         }
     }
 
-    /// 读拖动剪贴板判断「用户正在拖文件」。dragPboard 在拖动中带 fileURL 类型；
-    /// 鼠标键松开即视为拖动结束。状态一开始/一结束就顺手挂上/撤掉落点指示。
+    /// 左键按下瞬间的屏幕位置和 drag 剪贴板版本号。
+    /// 用来把「真的在拖文件」跟「剪贴板残留 fileURL + 只是按了一下鼠标」区分开。
+    private var dragPressPoint: NSPoint?
+    private var dragPasteboardAtPress = -1
+
+    /// 读拖动剪贴板判断「用户正在拖文件」。
+    ///
+    /// 不能只看 `types 有 fileURL && 左键按住`：dragPboard 里的类型会残留，
+    /// 之前拖过文件后，随手按住鼠标（点药丸、拖页码条换边）都会被误判成拖文件，
+    /// 彩虹条和面板就跟着弹出来。真正的拖动有三个特征：
+    /// 1. 左键按住；2. 按住后鼠标真的移动过；3. 系统往 dragPboard 重新写入了内容
+    /// （changeCount 变化）。三个同时满足才算。
     private func updateFileDragState() {
-        let hasFiles = NSPasteboard(name: .drag).types?.contains(.fileURL) ?? false
-        let active = hasFiles && (NSEvent.pressedMouseButtons & 1) != 0
+        let pressing = (NSEvent.pressedMouseButtons & 1) != 0
+        guard pressing else {
+            dragPressPoint = nil
+            if fileDragActive {
+                fileDragActive = false
+                hideDropGuide()
+            }
+            return
+        }
+
+        let pb = NSPasteboard(name: .drag)
+        let now = NSEvent.mouseLocation
+        if dragPressPoint == nil {
+            dragPressPoint = now
+            dragPasteboardAtPress = pb.changeCount
+            return
+        }
+        let moved = hypot(now.x - dragPressPoint!.x, now.y - dragPressPoint!.y) > 5
+        let rewritten = pb.changeCount != dragPasteboardAtPress
+        let hasFiles = pb.types?.contains(.fileURL) ?? false
+        let active = moved && rewritten && hasFiles
+
         guard active != fileDragActive else { return }
         fileDragActive = active
         if active {
