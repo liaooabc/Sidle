@@ -202,6 +202,98 @@ final class DialAppearance: ObservableObject {
     }
 }
 
+/// 整盘静态背景层：隐形命中底衬 + 整盘液态玻璃。
+///
+/// 这一层只跟版面（metrics/layout）、外观开关、深浅色走，**完全不随滚动位置变化**。
+/// 但它是整块窗口里最大、最贵的一片液态玻璃（还叠了 mask 渐变）。原先内联在
+/// `RingView.content` 里，`cur` 每帧变化就会连同这层一起重建、重新提交给
+/// WindowServer 合成——主线程采样几乎全空、卡顿全在合成阶段，元凶就是它。
+///
+/// 封成 `Equatable` 视图并在调用处加 `.equatable()`：滚动时 SwiftUI 比对参数
+/// 完全相同，直接跳过本层的 body 求值与图层提交。滚动时只有真正要动的药丸、
+/// 刻度、滚动条更新，合成压力骤降。参数像素级照搬原实现，视觉零变化。
+private struct DialBackdrop: View, Equatable {
+    let metrics: RingMetrics
+    let layout: BandLayout
+    let showBackdrop: Bool
+    let scheme: ColorScheme
+
+    private var center: CGPoint { layout.center }
+    private var angle: CGFloat { layout.angle }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            hitBand
+            if showBackdrop { panelBackdrop }
+        }
+    }
+
+    /// 窗口底色已经从整块矩形改成 `.clear`。但像素不能真没有——全透明像素在
+    /// WindowServer 那层不参与命中，滚轮会穿透。所以沿刻度带画一条 alpha 0.008
+    /// 的弧形带：看不见，但像素在，滚轮事件进得来。药丸段底衬在 `chip` 里按颗铺。
+    private var hitBand: some View {
+        let rIn = metrics.tickRadius - 60
+        let rOut = metrics.arcRadius + metrics.chipWidth + metrics.cardPadding
+        let span = metrics.tickSpan + 0.03
+        let steps = 40
+        let path = Path { p in
+            var outer: [CGPoint] = []
+            var inner: [CGPoint] = []
+            outer.reserveCapacity(steps + 1)
+            inner.reserveCapacity(steps + 1)
+            for i in 0...steps {
+                let a = angle - span + 2 * span * CGFloat(i) / CGFloat(steps)
+                outer.append(CGPoint(x: center.x + cos(a) * rOut, y: center.y + sin(a) * rOut))
+                inner.append(CGPoint(x: center.x + cos(a) * rIn, y: center.y + sin(a) * rIn))
+            }
+            p.addLines(outer + inner.reversed())
+            p.closeSubpath()
+        }
+        return path
+            .fill(Color.black.opacity(0.008))
+            .allowsHitTesting(false)
+    }
+
+    /// 整盘背景：跟 hitBand 同一条扇环，画成液态玻璃（macOS 26+），两端按弧角渐隐。
+    /// 老系统退回 ultraThinMaterial。钉住活跃态，避免被系统降级成厚白磨砂。
+    private var panelBackdrop: some View {
+        let rIn = metrics.tickRadius - 60
+        let rOut = metrics.arcRadius + metrics.chipWidth + metrics.cardPadding
+        let span = metrics.tickSpan + 0.03
+        let band = ArcBandShape(center: center, angle: angle, rIn: rIn, rOut: rOut, span: span)
+        let fade = LinearGradient(
+            gradient: Gradient(stops: [
+                .init(color: .clear, location: 0),
+                .init(color: .white, location: 0.30),
+                .init(color: .white, location: 0.70),
+                .init(color: .clear, location: 1),
+            ]),
+            startPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 0),
+                                  y: angle == 0 ? 0 : (angle == .pi ? 1 : 0.5)),
+            endPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 1),
+                                y: angle == 0 ? 1 : (angle == .pi ? 0 : 0.5))
+        )
+        return Group {
+            if #available(macOS 26.0, *) {
+                band.fill(.clear)
+                    .glassEffect(.regular
+                                    .tint(scheme == .dark ? Color.black.opacity(0.16)
+                                                          : Color.white.opacity(0.20))
+                                    .interactive(false),
+                                 in: band)
+                    .materialActiveAppearance(.active)
+                    .environment(\.appearsActive, true)
+            } else {
+                band.fill(.ultraThinMaterial)
+                    .overlay(band.fill(scheme == .dark ? Color.black.opacity(0.06)
+                                                       : Color.white.opacity(0.09)))
+            }
+        }
+        .mask(band.fill(fade))
+        .allowsHitTesting(false)
+    }
+}
+
 struct RingView: View {
     /// 玻璃背景开关，由设置面板的「通用」页写入。
     @ObservedObject var dialAppearance: DialAppearance
@@ -277,12 +369,16 @@ struct RingView: View {
 
     private var content: some View {
         ZStack(alignment: .topLeading) {
-            // 隐形底衬：只沿弧铺，不再是整块矩形。见 hitBand 注释。
-            hitBand
-            // 整盘玻璃底：沿弧铺一层系统磨砂，把刻度+药丸一起托住，
-            // 背后窗口/壁纸的颜色被挡住，可读性不再看背景脸色。弧外仍全透明。
-            // 开关只控制这一层；图标药丸自己的玻璃底始终保留（见 chip 的 background）。
-            if dialAppearance.backdrop { panelBackdrop }
+            // 隐形底衬 + 整盘玻璃底：这两层完全不随滚动变化（只跟版面/外观走）。
+            // 单独封成 Equatable 视图并用 .equatable() 包装，滚动时 cur 逐帧变化
+            // 触发 RingView 重建，SwiftUI 比对后直接跳过这一层——那片最大、最贵的
+            // 液态玻璃（带 mask 渐变）不再每帧重新提交给 WindowServer 合成。
+            // 这是滚动流畅度的关键：滚动时只有药丸/刻度/滚动条这些真正要动的层更新。
+            DialBackdrop(metrics: metrics,
+                         layout: layout,
+                         showBackdrop: dialAppearance.backdrop,
+                         scheme: scheme)
+                .equatable()
             // 滚动条压在窗口最边上，得先画，否则会盖住药丸。
             scrollBar
             ticks
@@ -374,51 +470,6 @@ struct RingView: View {
         }
     }
 
-    /// 整盘背景：跟 hitBand 同一条扇环，画成液态玻璃（macOS 26+）。
-    /// 两端按弧角渐隐，跟刻度、药丸的端头虚化对齐，不留硬切的方块边。
-    /// 老系统退回 ultraThinMaterial，保证还能用。
-    private var panelBackdrop: some View {
-        let rIn = metrics.tickRadius - 60
-        // 药丸从 arcRadius 处往屏幕内横长最多 chipWidth，底要盖到它末端。
-        let rOut = metrics.arcRadius + metrics.chipWidth + metrics.cardPadding
-        let span = metrics.tickSpan + 0.03
-        let band = ArcBandShape(center: center, angle: angle, rIn: rIn, rOut: rOut, span: span)
-        // 沿弧方向两端渐隐：内层 70% 全显，最外 30% 收到 0。
-        let fade = LinearGradient(
-            gradient: Gradient(stops: [
-                .init(color: .clear, location: 0),
-                .init(color: .white, location: 0.30),
-                .init(color: .white, location: 0.70),
-                .init(color: .clear, location: 1),
-            ]),
-            startPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 0),
-                                  y: angle == 0 ? 0 : (angle == .pi ? 1 : 0.5)),
-            endPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 1),
-                                y: angle == 0 ? 1 : (angle == .pi ? 0 : 0.5))
-        )
-        // 液态玻璃：跟药丸同源的 .regular.tint，深色压暗、浅色提亮把底托住。
-        // 钉住活跃态——贴边面板成不了 key window，不钉就被系统降级成厚白磨砂。
-        // tint 比药丸淡一些（药丸 0.38/0.45），背景不该比里面的药丸还抢眼。
-        return Group {
-            if #available(macOS 26.0, *) {
-                band.fill(.clear)
-                    .glassEffect(.regular
-                                    .tint(scheme == .dark ? Color.black.opacity(0.16)
-                                                          : Color.white.opacity(0.20))
-                                    .interactive(false),
-                                 in: band)
-                    .materialActiveAppearance(.active)
-                    .environment(\.appearsActive, true)
-            } else {
-                band.fill(.ultraThinMaterial)
-                    .overlay(band.fill(scheme == .dark ? Color.black.opacity(0.06)
-                                                       : Color.white.opacity(0.09)))
-            }
-        }
-        .mask(band.fill(fade))
-        .allowsHitTesting(false)
-    }
-
     /// 切页位移：贴在左右两侧时沿屏幕边（竖直）走，贴上下时横向走。
     private var shiftSize: CGSize {
         switch layout.edge {
@@ -501,42 +552,6 @@ struct RingView: View {
             .contentShape(Rectangle())
             .onTapGesture { onPickPage(index) }
             .animation(.easeOut(duration: 0.14), value: active)
-    }
-
-    // MARK: 隐形底衬（接手窗口底色）
-
-    /// 窗口底色已经从整块矩形改成 `.clear`，否则浅色壁纸/白底上会看出一个方块：
-    /// 0.008 的底色压在白上就是 253 对 255，一块矩形边界肉眼能分辨。
-    ///
-    /// 但像素不能真没有 —— 全透明像素在 WindowServer 那一层不参与命中，
-    /// 滚轮会穿透到背后的窗口（表现为「滚着滚着卡住」）。所以这里沿刻度带
-    /// 画一条同 alpha（0.008）的弧形带：看不见，但像素在，事件进得来；
-    /// 弧线以外彻底透明，点击直接穿到桌面。药丸那一段的底衬在 `chip` 里按颗铺，
-    /// 两段在 r≈470 处接上，中间不留缝。
-    private var hitBand: some View {
-        let rIn = metrics.tickRadius - 60
-        // 和 panelBackdrop / fallbackHitTest 同范围：看得到玻璃的地方都得有像素兜底，
-        // 刻度条往屏幕内到药丸末端整片滚轮事件才进得来（旧版只到 arcRadius+6，
-        // 刻度条那侧之外的缝会穿透到桌面）。
-        let rOut = metrics.arcRadius + metrics.chipWidth + metrics.cardPadding
-        let span = metrics.tickSpan + 0.03
-        let steps = 40
-        let path = Path { p in
-            var outer: [CGPoint] = []
-            var inner: [CGPoint] = []
-            outer.reserveCapacity(steps + 1)
-            inner.reserveCapacity(steps + 1)
-            for i in 0...steps {
-                let a = angle - span + 2 * span * CGFloat(i) / CGFloat(steps)
-                outer.append(CGPoint(x: center.x + cos(a) * rOut, y: center.y + sin(a) * rOut))
-                inner.append(CGPoint(x: center.x + cos(a) * rIn, y: center.y + sin(a) * rIn))
-            }
-            p.addLines(outer + inner.reversed())
-            p.closeSubpath()
-        }
-        return path
-            .fill(Color.black.opacity(0.008))
-            .allowsHitTesting(false)
     }
 
     // MARK: 刻度

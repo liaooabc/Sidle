@@ -4,7 +4,7 @@ import SwiftUI
 // MARK: - 吸附位置
 
 /// 面板贴哪条屏幕边。四个角 = 贴着那条边的靠角位置。
-enum Edge {
+enum Edge: Equatable {
     case left, right, bottom, top
 }
 
@@ -93,7 +93,7 @@ enum Anchor: String, CaseIterable, Identifiable {
 
 /// 全部尺寸都从参考视频量出来的比例换算：刻度弧半径 701 / 面板宽 1045 = 0.67，
 /// 药丸弧半径 884 / 刻度弧 701 = 1.26，刻度角跨度 ±32°，药丸角间距约 6°。
-struct RingMetrics {
+struct RingMetrics: Equatable {
     /// 药丸最大宽度（真实宽度按名字长度自适应，够放图标 + 名字即可，别拖一长条）。
     var chipWidth: CGFloat = 178
     var chipMinWidth: CGFloat = 100
@@ -197,7 +197,7 @@ struct RingMetrics {
 ///
 /// 弧心在屏幕外侧：刻度弧顶点贴着屏幕边，药丸从弧线往里长，
 /// 弧度很浅（弓高只有几十 pt），所以看起来是一条带子而不是一个半圆。
-struct BandLayout {
+struct BandLayout: Equatable {
     let edge: Edge
     let size: CGSize
     /// 弧心（视图坐标，y 向下）。
