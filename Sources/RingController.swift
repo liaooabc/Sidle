@@ -1869,12 +1869,15 @@ final class RingController {
     }
 
     /// 通用「换一屏内容」：收起面板时只做一次浅提亮，交代内容换过了。
-    private func showFolderItems(_ items: [RingItem]) {
+    /// `anchorSlot` 是被点药丸原来在弧上相对弧顶的槽位（负=在弧顶上方）。
+    /// 传了就把新列表的第一颗钉在同一槽位——子目录从用户点的地方原地展开，
+    /// 不传则照旧从弧顶开始。
+    private func showFolderItems(_ items: [RingItem], anchorSlot: CGFloat? = nil) {
         pageItems = items
         page.items = items
         syncPageKind(pageIndex)
         wheel.reset(count: items.count)
-        wheel.seed(0)
+        wheel.seed(anchorSlot.map { -$0 } ?? 0)
         resyncTick()
         var snap = Transaction()
         snap.disablesAnimations = true
@@ -1887,6 +1890,18 @@ final class RingController {
     /// 点开文件夹：顶层时设它为当前根；内部时按绝对路径算相对子目录。
     private func enterFolder(_ item: RingItem) {
         guard panels.panels.indices.contains(pageIndex) else { return }
+        // 先记下被点药丸在弧上相对弧顶的槽位（负=弧顶上方）。
+        // 子目录要从这个位置原地展开，而不是被 seed(0) 拉回弧顶中间。
+        let last = CGFloat(pageItems.count - 1)
+        let focus: CGFloat
+        if last > metrics.edgePad * 2 {
+            focus = min(max(wheel.cur, metrics.edgePad), last - metrics.edgePad) + wheel.rubber
+        } else {
+            focus = wheel.cur + wheel.rubber
+        }
+        let tapIndex = pageItems.firstIndex { $0.id == item.id }.map { CGFloat($0) } ?? wheel.cur
+        let anchorSlot = tapIndex - focus
+
         let itemPath = item.url.standardizedFileURL.path
         if folderBrowseRoot == nil {
             // 从收纳盘顶层进入某个根文件夹。
@@ -1898,7 +1913,7 @@ final class RingController {
                 ? String(itemPath.dropFirst(root.count + 1)) : ""
             folderSubPath = rel
         }
-        showFolderItems(pageItemsFor(pageIndex, subPath: folderSubPath))
+        showFolderItems(pageItemsFor(pageIndex, subPath: folderSubPath), anchorSlot: anchorSlot)
     }
 
     /// 「返回上级」：子目录退一层；到了文件夹根就回收纳盘顶层。
