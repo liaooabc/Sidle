@@ -769,12 +769,13 @@ final class RingController {
                 } else {
                     self.panels.removeFile(from: panelID, path: url.path)
                 }
-                // 兜底护栏：绝不删家目录本身或系统根，避免收录了这类路径时误伤。
-                let forbidden: Set<String> = ["/", "/System", "/Library", "/Applications",
-                                               "/Users", "/private", NSHomeDirectory()]
-                let safeToRemove = !forbidden.contains(url.path)
+                // 兜底：只在原件仍留在「本页中转目录」里时才补删（说明落点只接受了复制，
+                // 系统没帮我们移走）。已被系统 move 走、或路径不在中转目录的，一律不碰。
+                // 这样既完成「移动」语义，又绝不误伤用户磁盘上别处的同名项。
+                let shelf = sidleShelfDirectory(for: panelID).standardizedFileURL.path
+                let stillInShelf = url.path.hasPrefix(shelf + "/")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    if safeToRemove, FileManager.default.fileExists(atPath: url.path) {
+                    if stillInShelf, FileManager.default.fileExists(atPath: url.path) {
                         try? FileManager.default.removeItem(at: url)
                     }
                 }
@@ -1023,12 +1024,15 @@ final class RingController {
     }
 
     /// Finder 拖进来的文件夹：每个建一页文件夹页，并切到第一个。
+    /// 文件夹真移动到该页专属目录，药丸指向新位置——跟 addFilePages 对文件一模一样。
     private func addFolderPages(_ urls: [URL]) {
         var firstNewIndex: Int?
         for url in urls {
-            let path = url.standardizedFileURL.path
-            guard let id = panels.addFolderPanel(path: path) else { break }
-            if firstNewIndex == nil { firstNewIndex = panels.panels.firstIndex { $0.id == id } }
+            // 先建空页拿 id（专属目录按 id 命名），再把文件夹真移动进去并收录新路径。
+            guard let id = panels.addFolderPanel(path: ""),
+                  let at = panels.panels.firstIndex(where: { $0.id == id }) else { break }
+            collectFolders([url], into: panels.panels[at])
+            if firstNewIndex == nil { firstNewIndex = at }
         }
         guard let target = firstNewIndex else { return }
         // 直接切过去展示：拖进来就能看到结果，不用再去翻页。
@@ -1319,12 +1323,22 @@ final class RingController {
         refreshPage()
     }
 
-    /// 往文件夹页（收纳盘）收录若干文件夹。
-    private func addFoldersTo(panelID: String, urls: [URL]) {
-        for url in urls {
-            _ = panels.addFolder(to: panelID, path: url.standardizedFileURL.path)
+    /// 把文件夹真移动到专属目录，再把新路径收进这一页——跟 collectFiles 一模一样。
+    /// 面板是中转站：从哪拖进来都先落进 ~/Sidle 收藏/<页>，拖出去时从这个位置移走。
+    private func collectFolders(_ urls: [URL], into panel: OrbitPanel) {
+        let dir = shelfDirectory(for: panel)
+        let landed = importFiles(urls, into: dir, move: true)
+        guard !landed.isEmpty else { return }
+        for url in landed {
+            _ = panels.addFolder(to: panel.id, path: url.standardizedFileURL.path)
         }
         refreshPage()
+    }
+
+    /// 往文件夹页（收纳盘）收录若干文件夹：同样真移动进中转目录，跟文件一致。
+    private func addFoldersTo(panelID: String, urls: [URL]) {
+        guard let panel = panels.panels.first(where: { $0.id == panelID }) else { return }
+        collectFolders(urls, into: panel)
     }
 
     private func urlIsDirectory(_ url: URL) -> Bool {
@@ -1915,21 +1929,29 @@ final class RingController {
         // 挂在它上面的 sheet 会跟着宿主一起消失，文件夹就永远选不完。
         // 拨盘收不收无所谓，这个选择器窗口得一直留着直到用户选完。
         open.runModal()
-        guard open.urls.count > 0 else { return }
-        for url in open.urls where self.panels.addFolder(to: panelID, path: url.path) {}
-        self.refreshPage()
+        guard !open.urls.isEmpty,
+              let current = panels.panels.first(where: { $0.id == panelID }) else { return }
+        // 跟「添加文件」一样：真移动进这一页的专属目录，药丸指向新位置。
+        collectFolders(open.urls, into: current)
     }
 
     /// 文件夹页点「新建文件夹」：弹独立命名窗口，在 item.url 指向的目录里
     /// 真的 mkdir。顶层时建在主目录并收进这一页；目录内时建出一颗子文件夹。
     /// 独立窗口（不是 sheet）跟拨盘解耦，拨盘收起也不影响取名。
     private func createFolder(_ item: RingItem) {
-        let parent = item.url
         let atTop = folderBrowseRoot == nil
+        // 顶层新建 = 往中转站里放一颗文件夹药丸，落点固定在这一页的专属目录，
+        // 跟「新建文件」一模一样；钻进某个文件夹内部时仍建在那个真实目录里。
+        let parent: URL
+        if atTop, panels.panels.indices.contains(pageIndex) {
+            parent = sidleShelfDirectory(for: panels.panels[pageIndex].id)
+        } else {
+            parent = item.url
+        }
 
         let alert = NSAlert()
         alert.messageText = "新建文件夹"
-        alert.informativeText = atTop ? "建立在主目录，并加入这个收纳盘" : "建立在 \(parent.lastPathComponent)"
+        alert.informativeText = atTop ? "建立在这个收纳盘的专属目录里（~/Sidle 收藏）" : "建立在 \(parent.lastPathComponent)"
         alert.addButton(withTitle: "创建")
         alert.addButton(withTitle: "取消")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))

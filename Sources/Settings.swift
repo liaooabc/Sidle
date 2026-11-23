@@ -213,10 +213,14 @@ struct SettingsView: View {
         open.prompt = "选择文件夹"
         open.message = "选一个文件夹，把里面的文件变成拨盘上的药丸"
         guard open.runModal() == .OK, let url = open.url else { return }
-        if let id = panels.addFolderPanel(path: url.standardizedFileURL.path) {
-            editor.select(id)
-            onPagesChanged()
+        // 跟拨盘里拖文件夹建页一致：真移动进该页专属目录，药丸指向新位置。
+        guard let id = panels.addFolderPanel(path: "") else { return }
+        let landed = sidleImportFiles([url], into: sidleShelfDirectory(for: id), move: true)
+        for item in landed {
+            _ = panels.addFolder(to: id, path: item.standardizedFileURL.path)
         }
+        editor.select(id)
+        onPagesChanged()
     }
 
     /// 往当前文件夹页（收纳盘）里加一或多个文件夹。
@@ -229,8 +233,10 @@ struct SettingsView: View {
         open.prompt = "添加文件夹"
         open.message = "选一个或多个文件夹加入这个收纳盘"
         guard open.runModal() == .OK else { return }
-        for url in open.urls {
-            _ = panels.addFolder(to: panel.id, path: url.standardizedFileURL.path)
+        // 跟「添加文件」一样真移动进专属目录，药丸指向新位置。
+        let landed = sidleImportFiles(open.urls, into: sidleShelfDirectory(for: panel.id), move: true)
+        for item in landed {
+            _ = panels.addFolder(to: panel.id, path: item.standardizedFileURL.path)
         }
         onPagesChanged()
     }
