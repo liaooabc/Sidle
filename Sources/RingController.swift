@@ -14,7 +14,22 @@ private final class FolderMenuPanel: NativeGlassPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// 拖出源的回调桥。NSHostingView 已遵循 NSDraggingSource 且方法不可覆写，
+/// 所以另外用一个轻量对象当 source，拖出结束时回调宿主清状态。
+private final class DragOutSource: NSObject, NSDraggingSource {
+    var onEnd: (() -> Void)?
+    func draggingSession(_ session: NSDraggingSession,
+                         sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        .copy   // 拖到桌面默认复制一份；系统自己播拖放音效，这里不重复播
+    }
+    func draggingSession(_ session: NSDraggingSession,
+                         endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        onEnd?()
+    }
+}
+
 /// 拦截滚轮 / 拖动 / 按键的宿主视图。
+/// 按住文件药丸拖出去时，借 DragOutSource 把文件丢到桌面 / Finder。
 final class RingHostingView<Content: View>: NSHostingView<Content> {
     var onScroll: ((NSEvent) -> Void)?
     var onDrag: ((CGFloat) -> Void)?
@@ -44,7 +59,21 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     /// 拖放进入/离开时通知控制器冻结自动收起、给视觉反馈。
     var onDragEnter: (() -> Void)?
     var onDragExit: (() -> Void)?
+    /// 按住某颗药丸拖出去：命中则给出要拖出的文件 URL，没命中返回 nil。
+    /// 只有文件药丸（真实存在的文件）能拖出，app / 虚拟入口一律不响应。
+    var dragOutURLAt: ((CGPoint) -> URL?)?
+    /// 拖出真正开始（超过阈值）时通知控制器冻结收起、抑制接下来的误点击。
+    var onDragOutBegin: (() -> Void)?
+    /// 拖到桌面松手后通知控制器恢复自动收起。
+    var onDragOutEnd: (() -> Void)?
     private var dragHighlight = false
+
+    /// 按住文件药丸准备拖出的屏幕起点与 URL。nil = 这次按下不是可拖出的文件。
+    private var dragOutStart: NSPoint?
+    private var dragOutFile: URL?
+    /// 已经进入拖出模式：这次 mouseUp 不能当点击启动文件。
+    private(set) var draggingOut = false
+    private let dragOutThreshold: CGFloat = 10
 
     /// 注册文件 URL 拖放。在 show() 里创建 hosting 后调用一次即可。
     func registerFolderDrop() {
@@ -91,17 +120,30 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
 
     override func mouseDown(with event: NSEvent) {
         lastPoint = event.locationInWindow
-        // 只有按在「页面按钮」（页码圆点条）上才记录拖动起点；别处按下照旧是滚动 / 点击，
-        // 不会触发换边。locationInWindow 是窗口坐标，转成视图坐标（y 向下）再判命中。
+        // 三种起手互斥：页码圆点条 → 换边；文件药丸 → 拖出到桌面；别处 → 滚动 / 点击。
+        // locationInWindow 是窗口坐标，转成视图坐标（y 向下）再判命中。
         let local = convert(event.locationInWindow, from: nil)
         let viewPoint = CGPoint(x: local.x, y: isFlipped ? local.y : bounds.height - local.y)
-        panStart = (panGripRect?.contains(viewPoint) == true) ? NSEvent.mouseLocation : nil
+        if panGripRect?.contains(viewPoint) == true {
+            panStart = NSEvent.mouseLocation
+            dragOutStart = nil
+            dragOutFile = nil
+        } else if let url = dragOutURLAt?(viewPoint) {
+            dragOutStart = NSEvent.mouseLocation
+            dragOutFile = url
+            panStart = nil
+        } else {
+            panStart = nil
+            dragOutStart = nil
+            dragOutFile = nil
+        }
         panning = false
+        draggingOut = false
         super.mouseDown(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        // 拖动换边优先：位移过了阈值就进入拿起模式，之后跟随指针、不再滚 app。
+        // 换边优先：位移过了阈值就进入拿起模式，之后跟随指针、不再滚 app。
         if let start = panStart {
             let now = NSEvent.mouseLocation
             let moved = hypot(now.x - start.x, now.y - start.y)
@@ -114,6 +156,31 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
                 return
             }
         }
+        // 文件药丸拖出：过了阈值就启动系统拖拽会话，把这颗文件作为拖拽项。
+        // 之后的鼠标事件交给 AppKit 的拖拽会话，不再滚 app。
+        if let start = dragOutStart, let file = dragOutFile {
+            let now = NSEvent.mouseLocation
+            if !draggingOut, hypot(now.x - start.x, now.y - start.y) >= dragOutThreshold {
+                draggingOut = true
+                onDragOutBegin?()
+                let item = NSDraggingItem(pasteboardWriter: file as NSURL)
+                // 拖影用鼠标附近一小块；contents=nil 时 AppKit 用文件图标当拖影。
+                let local = convert(event.locationInWindow, from: nil)
+                item.setDraggingFrame(NSRect(x: local.x - 14, y: local.y - 14,
+                                             width: 28, height: 28), contents: nil)
+                let source = DragOutSource()
+                source.onEnd = { [weak self] in
+                    guard let self else { return }
+                    self.dragOutStart = nil
+                    self.dragOutFile = nil
+                    self.draggingOut = false
+                    self.onDragOutEnd?()
+                }
+                beginDraggingSession(with: [item], event: event, source: source)
+                return
+            }
+            if draggingOut { return }
+        }
         guard let last = lastPoint else { return }
         onDrag?(event.locationInWindow.y - last.y)
         lastPoint = event.locationInWindow
@@ -121,14 +188,18 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
 
     override func mouseUp(with event: NSEvent) {
         let wasPanning = panning
+        let wasDraggingOut = draggingOut
         if panning {
             onPanEnd?(NSEvent.mouseLocation)
         }
         panStart = nil
         panning = false
+        dragOutStart = nil
+        dragOutFile = nil
+        draggingOut = false
         lastPoint = nil
-        // 拖动过就不把 mouseUp 交给 SwiftUI，否则松手会误触发药丸的点击启动。
-        if !wasPanning { super.mouseUp(with: event) }
+        // 换边 / 拖出过就不把 mouseUp 交给 SwiftUI，否则松手会误触发药丸的点击启动。
+        if !wasPanning && !wasDraggingOut { super.mouseUp(with: event) }
     }
 
     // MARK: Finder 文件拖放 —— 把文件夹拖到拨盘上生成一页。
@@ -262,12 +333,18 @@ final class RingController {
     private var panMouseStart: NSPoint = .zero
     /// 是否正在拖动换边：poll 据此冻结自动收起。
     private var isPanning = false
+    /// 是否正把文件药丸拖出到桌面：同样冻结收起，免得拖到一半面板没了。
+    private var isDraggingOut = false
     /// 一次拖动结束后，紧接着的那次 mouseUp 会被 SwiftUI 误判成点击启动；
     /// 用时间戳压住一小段窗口内的 launch。
     private var suppressLaunchUntil = Date.distantPast
     /// 系统音效，复用一个实例；播前 stop 才能连续触发。
     private lazy var tickSound: NSSound? = {
         NSSound(contentsOfFile: "/System/Library/Sounds/Pop.aiff", byReference: true)
+    }()
+    /// 文件落进拨盘的确认音（跟滚动的 Pop 分开，听感上一听就知道存好了）。
+    private lazy var dropSound: NSSound? = {
+        NSSound(contentsOfFile: "/System/Library/Sounds/Glass.aiff", byReference: true)
     }()
 
     // 横向切页的手势账本。
@@ -324,7 +401,7 @@ final class RingController {
             // 从设置面板点「预览」时，指针本来就是离开面板的，不能让它 0.26s 后收起来。
             // 拖动换边期间也绝不能收——窗口正跟着指针走，任何一帧的滞后都会被误判成「离开了」。
             // 右键菜单开着时指针在菜单上（不在拨盘矩形里），也不能收。
-            if isPanning || previewUntil != nil || actionMenu != nil
+            if isPanning || isDraggingOut || previewUntil != nil || actionMenu != nil
                 || panel.frame.insetBy(dx: -24, dy: -24).contains(point) {
                 cancelHide()
             } else {
@@ -607,6 +684,29 @@ final class RingController {
         }
         hosting.onRightClick = { [weak self] point in
             self?.handleRightClick(at: point)
+        }
+        // 按住文件药丸拖出到桌面：命中真实存在的文件才给 URL，app / 虚拟入口不拖出。
+        hosting.dragOutURLAt = { [weak self] point in
+            guard let self else { return nil }
+            let layout = BandLayout(edge: self.anchor.edge, metrics: self.metrics)
+            guard let idx = self.dropIndex(at: point, layout: layout),
+                  self.pageItems.indices.contains(idx) else { return nil }
+            let item = self.pageItems[idx]
+            guard item.kind == .file else { return nil }
+            let url = item.url.standardizedFileURL
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        }
+        hosting.onDragOutBegin = { [weak self] in
+            guard let self else { return }
+            self.isDraggingOut = true
+            self.cancelHide()
+            // 拖出结束的 mouseUp 会被当成点击启动文件，压一小段窗口吞掉。
+            self.suppressLaunchUntil = Date().addingTimeInterval(0.4)
+        }
+        hosting.onDragOutEnd = { [weak self] in
+            guard let self else { return }
+            self.isDraggingOut = false
+            self.armHideAfterDragLeave()
         }
         // 兜底命中区对齐「整片面板背景」：半径从「刻度内侧」一直铺到「药丸末端」
         // （和 RingView.panelBackdrop 同范围），角度在可见扇区内。
@@ -1073,7 +1173,11 @@ final class RingController {
 
         if current.isFolder {
             // 文件夹页：文件夹收录进来，文件存进落点文件夹 / 当前目录（Option=移动）。
-            if !folders.isEmpty { addFoldersTo(panelID: current.id, urls: folders) }
+            var landed = false
+            if !folders.isEmpty {
+                addFoldersTo(panelID: current.id, urls: folders)
+                landed = true
+            }
             var targetDir = hitFolder
             if targetDir == nil {
                 if let root = folderBrowseRoot {
@@ -1085,30 +1189,38 @@ final class RingController {
             }
             if let dir = targetDir, urlIsDirectory(dir), !files.isEmpty {
                 _ = importFiles(files, into: dir, move: move)
+                landed = true
             }
+            if landed { playDropSound() }
             return
         }
 
         if current.isFilePage {
             // 混合收纳页：文件夹收录进这一页；文件真移动到这页专属目录，收成药丸。
+            var landed = false
             if !folders.isEmpty {
                 for url in folders {
                     _ = panels.addFolder(to: current.id, path: url.standardizedFileURL.path)
                 }
+                landed = true
             }
-            guard !files.isEmpty else { return }
-            if let dir = hitFolder, urlIsDirectory(dir) {
-                // 落在某个收录文件夹上 → 直接存进那个文件夹。
-                _ = importFiles(files, into: dir, move: true)
-            } else {
-                collectFiles(files, into: current)
+            if !files.isEmpty {
+                if let dir = hitFolder, urlIsDirectory(dir) {
+                    // 落在某个收录文件夹上 → 直接存进那个文件夹。
+                    _ = importFiles(files, into: dir, move: true)
+                } else {
+                    collectFiles(files, into: current)
+                }
+                landed = true
             }
+            if landed { playDropSound() }
             return
         }
 
         // 普通 app 页：文件夹 → 建文件夹页；文件 → 建/加混合收纳页。
         if !folders.isEmpty { addFolderPages(folders) }
         if !files.isEmpty { addFilePages(files) }
+        if !folders.isEmpty || !files.isEmpty { playDropSound() }
     }
 
     /// 混合页专属目录：拖进来的文件真移动到这里，药丸指向新位置。
@@ -1332,6 +1444,14 @@ final class RingController {
         lastTickIndex = index
         lastTickTime = now
         guard soundEnabled, let sound = tickSound else { return }
+        sound.volume = soundVolume
+        sound.stop()
+        sound.play()
+    }
+
+    /// 文件落进拨盘（存进文件夹 / 收进混合页 / 新建）后的确认音。
+    private func playDropSound() {
+        guard soundEnabled, let sound = dropSound else { return }
         sound.volume = soundVolume
         sound.stop()
         sound.play()
