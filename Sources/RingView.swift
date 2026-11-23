@@ -716,34 +716,44 @@ struct RingView: View {
 
     /// 药丸左边那枚图标：按 Apple Watch 列表的样子——满幅圆形、没有方角。
     ///
-    /// macOS 图标是 Big Sur 那种圆角方形，而且画布四周还留了约 10% 透明边。
-    /// 直接裁圆会得到「一圈黑边 + 缩在里面的方块」，所以先放大到
-    /// 边角越过圆形边界，再整体裁圆 —— 看上去就是一整枚圆形图标。
+    /// app 用真实系统图标（裁圆法见下）；文件夹页的条目不用系统图标——圆角方形
+    /// 塞进圆里只剩一块没辨识度的蓝色块——改为按类型自绘：彩色渐变圆底 + 符号，
+    /// 颜色按路径 hash 生成，每颗天然不同。返回上级用独立的深灰箭头。
     @ViewBuilder
     private func chipIcon(_ item: RingItem, size: CGFloat, isSelected: Bool) -> some View {
         ZStack {
-            if item.kind == .goUp {
-                // 返回上级：箭头符号，深灰圆底，跟真实文件图标区分开。
+            switch item.kind {
+            case .goUp:
                 Circle()
                     .fill(Color.secondary.opacity(0.22))
                 Image(systemName: "arrow.up")
                     .font(.system(size: size * 0.5, weight: .semibold))
                     .foregroundStyle(ink.opacity(0.9))
-            } else if let icon = item.icon {
-                Image(nsImage: icon)
-                    .resizable()
-                    .interpolation(.high)
-                    // 1.26 = 1 / 0.805：Big Sur 图标画布留白约 19.5%，
-                    // 放大到图标的直边刚好越过圆形边界，裁完才是满幅圆。
-                    .frame(width: size * 1.26, height: size * 1.26)
-            } else {
+            case .folder, .file:
                 Circle()
-                    .fill(LinearGradient(colors: [item.color, item.deepColor],
+                    .fill(LinearGradient(colors: itemIconColors(item),
                                          startPoint: .topLeading,
                                          endPoint: .bottomTrailing))
-                Text(item.glyph)
-                    .font(.system(size: size * 0.47, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.96))
+                Image(systemName: item.kind == .folder ? "folder.fill" : fileGlyph(for: item))
+                    .font(.system(size: size * 0.46, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.97))
+            case .app:
+                if let icon = item.icon {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .interpolation(.high)
+                        // 1.26 = 1 / 0.805：Big Sur 图标画布留白约 19.5%，
+                        // 放大到图标的直边刚好越过圆形边界，裁完才是满幅圆。
+                        .frame(width: size * 1.26, height: size * 1.26)
+                } else {
+                    Circle()
+                        .fill(LinearGradient(colors: [item.color, item.deepColor],
+                                             startPoint: .topLeading,
+                                             endPoint: .bottomTrailing))
+                    Text(item.glyph)
+                        .font(.system(size: size * 0.47, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.96))
+                }
             }
         }
         .frame(width: size, height: size)
@@ -757,6 +767,30 @@ struct RingView: View {
             } else {
                 Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
             }
+        }
+    }
+
+    /// 文件夹页自绘图标的渐变色。比 app 兜底略深，白色符号才压得住。
+    private func itemIconColors(_ item: RingItem) -> [Color] {
+        [Color(hue: item.hue, saturation: 0.58, brightness: 0.78),
+         Color(hue: item.hue, saturation: 0.76, brightness: 0.52)]
+    }
+
+    /// 文件按扩展名选一个贴切的符号；纯文本 / 未知类型用 doc.fill。
+    private func fileGlyph(for item: RingItem) -> String {
+        switch item.url.pathExtension.lowercased() {
+        case "jpg", "jpeg", "png", "gif", "heic", "webp", "tiff", "bmp", "svg":
+            return "photo.fill"
+        case "mp4", "mov", "avi", "mkv", "m4v":
+            return "video.fill"
+        case "mp3", "wav", "aac", "flac", "m4a", "aiff":
+            return "music.note"
+        case "zip", "tar", "gz", "bz2", "xz", "7z", "rar":
+            return "archivebox.fill"
+        case "swift", "py", "js", "ts", "json", "html", "css", "sh", "md", "txt", "log", "yml", "yaml":
+            return "doc.text.fill"
+        default:
+            return "doc.fill"
         }
     }
 

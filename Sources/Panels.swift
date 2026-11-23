@@ -444,12 +444,14 @@ final class AppCatalog: ObservableObject {
             let url = dir.appendingPathComponent(name)
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
-            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            // 不设系统图标：系统文件夹/文件图标是圆角方形，塞进圆形药丸会被裁成
+            // 一块没辨识度的色块（尤其清一色蓝文件夹）。交给 RingView 按类型自绘，
+            // 颜色按路径 hash 生成，天然互相区分。
             items.append(RingItem(id: url.standardizedFileURL.path,
                                   name: name,
                                   url: url.standardizedFileURL,
                                   hue: Catalog.hue(for: url.path),
-                                  icon: icon,
+                                  icon: nil,
                                   kind: isDir.boolValue ? .folder : .file))
         }
         let sorted = items.sorted { lhs, rhs in
