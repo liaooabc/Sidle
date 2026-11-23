@@ -520,7 +520,9 @@ final class AppCatalog: ObservableObject {
     /// 已经卸载掉的 app 直接跳过，不占位也不报错。
     /// 收纳盘顶层：显示已收录的根文件夹 + 一颗「添加文件夹」。
     /// `browsing` 表示当前是否正处在某个文件夹内部（顶层时才有添加入口）。
-    func folderTopItems(paths: [String], browsing: Bool) -> [RingItem] {
+    /// `filePaths` 非 nil 时这一页是混合收纳页：文件夹药丸 + 文件药丸一起按名字排；
+    /// 传 nil 则是普通文件夹页，行为照旧。
+    func folderTopItems(paths: [String], browsing: Bool, filePaths: [String]? = nil) -> [RingItem] {
         let fm = FileManager.default
         var items: [RingItem] = []
         for path in paths {
@@ -531,6 +533,7 @@ final class AppCatalog: ObservableObject {
                                   url: url, hue: Catalog.hue(for: url.path),
                                   icon: nil, kind: .folder))
         }
+        if let filePaths { items.append(contentsOf: favoriteFileItems(paths: filePaths)) }
         items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         if !browsing {
             // 顶层才有「添加文件夹」入口；收起时靠它把更多文件夹加进来。

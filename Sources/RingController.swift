@@ -863,20 +863,23 @@ final class RingController {
         scheduleHide()
     }
 
-    /// Finder 拖进来的文件：先找已有的文件收藏页加进去，没有就新建一页并选中。
+    /// Finder 拖进来的文件：先找已有的混合收纳页，没有就新建一页并选中。
+    /// 文件真移动到该页专属目录，药丸指向新位置。
     private func addFilePages(_ urls: [URL]) {
-        let paths = urls.map { $0.standardizedFileURL.path }
         var targetID: String?
         var targetIndex: Int?
+        var targetPanel: OrbitPanel?
         if let at = panels.panels.firstIndex(where: { $0.isFilePage }) {
             targetIndex = at
             targetID = panels.panels[at].id
-            _ = panels.addFiles(to: panels.panels[at].id, paths: paths)
-        } else if let id = panels.addFilePage(paths: paths) {
+            targetPanel = panels.panels[at]
+        } else if let id = panels.addFilePage(paths: [], name: "文件收藏") {
             targetID = id
             targetIndex = panels.panels.firstIndex { $0.id == id }
+            targetPanel = targetIndex.flatMap { panels.panels.indices.contains($0) ? panels.panels[$0] : nil }
         }
-        guard let target = targetIndex, let id = targetID else { return }
+        guard let target = targetIndex, let id = targetID, let shelf = targetPanel else { return }
+        collectFiles(urls, into: shelf)
         pageIndex = target
         folderSubPath = ""
         folderBrowseRoot = nil
@@ -898,13 +901,14 @@ final class RingController {
               panels.panels.indices.contains(pageIndex) else { return }
         let current = panels.panels[pageIndex]
         let isFolderTop = current.isFolder && folderBrowseRoot == nil
-        let isFilePage = current.isFilePage
-        guard isFolderTop || isFilePage else { return }
+        let mixedTop = current.isFilePage
+        guard isFolderTop || mixedTop else { return }
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         guard let idx = dropIndex(at: viewPoint, layout: layout),
               pageItems.indices.contains(idx) else { return }
         let item = pageItems[idx]
-        guard (isFolderTop && item.kind == .folder) || (isFilePage && item.kind == .file) else { return }
+        guard item.kind == .folder || (mixedTop && item.kind == .file) else { return }
+        let isFile = item.kind == .file
         let path = item.url.standardizedFileURL.path
         let panelID = current.id
 
@@ -948,7 +952,7 @@ final class RingController {
             onRemove: { [weak self] in
                 guard let self else { return }
                 self.dismissActionMenu()
-                if isFilePage {
+                if isFile {
                     self.panels.removeFile(from: panelID, path: path)
                 } else {
                     self.panels.removeFolder(from: panelID, path: path)
@@ -958,8 +962,8 @@ final class RingController {
             }
         )
         var configured = actionMenuView
-        configured.removeTitle = isFilePage ? "移出收藏" : "移出收纳盘"
-        configured.removeIcon = isFilePage ? "bookmark.slash" : "folder.badge.minus"
+        configured.removeTitle = isFile ? "移出收藏" : "移出收纳盘"
+        configured.removeIcon = isFile ? "bookmark.slash" : "folder.badge.minus"
         menu.contentView = NSHostingView(rootView: configured.frame(width: menuSize.width, height: menuSize.height))
         menu.orderFrontRegardless()
         actionMenu = menu
@@ -1054,38 +1058,85 @@ final class RingController {
 
     /// 文件落到面板上：判断目标文件夹，把文件复制（或 Option 移动）进去。
     private func dropFiles(_ urls: [URL], at viewPoint: CGPoint, move: Bool) {
-        guard panels.panels.indices.contains(pageIndex),
-              panels.panels[pageIndex].isFolder else {
-            // 落在非文件夹页：按拖进来的东西分流——
-            // 文件夹 → 建文件夹页（旧行为）；文件 → 建/加文件收藏页（药丸点开即用）。
-            let folders = urls.filter { urlIsDirectory($0) }
-            let files = urls.filter { !urlIsDirectory($0) }
-            if !folders.isEmpty { addFolderPages(folders) }
-            if !files.isEmpty { addFilePages(files) }
-            return
-        }
+        guard panels.panels.indices.contains(pageIndex) else { return }
+        let current = panels.panels[pageIndex]
+        let folders = urls.filter { urlIsDirectory($0) }
+        let files = urls.filter { !urlIsDirectory($0) }
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         let idx = dropIndex(at: viewPoint, layout: layout)
+        // 落点命中文件夹药丸 → 用户明确要存进那个文件夹，优先照办。
+        var hitFolder: URL?
+        if let idx, pageItems.indices.contains(idx),
+           pageItems[idx].kind == .folder || pageItems[idx].kind == .goUp {
+            hitFolder = pageItems[idx].url
+        }
 
-        // 落在一颗「文件夹」药丸上 → 存进那个文件夹；否则存进当前浏览目录。
-        var targetDir: URL?
-        if let idx, pageItems.indices.contains(idx) {
-            let item = pageItems[idx]
-            if item.kind == .folder || item.kind == .goUp {
-                targetDir = item.url
+        if current.isFolder {
+            // 文件夹页：文件夹收录进来，文件存进落点文件夹 / 当前目录（Option=移动）。
+            if !folders.isEmpty { addFoldersTo(panelID: current.id, urls: folders) }
+            var targetDir = hitFolder
+            if targetDir == nil {
+                if let root = folderBrowseRoot {
+                    targetDir = URL(fileURLWithPath: root, isDirectory: true)
+                        .appendingPathComponent(folderSubPath, isDirectory: true)
+                } else if let first = current.effectivePaths.first {
+                    targetDir = URL(fileURLWithPath: first, isDirectory: true)
+                }
             }
-        }
-        if targetDir == nil {
-            if let root = folderBrowseRoot {
-                let dir = URL(fileURLWithPath: root, isDirectory: true)
-                    .appendingPathComponent(folderSubPath, isDirectory: true)
-                targetDir = dir
-            } else if let first = panels.panels[pageIndex].effectivePaths.first {
-                targetDir = URL(fileURLWithPath: first, isDirectory: true)
+            if let dir = targetDir, urlIsDirectory(dir), !files.isEmpty {
+                _ = importFiles(files, into: dir, move: move)
             }
+            return
         }
-        guard let dir = targetDir, urlIsDirectory(dir) else { return }
-        importFiles(urls, into: dir, move: move)
+
+        if current.isFilePage {
+            // 混合收纳页：文件夹收录进这一页；文件真移动到这页专属目录，收成药丸。
+            if !folders.isEmpty {
+                for url in folders {
+                    _ = panels.addFolder(to: current.id, path: url.standardizedFileURL.path)
+                }
+            }
+            guard !files.isEmpty else { return }
+            if let dir = hitFolder, urlIsDirectory(dir) {
+                // 落在某个收录文件夹上 → 直接存进那个文件夹。
+                _ = importFiles(files, into: dir, move: true)
+            } else {
+                collectFiles(files, into: current)
+            }
+            return
+        }
+
+        // 普通 app 页：文件夹 → 建文件夹页；文件 → 建/加混合收纳页。
+        if !folders.isEmpty { addFolderPages(folders) }
+        if !files.isEmpty { addFilePages(files) }
+    }
+
+    /// 混合页专属目录：拖进来的文件真移动到这里，药丸指向新位置。
+    /// 用页 id 当目录名，页改名也不会让已收的文件失联。
+    private func shelfDirectory(for panel: OrbitPanel) -> URL {
+        let safeID = panel.id.replacingOccurrences(of: OrbitPanel.fileIDPrefix, with: "")
+        let dir = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Sidle 收藏", isDirectory: true)
+            .appendingPathComponent(safeID, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// 把文件真移动到专属目录，再把新路径收进这一页。
+    private func collectFiles(_ urls: [URL], into panel: OrbitPanel) {
+        let dir = shelfDirectory(for: panel)
+        let landed = importFiles(urls, into: dir, move: true)
+        guard !landed.isEmpty else { return }
+        _ = panels.addFiles(to: panel.id, paths: landed.map { $0.standardizedFileURL.path })
+        refreshPage()
+    }
+
+    /// 往文件夹页（收纳盘）收录若干文件夹。
+    private func addFoldersTo(panelID: String, urls: [URL]) {
+        for url in urls {
+            _ = panels.addFolder(to: panelID, path: url.standardizedFileURL.path)
+        }
+        refreshPage()
     }
 
     private func urlIsDirectory(_ url: URL) -> Bool {
@@ -1094,8 +1145,11 @@ final class RingController {
     }
 
     /// 把文件复制/移动进目标目录，同名自动加序号，不覆盖已有文件。
-    private func importFiles(_ urls: [URL], into dir: URL, move: Bool) {
+    /// 返回实际落地的 URL（同名加过序号），调用方据此记录新路径。
+    @discardableResult
+    private func importFiles(_ urls: [URL], into dir: URL, move: Bool) -> [URL] {
         let fm = FileManager.default
+        var landed: [URL] = []
         for url in urls {
             let name = url.lastPathComponent
             var dest = dir.appendingPathComponent(name)
@@ -1119,12 +1173,14 @@ final class RingController {
                 } else {
                     try fm.copyItem(at: url, to: dest)
                 }
+                landed.append(dest)
             } catch {
                 Debug.log("import failed \(name): \(error.localizedDescription)")
             }
         }
         // 导入后重扫当前目录，让新文件立刻出现在拨盘上。
         refreshPage()
+        return landed
     }
 
     // MARK: 设置面板用的小接口
@@ -1471,7 +1527,10 @@ final class RingController {
         guard panels.panels.indices.contains(index) else { return [] }
         let panel = panels.panels[index]
         if panel.isFilePage {
-            return catalog.favoriteFileItems(paths: panel.filePaths ?? [])
+            // 混合收纳页：收录的文件夹 + 文件一起列，按名字排。
+            return catalog.folderTopItems(paths: panel.effectivePaths,
+                                          browsing: false,
+                                          filePaths: panel.filePaths ?? [])
         }
         if panel.isFolder {
             // 收纳盘顶层：列各根文件夹 + 添加按钮。没进任何文件夹时是这个形态。
