@@ -241,18 +241,28 @@ struct SettingsView: View {
         onPagesChanged()
     }
 
-    /// 往当前混合页里加一或多个文件：真移动到专属目录，跟拨盘拖入一致。
+    /// 往当前混合页里加文件 OR 文件夹：都能选，都真移动到专属目录再分别收录，跟拨盘一致。
     private func addFilesToCurrentPage() {
         guard let panel = currentPanel, panel.isFilePage else { return }
         let open = NSOpenPanel()
         open.canChooseFiles = true
-        open.canChooseDirectories = false
+        open.canChooseDirectories = true
         open.allowsMultipleSelection = true
-        open.prompt = "添加文件"
-        open.message = "选一个或多个文件加入，它们会被移到这个收纳盘的专属目录"
+        open.prompt = "添加"
+        open.message = "选文件或文件夹加入，它们会被移到这个收纳盘的专属目录"
         guard open.runModal() == .OK else { return }
-        let urls = open.urls.filter { !$0.hasDirectoryPath }
-        let landed = sidleImportFiles(urls, into: sidleShelfDirectory(for: panel.id), move: true)
+        let dir = sidleShelfDirectory(for: panel.id)
+        var isDir: ObjCBool = false
+        let folders = open.urls.filter {
+            FileManager.default.fileExists(atPath: $0.path, isDirectory: &isDir) && isDir.boolValue
+        }
+        let files = open.urls.filter { url in
+            !folders.contains(where: { $0.standardizedFileURL.path == url.standardizedFileURL.path })
+        }
+        for url in sidleImportFiles(folders, into: dir, move: true) {
+            _ = panels.addFolder(to: panel.id, path: url.standardizedFileURL.path)
+        }
+        let landed = sidleImportFiles(files, into: dir, move: true)
         _ = panels.addFiles(to: panel.id, paths: landed.map { $0.standardizedFileURL.path })
         onPagesChanged()
     }
@@ -999,17 +1009,9 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    Button {
-                        createFileInCurrentPage()
-                    } label: {
-                        Label("新建文件", systemImage: "doc.badge.plus")
-                            .font(.system(size: 11))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                 }
 
-                captionText("这一页是混合收纳盘：文件夹和文件药丸并排。添加 / 新建文件、拖文件进来，都会真移动到一个专属目录（~/Sidle 收藏/），药丸指向新位置；拖文件夹进来只是收录、不动磁盘。点文件药丸用默认程序打开，右键可移出收藏。")
+                captionText("这一页是混合收纳盘：文件夹在上、文件在下。只需一个「添加文件」入口——文件或文件夹都能加入，也会真移动到专属目录（~/Sidle 收藏/），药丸指向新位置；文件夹往上排，文件往下排。拖进来会自动分辨类型。点药丸用默认程序打开，右键可移出收藏。")
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
