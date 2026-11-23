@@ -318,6 +318,8 @@ final class RingController {
     private var folderBrowseRoot: String?
     /// 正在从桌面/访达拖动文件：poll 里靠 dragPboard 判定，用来让面板自动弹出。
     private var fileDragActive = false
+    /// 拖进来的是纯 .app：不切到文件收藏页，松手只弹「加入哪一页」窗口。
+    private var draggingAppOnly = false
     /// 下一次 show 时强制切到文件夹页（拖文件靠近屏幕边时置位）。
     private var revealFolderOnShow = false
     /// 拖文件但面板还没展开时，先钉一块「页码圆点条」当落点指示，
@@ -481,7 +483,9 @@ final class RingController {
         // 好让用户把文件一路拖进来松手。没有文件夹页就临时建一个空的收纳盘。
         if fileDragActive {
             candidate = nil
-            revealFolderOnShow = true
+            // 普通文件/文件夹：还是进文件收藏页，松手收成药丸。
+            // 纯 app：停在当前页就好，松手弹「加入哪一页」窗口，绝不跳到文件页。
+            revealFolderOnShow = !draggingAppOnly
             show(on: screen)
             return
         }
@@ -514,6 +518,7 @@ final class RingController {
             dragPressPoint = nil
             if fileDragActive {
                 fileDragActive = false
+                draggingAppOnly = false
                 hideDropGuide()
             }
             page.dropHovering = false
@@ -535,8 +540,15 @@ final class RingController {
         guard active != fileDragActive else { return }
         fileDragActive = active
         if active {
+            // 纯 app 拖拽要从头跟普通文件分开：面板不切到文件收藏页，
+            // 松手时只弹「加入哪一页」。混合拖拽（app + 别的文件）仍按文件走。
+            let urls = (pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]) ?? []
+            draggingAppOnly = !urls.isEmpty && urls.allSatisfy {
+                $0.pathExtension.lowercased() == "app"
+            }
             showDropGuide()
         } else {
+            draggingAppOnly = false
             hideDropGuide()
         }
     }
@@ -667,6 +679,17 @@ final class RingController {
             }
             // 拖着文件弹出来的：盘上直接显示「添加文件」提示卡当落点。
             page.dropHovering = true
+        }
+        // 纯 app 拖拽：绝不落到文件页/文件夹页。若上次正好停在那两类页上，
+        // 切回一个可编辑 app 页；松手时 dropFiles → offerAppPages 弹「加入哪一页」。
+        if draggingAppOnly {
+            if panels.panels.indices.contains(pageIndex),
+               panels.panels[pageIndex].isFilePage || panels.panels[pageIndex].isFolder {
+                if let at = panels.panels.firstIndex(where: { $0.appIDs != nil }) {
+                    pageIndex = at
+                }
+            }
+            page.dropHovering = false
         }
         // 每次展开文件夹页都回到收纳盘顶层，不记住上次进了哪个文件夹。
         folderSubPath = ""
@@ -1246,7 +1269,12 @@ final class RingController {
         let apps = appInfo(from: urls)
         guard !apps.isEmpty, let host = panel else { return }
         // 可编辑的 app 页：appIDs != nil（自动页为 nil，文件页/文件夹页也排除）。
-        let pages = panels.panels.filter { $0.appIDs != nil }.map {
+        var editable = panels.panels.filter { $0.appIDs != nil }
+        // 一个可编辑 app 页都没有：先建一个，别让拖进来的 app 无处可去、窗口弹不出来。
+        if editable.isEmpty, let id = panels.addPanel(named: "应用") {
+            editable = panels.panels.filter { $0.id == id }
+        }
+        let pages = editable.map {
             AppPagePicker.Page(id: $0.id, name: $0.name, appCount: $0.appCount)
         }
         guard !pages.isEmpty else { return }
@@ -1404,6 +1432,11 @@ final class RingController {
         }
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         page.dropTargetIndex = dropIndex(at: viewPoint, layout: layout)
+        // 拖 app 走选页窗口，不显示「添加文件」提示卡（那会让人以为落在文件页）。
+        if draggingAppOnly {
+            page.dropHovering = false
+            return
+        }
         let onMixedTop = panels.panels.indices.contains(pageIndex)
             && panels.panels[pageIndex].isFilePage && folderBrowseRoot == nil
         page.dropHovering = onMixedTop
