@@ -110,16 +110,18 @@ struct RingMetrics: Equatable {
     var tickStep: CGFloat { chipStep / 2 }
     /// 刻度可见半角。别只跟药丸一起缩：刻度的半径比药丸弧小 16%，
     /// 收同样的角度，刻度带会比药丸带短，弧就框不住两头。
-    var tickSpan: CGFloat = 0.505
+    /// 0.60：配合 chipSpan 0.50 把窗口沿边加长，装得下 9 颗药丸。
+    var tickSpan: CGFloat = 0.60
 
     /// 指针红条 / 滚动条蓝线的统一粗细，两处一定同宽。
     var pointerWeight: CGFloat = 4
 
     /// 药丸可见半角（含淡出区间）。弧跨度决定一次能看到几个图标，
     /// 太小只能看到 4~5 个，显得空。
-    var chipSpan: CGFloat = 0.41
-    /// 从这个角开始淡出。
-    var chipFade: CGFloat = 0.26
+    /// 0.50：可见 9 颗（原 0.41 只有 7 颗）。淡出同步外移，两端仍自然收尾。
+    var chipSpan: CGFloat = 0.50
+    /// 从这个角开始淡出。随 chipSpan 一起放大，保证中间 7 颗全实、两端渐隐。
+    var chipFade: CGFloat = 0.35
     /// 滚到第一个 / 最后一个时，整盘还能往外滑的槽位数（单位：颗）。
     ///
     /// 选中项永远吊在弧顶的话，滚到头就是「中间一颗、下面填满、上面空四格」，
