@@ -865,6 +865,9 @@ struct RingView: View {
             .environment(\.layoutDirection, layout.edge == .right ? .rightToLeft : .leftToRight)
             .scaleEffect(isSelected ? 1.02 : 0.98)
             .opacity(vis)
+            // 选中的药丸做亮度呼吸（不改大小、不上色）：整颗明暗缓慢起伏，像在轻轻喘气。
+            // 用 TimelineView 逐帧算正弦波——本机裸 swiftc 下声明式动画不插值，逐帧最稳。
+            .modifier(ChipBreathModifier(active: isSelected))
         }
         .rotationEffect(chipRotation)
         .position(pos)
@@ -978,25 +981,14 @@ struct PageDotsView: View {
         // 圆圈 + tap 手势，尺寸完全由 frame 决定。
         // 点本身 7pt，外面 10×15 的点击区：横向只留 10（条就那么宽），
         // 纵向 15 让三颗排开后有 8pt 的视觉间隙。
-        // 全部用刻度同色的墨点，不上彩色：当前页实心放大，其余淡一点。
-        //
-        // 呼吸用 TimelineView 逐帧算正弦波驱动，而不是 withAnimation + @Published：
-        // 本机裸 swiftc 下声明式动画在有些 macOS 上不插值（旧彩虹边也踩过），布尔翻转
-        // 的 repeatForever 常常只停在终值、看不出往复。逐帧算则百分百稳定。
-        return TimelineView(.animation) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let wave = (sin(t * .pi) + 1) / 2     // t*π → 2 秒一个完整呼吸周期，0↔1 平滑往复
-            // 当前页 1.0↔1.42（圆点 7pt↔9.9pt，刚好填满 10pt frame、不侵入邻点）；其余固定 1。
-            // 只缩放不上色、不闪。
-            let scale: CGFloat = active ? (1.0 + 0.42 * CGFloat(wave)) : 1
-            return Circle()
-                .fill(ink.opacity(active ? 0.9 : 0.42))
-                .frame(width: 7, height: 7)
-                .scaleEffect(scale)
-                .frame(width: 10, height: 15)
-                .contentShape(Rectangle())
-                .onTapGesture { onPick?(index) }
-        }
+        // 全部用刻度同色的墨点，不上彩色：当前页实心放大，其余淡一点。静态，不做动画。
+        return Circle()
+            .fill(ink.opacity(active ? 0.9 : 0.42))
+            .frame(width: 7, height: 7)
+            .scaleEffect(active ? 1.14 : 1)
+            .frame(width: 10, height: 15)
+            .contentShape(Rectangle())
+            .onTapGesture { onPick?(index) }
     }
 }
 
@@ -1039,6 +1031,26 @@ private struct ArcBandShape: Shape {
 ///
 /// **不要再叠黑色蒙层 / 手绘描边**：variant 自带亮边与底板，叠上去就是双层白边 + 一层白雾，
 /// 越叠越不像玻璃（之前药丸「完全没有玻璃效果」就是这两条一起犯的）。
+/// 选中药丸的亮度呼吸：整颗药丸一起缓慢明暗起伏，不改大小、不上色。
+/// 用 TimelineView 逐帧算正弦波驱动 brightness——本机裸 swiftc 下声明式动画不插值
+/// （旧彩虹边、@State 布尔翻转都踩过），逐帧最稳。没选中时原样返回、不建时间线。
+private struct ChipBreathModifier: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active {
+            TimelineView(.animation) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                let wave = (sin(t * .pi) + 1) / 2   // t*π → 2 秒一个完整周期，0↔1 平滑往复
+                // 亮度 0.02↔0.20：低谷几乎不亮，高峰明显提亮；只动明暗不动大小/颜色。
+                content.brightness(0.02 + 0.18 * wave)
+            }
+        } else {
+            content
+        }
+    }
+}
+
 struct ChipBackdrop: View {
     let radius: CGFloat
     /// tint 强度倍率。药丸里装着图标和名字，压得实一点才托得住；
