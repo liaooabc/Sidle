@@ -1477,19 +1477,14 @@ final class RingController {
         open.allowsMultipleSelection = true
         open.prompt = "加入文件夹"
         open.title = "选择要加入的文件夹"
-        guard let host = self.panel ?? NSApp.keyWindow else {
-            open.runModal()
-            if open.urls.count > 0 {
-                for url in open.urls where self.panels.addFolder(to: panelID, path: url.path) {}
-                self.refreshPage()
-            }
-            return
-        }
-        open.beginSheetModal(for: host) { [weak self] result in
-            guard let self, result == .OK else { return }
-            for url in open.urls where self.panels.addFolder(to: panelID, path: url.path) {}
-            self.refreshPage()
-        }
+        // 必须是独立窗口，不能用 beginSheetModal 挂在拨盘上：
+        // 拨盘是「指针离开就收起」的临时面板，用户跑去选择器里点选时它照常收起，
+        // 挂在它上面的 sheet 会跟着宿主一起消失，文件夹就永远选不完。
+        // 拨盘收不收无所谓，这个选择器窗口得一直留着直到用户选完。
+        open.runModal()
+        guard open.urls.count > 0 else { return }
+        for url in open.urls where self.panels.addFolder(to: panelID, path: url.path) {}
+        self.refreshPage()
     }
 }
 
