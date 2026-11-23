@@ -1044,11 +1044,11 @@ private struct ChipBreathModifier: ViewModifier {
         if active {
             TimelineView(.animation) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
-                let delta = sin(t * 2 * .pi / 1.8)   // 1.8 秒一个完整呼吸周期，-1↔1
+                let delta = sin(t * 2 * .pi / 3.2)   // 3.2 秒一个完整呼吸周期，-1↔1，慢一点
                 return content.overlay {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .fill(delta >= 0 ? Color.white : Color.black)
-                        .opacity(abs(delta) * (delta >= 0 ? 0.30 : 0.26))
+                        .opacity(abs(delta) * (delta >= 0 ? 0.15 : 0.13))  // 幅度减半，更含蓄
                         .allowsHitTesting(false)
                 }
             }
