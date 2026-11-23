@@ -747,6 +747,15 @@ struct RingView: View {
                 Image(systemName: item.kind == .folder ? "folder.fill" : fileGlyph(for: item))
                     .font(.system(size: size * 0.46, weight: .medium))
                     .foregroundStyle(.white.opacity(0.97))
+            case .appPage:
+                // 页落点药丸：用「一叠 app」的图标，跟文件夹/文件的自绘圆底同款。
+                Circle()
+                    .fill(LinearGradient(colors: itemIconColors(item),
+                                         startPoint: .topLeading,
+                                         endPoint: .bottomTrailing))
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: size * 0.46, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.97))
             case .app:
                 if let icon = item.icon {
                     Image(nsImage: icon)

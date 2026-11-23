@@ -293,6 +293,9 @@ struct RingItem: Identifiable, Equatable {
         case addFile
         /// 混合收纳页顶层的「新建文件」按钮：弹命名窗口建一个空文件并收录。
         case newFile
+        /// 拖 .app 进来时临时出现的「可编辑 app 页」药丸：拖到哪页就加进哪页。
+        /// 渲染走跟普通 app 完全同一套 chip，形状和圆角一模一样。
+        case appPage
     }
 
     let id: String

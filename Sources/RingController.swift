@@ -318,8 +318,12 @@ final class RingController {
     private var folderBrowseRoot: String?
     /// 正在从桌面/访达拖动文件：poll 里靠 dragPboard 判定，用来让面板自动弹出。
     private var fileDragActive = false
-    /// 拖进来的是纯 .app：不切到文件收藏页，松手只弹「加入哪一页」窗口。
+    /// 拖进来的是纯 .app：不切到文件收藏页，盘上摆出「各页」药丸当落点。
     private var draggingAppOnly = false
+    /// 盘面正处于「app 拖入选页落点」状态（pageItems 是页药丸）。
+    private var appPageDropMode = false
+    private var appPageDropSavedItems: [RingItem] = []
+    private var appPageDropSavedCursor: CGFloat = 0
     /// 下一次 show 时强制切到文件夹页（拖文件靠近屏幕边时置位）。
     private var revealFolderOnShow = false
     /// 拖文件但面板还没展开时，先钉一块「页码圆点条」当落点指示，
@@ -522,6 +526,8 @@ final class RingController {
                 hideDropGuide()
             }
             page.dropHovering = false
+            // 拖 app 结束却没落在任何页药丸上（拖出面板 / 取消）：恢复原盘面。
+            if appPageDropMode { exitAppPageDropMode() }
             return
         }
 
@@ -541,17 +547,67 @@ final class RingController {
         fileDragActive = active
         if active {
             // 纯 app 拖拽要从头跟普通文件分开：面板不切到文件收藏页，
-            // 松手时只弹「加入哪一页」。混合拖拽（app + 别的文件）仍按文件走。
+            // 而是摆出「各可编辑 app 页」的药丸，拖到哪页就加进哪页。混合拖拽仍按文件走。
             let urls = (pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]) ?? []
             draggingAppOnly = !urls.isEmpty && urls.allSatisfy {
                 $0.pathExtension.lowercased() == "app"
+            }
+            if draggingAppOnly {
+                enterAppPageDropMode()   // 面板已展开时才切；没展开留给 show() 处理
             }
             showDropGuide()
         } else {
             draggingAppOnly = false
             hideDropGuide()
+            if appPageDropMode { exitAppPageDropMode() }
         }
     }
+
+    /// 拖 .app 时把盘面临时换成「可编辑 app 页」的一排药丸。
+    /// 每颗就是一个落点：松手命中哪颗，就把 app 加进那一页。
+    /// 面板没展开时先不切（show() 里会按 draggingAppOnly 直接摆），避免空切一次。
+    private func enterAppPageDropMode() {
+        guard panel != nil, !appPageDropMode else { return }
+        let chips = appPageDropChips()
+        guard !chips.isEmpty else { return }
+        appPageDropMode = true
+        appPageDropSavedItems = pageItems
+        appPageDropSavedCursor = wheel.cur
+        pageItems = chips
+        page.items = chips
+        page.dropHovering = false
+        page.dropTargetIndex = nil
+        wheel.reset(count: chips.count)
+        wheel.seed(0)
+        resyncTick()
+    }
+
+    /// 退出 app 落点模式，恢复拖进来之前的盘面。
+    private func exitAppPageDropMode() {
+        guard appPageDropMode else { return }
+        appPageDropMode = false
+        pageItems = appPageDropSavedItems
+        page.items = pageItems
+        page.dropTargetIndex = nil
+        wheel.reset(count: pageItems.count)
+        wheel.seed(appPageDropSavedCursor)
+        resyncTick()
+    }
+
+    /// 把每个可编辑 app 页（appIDs != nil，自动页/文件页/文件夹页排除）做成一颗药丸。
+    /// url 用占位，kind=.appPage 不会被启动；真正认页靠 id 里的前缀 + 页 id。
+    private func appPageDropChips() -> [RingItem] {
+        let pages = panels.panels.filter { $0.appIDs != nil }
+        return pages.enumerated().map { i, p in
+            RingItem(id: Self.appPageChipPrefix + p.id,
+                     name: p.name,
+                     url: URL(fileURLWithPath: "/"),
+                     hue: Double(i) / Double(max(pages.count, 1)),
+                     icon: nil,
+                     kind: .appPage)
+        }
+    }
+    private static let appPageChipPrefix = "__apppage_drop__"
 
     // MARK: 拖文件时的落点指示
 
@@ -680,24 +736,30 @@ final class RingController {
             // 拖着文件弹出来的：盘上直接显示「添加文件」提示卡当落点。
             page.dropHovering = true
         }
-        // 纯 app 拖拽：绝不落到文件页/文件夹页。若上次正好停在那两类页上，
-        // 切回一个可编辑 app 页；松手时 dropFiles → offerAppPages 弹「加入哪一页」。
-        if draggingAppOnly {
-            if panels.panels.indices.contains(pageIndex),
-               panels.panels[pageIndex].isFilePage || panels.panels[pageIndex].isFolder {
-                if let at = panels.panels.firstIndex(where: { $0.appIDs != nil }) {
-                    pageIndex = at
-                }
-            }
-            page.dropHovering = false
-        }
+        // 纯 app 拖拽：不显示「添加文件」提示卡；盘面在下面换成「各可编辑页」的药丸。
+        if draggingAppOnly { page.dropHovering = false }
         // 每次展开文件夹页都回到收纳盘顶层，不记住上次进了哪个文件夹。
         folderSubPath = ""
         folderBrowseRoot = nil
-        pageItems = pageItemsFor(pageIndex)
+        let normalItems = pageItemsFor(pageIndex)
+        if draggingAppOnly {
+            let chips = appPageDropChips()
+            if !chips.isEmpty {
+                // 存好原盘面：松手没命中页时恢复得回去。焦点摆第一页药丸。
+                appPageDropSavedItems = normalItems
+                appPageDropSavedCursor = CGFloat(min(max(savedCursor, 0), max(normalItems.count - 1, 0)))
+                appPageDropMode = true
+                pageItems = chips
+            } else {
+                pageItems = normalItems
+            }
+        } else {
+            pageItems = normalItems
+        }
         wheel.reset(count: pageItems.count)
         if !pageItems.isEmpty {
-            wheel.seed(CGFloat(min(max(savedCursor, 0), pageItems.count - 1)))
+            let seed = draggingAppOnly && appPageDropMode ? 0 : min(max(savedCursor, 0), pageItems.count - 1)
+            wheel.seed(CGFloat(seed))
         }
         // 调试钩子：ORBIT_AT=0 直接摆到第一个、=999 摆到最后，截图验版面用。
         if let raw = ProcessInfo.processInfo.environment["ORBIT_AT"], let value = Double(raw) {
@@ -1064,6 +1126,9 @@ final class RingController {
         stopFrameTimer()
         removeScrollMonitor()
         rememberSpot()
+        // 收起时若还在 app 落点模式，把标志清掉；下次 show 会重建正常盘面。
+        appPageDropMode = false
+        page.dropHovering = false
         wheel.appeared = false
         wheel.barVisible = false
         lastAppScroll = .distantPast
@@ -1264,6 +1329,35 @@ final class RingController {
         return result
     }
 
+    /// 拖 app 松手：按落点命中的「页药丸」把 app 加进那一页。
+    /// 命中不到（落在空白处）就落到当前焦点最近的那颗，尽量不让这次拖拽白费。
+    private func addAppsToDroppedPage(_ urls: [URL], at viewPoint: CGPoint) {
+        let appInfos = appInfo(from: urls)
+        guard !appInfos.isEmpty else { exitAppPageDropMode(); return }
+        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
+        var idx = dropIndex(at: viewPoint, layout: layout)
+        if idx == nil {
+            // 没压在任何药丸上：取离弧顶最近的一颗当落点。
+            let near = Int(min(max(wheel.cur.rounded(), CGFloat(0)), CGFloat(pageItems.count - 1)))
+            if pageItems.indices.contains(near), pageItems[near].kind == .appPage { idx = near }
+        }
+        guard let idx, pageItems.indices.contains(idx),
+              pageItems[idx].kind == .appPage else { exitAppPageDropMode(); return }
+        let chipID = pageItems[idx].id
+        guard chipID.hasPrefix(Self.appPageChipPrefix) else { exitAppPageDropMode(); return }
+        let pageID = String(chipID.dropFirst(Self.appPageChipPrefix.count))
+        guard panels.panel(id: pageID)?.appIDs != nil else { exitAppPageDropMode(); return }
+
+        for info in appInfos { panels.place(info.id, in: pageID, at: Int.max) }
+        exitAppPageDropMode()
+        // 切到目标页让用户看到结果。
+        if let at = panels.panels.firstIndex(where: { $0.id == pageID }) {
+            pageIndex = at
+            refreshPage()
+        }
+        playDropSound()
+    }
+
     /// 弹「加入哪一页」窗口。位置贴着鼠标落点，跟右键菜单同一套定位逻辑。
     private func offerAppPages(_ urls: [URL], at viewPoint: CGPoint) {
         let apps = appInfo(from: urls)
@@ -1432,7 +1526,8 @@ final class RingController {
         }
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         page.dropTargetIndex = dropIndex(at: viewPoint, layout: layout)
-        // 拖 app 走选页窗口，不显示「添加文件」提示卡（那会让人以为落在文件页）。
+        // 拖 app 时盘上是「页药丸」落点，dropTargetIndex 上面已按命中设好用于高亮；
+        // 不要开「添加文件」提示卡（那会让人以为落在文件页）。
         if draggingAppOnly {
             page.dropHovering = false
             return
@@ -1448,10 +1543,15 @@ final class RingController {
         // 落地后一定退出「提示卡落点」状态，让内容药丸恢复显示。
         page.dropHovering = false
         // .app 是 bundle（目录），要最先摘出来，否则会被当成普通文件夹收录。
-        // 拖进来不直接加：弹一个跟文件窗口同款的独立窗口列出所有可编辑 app 页，让用户选。
+        // 纯 app 拖拽：盘上摆的是「各页药丸」，松手命中哪颗就加进那页（不弹窗）。
         let apps = urls.filter { $0.pathExtension.lowercased() == "app" }
         if !apps.isEmpty {
-            offerAppPages(apps, at: viewPoint)
+            if appPageDropMode {
+                addAppsToDroppedPage(apps, at: viewPoint)
+            } else {
+                // 兜底：没进落点模式（如纯拖拽没经过 hot zone）仍弹选页窗口。
+                offerAppPages(apps, at: viewPoint)
+            }
             // 同一批里若还混着别的文件/文件夹，也照旧处理。
             let rest = urls.filter { $0.pathExtension.lowercased() != "app" }
             if rest.isEmpty { return }
@@ -2086,6 +2186,9 @@ final class RingController {
             addFilesViaPicker()
         case .newFile:
             createFile(item)
+        case .appPage:
+            // 只是拖 app 时的落点，不响应点击启动；真要加 app 由 dropFiles 处理。
+            break
         }
     }
 
