@@ -775,9 +775,21 @@ final class RingController {
     /// 重绘被压到每帧最多一次，且只要面板还在，推进一定不会停。
     private func startFrameTimer() {
         guard frameTimer == nil else { return }
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+        // 帧率跟随主屏刷新率（本机的 ProMotion 是 120Hz）。旧的固定 60Hz
+        // 在 120Hz 屏上每两个 vsync 才更新一次，而且 Timer 相位跟 vsync 不锁定，
+        // 滚动时就是一顿一顿的。提到屏幕刷新率后每帧都有新位置，配合 Wheel 里
+        // 按 dt 归一化的平滑系数，手感（跟手速度、回弹时长）与 60Hz 完全一致。
+        let hz = Self.displayRefreshRate()
+        let interval = 1.0 / hz
+        // 用上一次触发的真实时刻算 dt：帧偶尔被事件挤掉时，dt 变大，
+        // advance/ease 会自动补上步长，不会因丢帧而变慢。
+        var lastTick = Date()
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.wheel.advance()
+            let now = Date()
+            let dt = now.timeIntervalSince(lastTick)
+            lastTick = now
+            self.wheel.advance(dt: dt)
             self.tickIfCrossed()
             // 停手 0.8 秒后把位置条淡出（淡出动画由视图层的 .animation 负责）。
             // 挂在帧定时器上而不是另起 Timer：面板收起时帧定时器一起停，
@@ -796,6 +808,17 @@ final class RingController {
         timer.tolerance = 0.004
         RunLoop.main.add(timer, forMode: .common)
         frameTimer = timer
+    }
+
+    /// 主屏当前刷新率。ProMotion 屏返回 120，普通屏 60；读不到就退回 60。
+    /// 上限压到 120，避免个别高刷模式（240Hz）让 SwiftUI 每帧重建过密反而更卡。
+    private static func displayRefreshRate() -> Double {
+        var hz: Double = 60
+        if let mode = CGDisplayCopyDisplayMode(CGMainDisplayID()) {
+            let raw = mode.refreshRate
+            if raw > 30 { hz = raw }
+        }
+        return min(max(hz, 30), 120)
     }
 
     private func stopFrameTimer() {

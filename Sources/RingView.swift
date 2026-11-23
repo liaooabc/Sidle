@@ -120,18 +120,34 @@ final class Wheel: ObservableObject {
         lastRubberInput = .distantPast
     }
 
-    /// 每帧按弹簧物理把橡皮筋弹回 0。手还在往外拉时不弹（靠时间戳判断），松手后才开始。
+    /// 一帧的基准时长（60Hz）。所有按帧写的系数都换算到这个基准，
+    /// 帧率变了手感也不变。定时器实际跑在屏幕刷新率（见 FrameTicker）。
+    private static let frame60: TimeInterval = 1.0 / 60.0
+
+    /// 把「每帧系数」按真实 dt 换算成指数收敛系数。
+    /// 原写法 `cur += delta * 0.40` 隐含稳定 60Hz：一旦帧率被事件挤到 50fps，
+    /// 每帧步长还是 0.40，收敛就忽快忽慢，看着一顿一顿。
+    /// 换成 1-(1-f)^(dt/frame60)，dt=1/60 时数值与原来完全相同，帧率波动时
+    /// 单位时间内的收敛量恒定。dt 夹在 [0.25, 8] 帧，防后台恢复时一步跳到底。
+    private static func ease(_ perFrame: CGFloat, dt: TimeInterval) -> CGFloat {
+        let steps = min(max(dt / frame60, 0.25), 8)
+        return 1 - pow(1 - perFrame, CGFloat(steps))
+    }
+
+    /// 按弹簧物理把橡皮筋弹回 0。手还在往外拉时不弹（靠时间戳判断），松手后才开始。
     /// 胡克定律：加速度 = -k·位移，所以拉得越远、回弹峰值速度越大（正比），弹得越猛越快。
     /// k=0.25 / 阻尼 0.55：接近临界阻尼，几乎不过冲（不抖），约 0.3s 归位。
+    /// 步长按 dt 归一化，120Hz 下回弹时长和 60Hz 一致。
     /// rubber 是 @Published，改动会自己触发重绘，无需返回值。
-    private func relaxRubber() {
+    private func relaxRubber(dt: TimeInterval) {
         guard rubber != 0 || rubberVel != 0 else { return }
         guard !pullHeld else { return }   // 拉到位后停在原处等松手，不回弹
         guard Date().timeIntervalSince(lastRubberInput) > 0.08 else { return }
+        let steps = min(max(dt / Self.frame60, 0.25), 8)
         let k: CGFloat = 0.25
         let damping: CGFloat = 0.55
-        rubberVel = (rubberVel - k * rubber) * damping
-        rubber += rubberVel
+        rubberVel = (rubberVel - k * rubber * CGFloat(steps)) * pow(damping, CGFloat(steps))
+        rubber += rubberVel * CGFloat(steps)
         // 收敛阈值：位移和速度都极小才归零，免得尾部一直微微抖。
         if abs(rubber) < 0.002, abs(rubberVel) < 0.01 {
             rubber = 0
@@ -139,11 +155,12 @@ final class Wheel: ObservableObject {
         }
     }
 
-    /// 每帧推进一次。返回 true 表示 `cur` 变了、需要重绘。
+    /// 推进一次。返回 true 表示 `cur` 变了、需要重绘。
+    /// - Parameter dt: 距上一次推进的真实秒数，用来把跟手速度从帧率里解耦。
     @discardableResult
-    func advance() -> Bool {
+    func advance(dt: TimeInterval = frame60) -> Bool {
         settleIfIdle()
-        relaxRubber()
+        relaxRubber(dt: dt)
 
         let delta = target - cur
         guard delta.isFinite else {
@@ -159,7 +176,7 @@ final class Wheel: ObservableObject {
                 settling = false
                 return true
             }
-            cur += delta * 0.28
+            cur += delta * Self.ease(0.28, dt: dt)
             return true
         }
         if abs(delta) < 0.0005 {
@@ -170,7 +187,7 @@ final class Wheel: ObservableObject {
         if precise {
             cur = target          // 触控板 / 拖动：一帧内直接对齐，1:1 跟手
         } else {
-            cur += delta * 0.40   // 鼠标滚轮：两帧过渡，不然一格一格瞬移
+            cur += delta * Self.ease(0.40, dt: dt)   // 鼠标滚轮：短过渡，不瞬移
         }
         return true
     }
