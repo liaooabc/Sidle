@@ -21,7 +21,9 @@ private final class DragOutSource: NSObject, NSDraggingSource {
     var onEnd: ((NSDragOperation) -> Void)?
     func draggingSession(_ session: NSDraggingSession,
                          sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        .copy   // 拖到桌面默认复制一份；系统自己播拖放音效，这里不重复播
+        // 真移动：Finder 收到 .move 会把原件从磁盘上挪到落点（不是留一份副本）。
+        // 文件和文件夹一视同仁，系统自己播拖放音效，这里不重复播。
+        .move
     }
     func draggingSession(_ session: NSDraggingSession,
                          endedAt screenPoint: NSPoint, operation: NSDragOperation) {
@@ -759,19 +761,21 @@ final class RingController {
                self.panels.panels.indices.contains(self.pageIndex) {
                 let panelID = self.panels.panels[self.pageIndex].id
                 let url = item.url.standardizedFileURL
+                // 文件和文件夹一视同仁：取消收录 + 真移动磁盘原件。
+                // 系统按 .move 处理时原件已被挪到落点，下面的 fileExists 自然跳过；
+                // 落点只接受 .copy 时原件还在，这里补删，完成「移动」而不是「复制」。
                 if item.kind == .folder {
-                    // 文件夹是「收录」，磁盘原件不属于 Sidle：只取消收录，绝不删目录。
                     self.panels.removeFolder(from: panelID, path: url.path)
                 } else {
-                    // 文件是「真移动进 Sidle」：取消收录并删掉收藏目录里的原件
-                    // （桌面已有一份副本），等于整颗药丸被拖走。
                     self.panels.removeFile(from: panelID, path: url.path)
-                    let shelf = sidleShelfDirectory(for: panelID).standardizedFileURL.path
-                    let inShelf = url.path.hasPrefix(shelf + "/")
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                        if inShelf, FileManager.default.fileExists(atPath: url.path) {
-                            try? FileManager.default.removeItem(at: url)
-                        }
+                }
+                // 兜底护栏：绝不删家目录本身或系统根，避免收录了这类路径时误伤。
+                let forbidden: Set<String> = ["/", "/System", "/Library", "/Applications",
+                                               "/Users", "/private", NSHomeDirectory()]
+                let safeToRemove = !forbidden.contains(url.path)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    if safeToRemove, FileManager.default.fileExists(atPath: url.path) {
+                        try? FileManager.default.removeItem(at: url)
                     }
                 }
                 self.refreshPage()
