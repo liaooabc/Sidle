@@ -295,7 +295,7 @@ private struct DialBackdrop: View, Equatable {
                 band.fill(.clear)
                     .glassEffect(.regular
                                     .tint(scheme == .dark ? Color.black.opacity(0.16)
-                                                          : Color.white.opacity(0.20))
+                                                          : Color.white.opacity(0.10))
                                     .interactive(false),
                                  in: band)
                     .materialActiveAppearance(.active)
@@ -907,7 +907,7 @@ struct ChipBackdrop: View {
                 .fill(.clear)
                 .glassEffect(.regular
                                 .tint(scheme == .dark ? Color.black.opacity(0.38 * tintScale)
-                                                      : Color.white.opacity(0.45 * tintScale))
+                                                      : Color.white.opacity(0.24 * tintScale))
                                 .interactive(false),
                              in: shape)
                 .materialActiveAppearance(.active)
