@@ -287,6 +287,8 @@ struct RingItem: Identifiable, Equatable {
         case goUp
         /// 收纳盘顶层的「添加文件夹」按钮：点它弹选择器收录新文件夹。
         case addFolder
+        /// 文件夹页里的「新建文件夹」按钮：点它弹命名窗口，在当前位置真的 mkdir。
+        case newFolder
     }
 
     let id: String

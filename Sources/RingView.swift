@@ -691,13 +691,13 @@ struct RingView: View {
                 Image(systemName: "arrow.up")
                     .font(.system(size: size * 0.5, weight: .semibold))
                     .foregroundStyle(ink.opacity(0.9))
-            case .addFolder:
+            case .addFolder, .newFolder:
                 Circle()
                     .fill(LinearGradient(colors: itemIconColors(item),
                                          startPoint: .topLeading,
                                          endPoint: .bottomTrailing))
-                Image(systemName: "plus")
-                    .font(.system(size: size * 0.5, weight: .semibold))
+                Image(systemName: item.kind == .newFolder ? "folder.badge.plus" : "plus")
+                    .font(.system(size: size * (item.kind == .newFolder ? 0.44 : 0.5), weight: .semibold))
                     .foregroundStyle(.white.opacity(0.97))
             case .folder, .file:
                 Circle()

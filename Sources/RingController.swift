@@ -1418,6 +1418,8 @@ final class RingController {
             folderGoUp()
         case .addFolder:
             addFolderViaPicker()
+        case .newFolder:
+            createFolder(item)
         }
     }
 
@@ -1485,6 +1487,55 @@ final class RingController {
         guard open.urls.count > 0 else { return }
         for url in open.urls where self.panels.addFolder(to: panelID, path: url.path) {}
         self.refreshPage()
+    }
+
+    /// 文件夹页点「新建文件夹」：弹独立命名窗口，在 item.url 指向的目录里
+    /// 真的 mkdir。顶层时建在主目录并收进这一页；目录内时建出一颗子文件夹。
+    /// 独立窗口（不是 sheet）跟拨盘解耦，拨盘收起也不影响取名。
+    private func createFolder(_ item: RingItem) {
+        let parent = item.url
+        let atTop = folderBrowseRoot == nil
+
+        let alert = NSAlert()
+        alert.messageText = "新建文件夹"
+        alert.informativeText = atTop ? "建立在主目录，并加入这个收纳盘" : "建立在 \(parent.lastPathComponent)"
+        alert.addButton(withTitle: "创建")
+        alert.addButton(withTitle: "取消")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = "未命名文件夹"
+        field.placeholderString = "文件夹名称"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        // 文件名不许带斜杠；空名退回默认值。
+        let raw = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-")
+        let base = raw.isEmpty ? "未命名文件夹" : raw
+        // 同名加序号，绝不覆盖已有内容。
+        var target = parent.appendingPathComponent(base, isDirectory: true)
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: target.path) {
+            target = parent.appendingPathComponent("\(base) \(suffix)", isDirectory: true)
+            suffix += 1
+        }
+        do {
+            try FileManager.default.createDirectory(at: target,
+                                                    withIntermediateDirectories: true,
+                                                    attributes: nil)
+        } catch {
+            let fail = NSAlert()
+            fail.messageText = "新建失败"
+            fail.informativeText = error.localizedDescription
+            fail.runModal()
+            return
+        }
+        if atTop, panels.panels.indices.contains(pageIndex) {
+            let id = panels.panels[pageIndex].id
+            _ = panels.addFolder(to: id, path: target.path)
+        }
+        refreshPage()
     }
 }
 

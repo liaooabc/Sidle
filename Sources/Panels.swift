@@ -488,6 +488,11 @@ final class AppCatalog: ObservableObject {
             items.append(RingItem(id: "__folder_add__", name: "添加文件夹",
                                   url: URL(fileURLWithPath: NSHomeDirectory()),
                                   hue: 0.55, icon: nil, kind: .addFolder))
+            // 「新建文件夹」：自己起名字在磁盘上建一个真目录并收进这一页，
+            // 跟「添加」已有的并列，位置排在它前面（更符合先新建再收录的顺序）。
+            items.append(RingItem(id: "__folder_new__", name: "新建文件夹",
+                                  url: URL(fileURLWithPath: NSHomeDirectory()),
+                                  hue: 0.42, icon: nil, kind: .newFolder))
         }
         return items
     }
@@ -514,11 +519,15 @@ final class AppCatalog: ObservableObject {
                                   icon: nil,
                                   kind: isDir.boolValue ? .folder : .file))
         }
-        let sorted = items.sorted { lhs, rhs in
+        var sorted = items.sorted { lhs, rhs in
             // 文件夹排前面，同类按名字。跟访达的默认观感一致。
             if (lhs.kind == .folder) != (rhs.kind == .folder) { return lhs.kind == .folder }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
+        // 当前目录里也能直接新建子文件夹：给它一颗入口，url 指向「要建在哪」的目录。
+        sorted.append(RingItem(id: "__folder_new__", name: "新建文件夹",
+                               url: dir.standardizedFileURL, hue: 0.42,
+                               icon: nil, kind: .newFolder))
         // 浏览子目录时最前面插「返回上级」；根目录时由 pageItemsFor 补一颗回收纳盘的。
         if !subPath.isEmpty {
             let up = RingItem(id: "__folder_go_up__", name: "返回上级",
