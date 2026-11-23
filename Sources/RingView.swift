@@ -805,7 +805,9 @@ struct RingView: View {
         let travel: CGFloat = 0.60
         let tSpan = span * travel
         // 贴在刻度带内侧（往药丸那边挪一点），半径比刻度大一档。
-        let rBar = metrics.tickRadius + metrics.tickLength / 2 + 32
+        // 偏移 16：跟药丸一起整体贴近刻度（gap 也从 64 收到 48），保持滚动条
+        // 仍在刻度与药丸之间、又不至于挤到刻度线上。
+        let rBar = metrics.tickRadius + metrics.tickLength / 2 + 16
         let progress = min(max(cur / CGFloat(max(total - 1, 1)), 0), 1)
         // 长度 / 粗细只比刻度多一点点：完全等长等粗时，位置条会混进刻度带里
         // 认不出来。长度 ×1.25、线宽 +0.4 都是轻微区分，不回到早先 34pt/4 那么抢眼。

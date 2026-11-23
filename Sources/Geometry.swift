@@ -132,7 +132,8 @@ struct RingMetrics: Equatable {
     /// 刻度带和滚动条都会在上下两端被切掉。
     var apexInset: CGFloat = 58
     /// 刻度弧顶点到药丸贴弧边的距离（中间放指针）。
-    var gap: CGFloat = 64
+    /// 48：让药丸这一组整体贴近刻度带，别留出一大截空白（旧值 64 显得离刻度远）。
+    var gap: CGFloat = 48
 
     /// 卡片离窗口边缘的留白。
     var cardInset: CGFloat = 8
