@@ -897,12 +897,23 @@ struct PageDotsView: View {
     let vertical: Bool
     /// 面板里点圆点可以切页；落点指示窗口忽略鼠标，传 nil 即可。
     var onPick: ((Int) -> Void)? = nil
-    /// 拖文件时的落点指示专用：蓝底 + 亮边 + 外发光，远处一眼能认出拖去哪儿。
+    /// 拖文件时的落点指示专用：边框跑一条流动的彩虹，底色和圆点保持原样。
     var highlight = false
 
     @Environment(\.colorScheme) private var scheme
     private var ink: Color { scheme == .dark ? .white : .black }
-    private var accent: Color { .accentColor }
+
+    /// 首尾同色，转满一圈时接缝不断。比系统纯色更饱和，细边上也看得清。
+    private static let rainbowStops: [Gradient.Stop] = [
+        .init(color: Color(red: 1.00, green: 0.30, blue: 0.36), location: 0.00),
+        .init(color: .orange, location: 0.15),
+        .init(color: .yellow, location: 0.30),
+        .init(color: .green,  location: 0.46),
+        .init(color: .cyan,   location: 0.62),
+        .init(color: .blue,   location: 0.78),
+        .init(color: .purple, location: 0.90),
+        .init(color: Color(red: 1.00, green: 0.30, blue: 0.36), location: 1.00)
+    ]
 
     var body: some View {
         if pageCount > 1 {
@@ -920,7 +931,7 @@ struct PageDotsView: View {
                 } else {
                     Text("\(min(pageIndex + 1, pageCount))/\(pageCount)")
                         .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(highlight ? Color.white.opacity(0.95) : ink.opacity(0.72))
+                        .foregroundStyle(ink.opacity(0.72))
                         .frame(width: vertical ? 22 : 34, height: vertical ? 34 : 22)
                 }
             }
@@ -929,25 +940,32 @@ struct PageDotsView: View {
             .padding(vertical ? EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
                               : EdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4))
             // 页码条玻璃底：图标面板的一部分，始终保留，不受整盘背景开关影响。
-            // 落点指示再叠一层强调色，把普通页点变成一眼可见的目标。
-            .background {
-                ChipBackdrop(radius: 11, tintScale: highlight ? 0.85 : 0.55)
+            .background { ChipBackdrop(radius: 11, tintScale: 0.55) }
+            .overlay {
                 if highlight {
+                    // 落点指示：一条彩虹沿边框匀速绕圈。用 TimelineView 逐帧给起始角，
+                    // 保证渐变真的在转（ShapeStyle 直接吃动画参数在有些 macOS 上不插值）。
+                    // 底下垫一圈淡墨边，浅色壁纸上的黄/青也压得住。
+                    TimelineView(.animation) { timeline in
+                        let turn = timeline.date.timeIntervalSinceReferenceDate
+                            .truncatingRemainder(dividingBy: 2.8) / 2.8
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(ink.opacity(0.22), lineWidth: 3.4)
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(AngularGradient(stops: Self.rainbowStops,
+                                                              center: .center,
+                                                              startAngle: .degrees(turn * 360),
+                                                              endAngle: .degrees(turn * 360 + 360)),
+                                              lineWidth: 2.3)
+                        }
+                    }
+                } else {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(accent.opacity(scheme == .dark ? 0.34 : 0.24))
+                        .strokeBorder(ink.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.6)
                 }
             }
-            .overlay {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(highlight
-                                  ? accent.opacity(0.95)
-                                  : ink.opacity(scheme == .dark ? 0.10 : 0.08),
-                                  lineWidth: highlight ? 1.6 : 0.6)
-            }
-            .shadow(color: highlight ? accent.opacity(0.5)
-                                     : .black.opacity(scheme == .dark ? 0.14 : 0.08),
-                    radius: highlight ? 11 : 5, y: highlight ? 0 : 2)
-            .scaleEffect(highlight ? 1.08 : 1)
+            .shadow(color: .black.opacity(scheme == .dark ? 0.14 : 0.08), radius: 5, y: 2)
             .animation(.easeOut(duration: 0.16), value: pageCount)
         }
     }
@@ -958,10 +976,9 @@ struct PageDotsView: View {
         // 圆圈 + tap 手势，尺寸完全由 frame 决定。
         // 点本身 7pt，外面 10×15 的点击区：横向只留 10（条就那么宽），
         // 纵向 15 让三颗排开后有 8pt 的视觉间隙。
-        // 平时全用刻度同色的墨点，不上彩色；落点指示在蓝底上改白点，反差最大。
+        // 全部用刻度同色的墨点，不上彩色：当前页实心放大，其余淡一点。
         return Circle()
-            .fill(highlight ? Color.white.opacity(active ? 1 : 0.62)
-                            : ink.opacity(active ? 0.9 : 0.42))
+            .fill(ink.opacity(active ? 0.9 : 0.42))
             .frame(width: 7, height: 7)
             .scaleEffect(active ? 1.14 : 1)
             .frame(width: 10, height: 15)
