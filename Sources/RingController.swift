@@ -398,7 +398,8 @@ final class RingController {
         guide.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         let host = NSHostingView(rootView: PageDotsView(pageCount: count,
                                                         pageIndex: pageIndex,
-                                                        vertical: vertical)
+                                                        vertical: vertical,
+                                                        highlight: true)
             .frame(width: size.width, height: size.height))
         guide.contentView = host
         guide.orderFrontRegardless()

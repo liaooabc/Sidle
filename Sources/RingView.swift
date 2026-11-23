@@ -888,8 +888,6 @@ struct RingView: View {
     }
 }
 
-/// 沿拨盘弧线的一圈扇环，给整盘背景的液态玻璃当 Shape 用（`.glassEffect(in:)` 只吃 Shape）。
-/// 直接铺在窗口坐标里，不跟着 rect 缩放。
 /// 页码圆点条：拨盘里显示的那块玻璃小牌，同时也是拖文件时提前显示的落点指示。
 /// 两处共用同一个视图，保证「先看到点、再展开面板」时外观严丝合缝。
 struct PageDotsView: View {
@@ -899,9 +897,12 @@ struct PageDotsView: View {
     let vertical: Bool
     /// 面板里点圆点可以切页；落点指示窗口忽略鼠标，传 nil 即可。
     var onPick: ((Int) -> Void)? = nil
+    /// 拖文件时的落点指示专用：蓝底 + 亮边 + 外发光，远处一眼能认出拖去哪儿。
+    var highlight = false
 
     @Environment(\.colorScheme) private var scheme
     private var ink: Color { scheme == .dark ? .white : .black }
+    private var accent: Color { .accentColor }
 
     var body: some View {
         if pageCount > 1 {
@@ -919,7 +920,7 @@ struct PageDotsView: View {
                 } else {
                     Text("\(min(pageIndex + 1, pageCount))/\(pageCount)")
                         .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(ink.opacity(0.72))
+                        .foregroundStyle(highlight ? Color.white.opacity(0.95) : ink.opacity(0.72))
                         .frame(width: vertical ? 22 : 34, height: vertical ? 34 : 22)
                 }
             }
@@ -928,12 +929,25 @@ struct PageDotsView: View {
             .padding(vertical ? EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
                               : EdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4))
             // 页码条玻璃底：图标面板的一部分，始终保留，不受整盘背景开关影响。
-            .background { ChipBackdrop(radius: 11, tintScale: 0.55) }
+            // 落点指示再叠一层强调色，把普通页点变成一眼可见的目标。
+            .background {
+                ChipBackdrop(radius: 11, tintScale: highlight ? 0.85 : 0.55)
+                if highlight {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(accent.opacity(scheme == .dark ? 0.34 : 0.24))
+                }
+            }
             .overlay {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(ink.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.6)
+                    .strokeBorder(highlight
+                                  ? accent.opacity(0.95)
+                                  : ink.opacity(scheme == .dark ? 0.10 : 0.08),
+                                  lineWidth: highlight ? 1.6 : 0.6)
             }
-            .shadow(color: .black.opacity(scheme == .dark ? 0.14 : 0.08), radius: 5, y: 2)
+            .shadow(color: highlight ? accent.opacity(0.5)
+                                     : .black.opacity(scheme == .dark ? 0.14 : 0.08),
+                    radius: highlight ? 11 : 5, y: highlight ? 0 : 2)
+            .scaleEffect(highlight ? 1.08 : 1)
             .animation(.easeOut(duration: 0.16), value: pageCount)
         }
     }
@@ -944,9 +958,10 @@ struct PageDotsView: View {
         // 圆圈 + tap 手势，尺寸完全由 frame 决定。
         // 点本身 7pt，外面 10×15 的点击区：横向只留 10（条就那么宽），
         // 纵向 15 让三颗排开后有 8pt 的视觉间隙。
-        // 全部用刻度同色的墨点，不上彩色：当前页实心放大，其余淡一点。
+        // 平时全用刻度同色的墨点，不上彩色；落点指示在蓝底上改白点，反差最大。
         return Circle()
-            .fill(ink.opacity(active ? 0.9 : 0.42))
+            .fill(highlight ? Color.white.opacity(active ? 1 : 0.62)
+                            : ink.opacity(active ? 0.9 : 0.42))
             .frame(width: 7, height: 7)
             .scaleEffect(active ? 1.14 : 1)
             .frame(width: 10, height: 15)
@@ -956,6 +971,8 @@ struct PageDotsView: View {
     }
 }
 
+/// 沿拨盘弧线的一圈扇环，给整盘背景的液态玻璃当 Shape 用（`.glassEffect(in:)` 只吃 Shape）。
+/// 直接铺在窗口坐标里，不跟着 rect 缩放。
 private struct ArcBandShape: Shape {
     let center: CGPoint
     let angle: CGFloat
