@@ -932,23 +932,10 @@ struct PageDotsView: View {
     let vertical: Bool
     /// 面板里点圆点可以切页；落点指示窗口忽略鼠标，传 nil 即可。
     var onPick: ((Int) -> Void)? = nil
-    /// 拖文件时的落点指示专用：边框跑一条流动的彩虹，底色和圆点保持原样。
-    var highlight = false
+
 
     @Environment(\.colorScheme) private var scheme
     private var ink: Color { scheme == .dark ? .white : .black }
-
-    /// 首尾同色，转满一圈时接缝不断。比系统纯色更饱和，细边上也看得清。
-    private static let rainbowStops: [Gradient.Stop] = [
-        .init(color: Color(red: 1.00, green: 0.30, blue: 0.36), location: 0.00),
-        .init(color: .orange, location: 0.15),
-        .init(color: .yellow, location: 0.30),
-        .init(color: .green,  location: 0.46),
-        .init(color: .cyan,   location: 0.62),
-        .init(color: .blue,   location: 0.78),
-        .init(color: .purple, location: 0.90),
-        .init(color: Color(red: 1.00, green: 0.30, blue: 0.36), location: 1.00)
-    ]
 
     var body: some View {
         if pageCount > 1 {
@@ -977,28 +964,9 @@ struct PageDotsView: View {
             // 页码条玻璃底：图标面板的一部分，始终保留，不受整盘背景开关影响。
             .background { ChipBackdrop(radius: 11, tintScale: 0.55) }
             .overlay {
-                if highlight {
-                    // 落点指示：一条彩虹沿边框匀速绕圈。用 TimelineView 逐帧给起始角，
-                    // 保证渐变真的在转（ShapeStyle 直接吃动画参数在有些 macOS 上不插值）。
-                    // 底下垫一圈淡墨边，浅色壁纸上的黄/青也压得住。
-                    TimelineView(.animation) { timeline in
-                        let turn = timeline.date.timeIntervalSinceReferenceDate
-                            .truncatingRemainder(dividingBy: 2.8) / 2.8
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(ink.opacity(0.22), lineWidth: 3.4)
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(AngularGradient(stops: Self.rainbowStops,
-                                                              center: .center,
-                                                              startAngle: .degrees(turn * 360),
-                                                              endAngle: .degrees(turn * 360 + 360)),
-                                              lineWidth: 2.3)
-                        }
-                    }
-                } else {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(ink.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.6)
-                }
+                // 一圈极淡的静态描边，跟拨盘里的页码条完全同款。
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(ink.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.6)
             }
             .shadow(color: .black.opacity(scheme == .dark ? 0.14 : 0.08), radius: 5, y: 2)
             .animation(.easeOut(duration: 0.16), value: pageCount)
