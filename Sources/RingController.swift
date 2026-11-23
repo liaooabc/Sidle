@@ -1114,12 +1114,7 @@ final class RingController {
     /// 混合页专属目录：拖进来的文件真移动到这里，药丸指向新位置。
     /// 用页 id 当目录名，页改名也不会让已收的文件失联。
     private func shelfDirectory(for panel: OrbitPanel) -> URL {
-        let safeID = panel.id.replacingOccurrences(of: OrbitPanel.fileIDPrefix, with: "")
-        let dir = URL(fileURLWithPath: NSHomeDirectory())
-            .appendingPathComponent("Sidle 收藏", isDirectory: true)
-            .appendingPathComponent(safeID, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
+        sidleShelfDirectory(for: panel.id)
     }
 
     /// 把文件真移动到专属目录，再把新路径收进这一页。
@@ -1148,36 +1143,7 @@ final class RingController {
     /// 返回实际落地的 URL（同名加过序号），调用方据此记录新路径。
     @discardableResult
     private func importFiles(_ urls: [URL], into dir: URL, move: Bool) -> [URL] {
-        let fm = FileManager.default
-        var landed: [URL] = []
-        for url in urls {
-            let name = url.lastPathComponent
-            var dest = dir.appendingPathComponent(name)
-            if fm.fileExists(atPath: dest.path) {
-                let base = (name as NSString).deletingPathExtension
-                let ext = (name as NSString).pathExtension
-                var n = 2
-                while true {
-                    let candidate = ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)"
-                    let path = dir.appendingPathComponent(candidate).path
-                    if !fm.fileExists(atPath: path) {
-                        dest = dir.appendingPathComponent(candidate)
-                        break
-                    }
-                    n += 1
-                }
-            }
-            do {
-                if move {
-                    try fm.moveItem(at: url, to: dest)
-                } else {
-                    try fm.copyItem(at: url, to: dest)
-                }
-                landed.append(dest)
-            } catch {
-                Debug.log("import failed \(name): \(error.localizedDescription)")
-            }
-        }
+        let landed = sidleImportFiles(urls, into: dir, move: move)
         // 导入后重扫当前目录，让新文件立刻出现在拨盘上。
         refreshPage()
         return landed
@@ -1674,6 +1640,10 @@ final class RingController {
             addFolderViaPicker()
         case .newFolder:
             createFolder(item)
+        case .addFile:
+            addFilesViaPicker()
+        case .newFile:
+            createFile(item)
         }
     }
 
@@ -1789,6 +1759,46 @@ final class RingController {
             let id = panels.panels[pageIndex].id
             _ = panels.addFolder(to: id, path: target.path)
         }
+        refreshPage()
+    }
+
+    /// 混合页点「添加文件」：弹独立选择器选文件，真移动到专属目录再收成药丸。
+    private func addFilesViaPicker() {
+        guard panels.panels.indices.contains(pageIndex) else { return }
+        let current = panels.panels[pageIndex]
+        let open = NSOpenPanel()
+        open.canChooseFiles = true
+        open.canChooseDirectories = false
+        open.allowsMultipleSelection = true
+        open.prompt = "加入文件"
+        open.title = "选择要加入的文件"
+        open.runModal()
+        let urls = open.urls.filter { !urlIsDirectory($0) }
+        guard !urls.isEmpty else { return }
+        collectFiles(urls, into: current)
+    }
+
+    /// 混合页点「新建文件」：弹独立命名窗口，在专属目录建空文件并收成药丸。
+    /// 没写扩展名自动补 .txt；同名加序号，不覆盖。
+    private func createFile(_ item: RingItem) {
+        guard panels.panels.indices.contains(pageIndex) else { return }
+        let panelID = panels.panels[pageIndex].id
+        _ = item // 入口项只用来分派，落点固定在这一页的专属目录
+
+        let alert = NSAlert()
+        alert.messageText = "新建文件"
+        alert.informativeText = "建立在这个收纳盘的专属目录里（~/Sidle 收藏）"
+        alert.addButton(withTitle: "创建")
+        alert.addButton(withTitle: "取消")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = "未命名"
+        field.placeholderString = "文件名称"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        guard panels.createEmptyFile(in: panelID, named: field.stringValue) != nil else { return }
         refreshPage()
     }
 }

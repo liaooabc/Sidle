@@ -59,6 +59,54 @@ struct OrbitPanel: Codable, Identifiable, Equatable {
     static var frequent: OrbitPanel { OrbitPanel(id: frequentID, name: "常用", appIDs: nil) }
 }
 
+/// 混合收纳页的专属目录：拖进来的文件真移动到这里，药丸指向新位置。
+/// 用页 id 当目录名，页改名也不会让已收的文件失联。拨盘和设置面板共用同一份。
+func sidleShelfDirectory(for panelID: String) -> URL {
+    let safeID = panelID.replacingOccurrences(of: OrbitPanel.fileIDPrefix, with: "")
+    let dir = URL(fileURLWithPath: NSHomeDirectory())
+        .appendingPathComponent("Sidle 收藏", isDirectory: true)
+        .appendingPathComponent(safeID, isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+}
+
+/// 把文件移动/复制进目标目录，同名自动加序号，不覆盖已有文件。
+/// 返回实际落地的 URL（同名加过序号后路径会变），供调用方记录新路径。
+/// 拨盘和设置面板共用：拖进来的文件一律真移动，不靠路径引用。
+func sidleImportFiles(_ urls: [URL], into dir: URL, move: Bool) -> [URL] {
+    let fm = FileManager.default
+    var landed: [URL] = []
+    for url in urls {
+        let name = url.lastPathComponent
+        var dest = dir.appendingPathComponent(name)
+        if fm.fileExists(atPath: dest.path) {
+            let base = (name as NSString).deletingPathExtension
+            let ext = (name as NSString).pathExtension
+            var n = 2
+            while true {
+                let candidate = ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)"
+                let path = dir.appendingPathComponent(candidate).path
+                if !fm.fileExists(atPath: path) {
+                    dest = dir.appendingPathComponent(candidate)
+                    break
+                }
+                n += 1
+            }
+        }
+        do {
+            if move {
+                try fm.moveItem(at: url, to: dest)
+            } else {
+                try fm.copyItem(at: url, to: dest)
+            }
+            landed.append(dest)
+        } catch {
+            Debug.log("import failed \(name): \(error.localizedDescription)")
+        }
+    }
+    return landed
+}
+
 // MARK: - 页库
 
 /// 页面的唯一真相：设置面板改它，拨盘读它，改完立刻落盘。
@@ -200,6 +248,29 @@ final class PanelStore: ObservableObject {
         panels[at].filePaths = list
         save()
         return true
+    }
+
+    /// 在混合页专属目录里新建一个空文件并收录。返回实际落地的 URL。
+    /// 没有扩展名时补 .txt，保证默认程序能打开；同名自动加序号，不覆盖。
+    @discardableResult
+    func createEmptyFile(in panelID: String, named raw: String) -> URL? {
+        let dir = sidleShelfDirectory(for: panelID)
+        let fm = FileManager.default
+        var base = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-")
+        if base.isEmpty { base = "未命名" }
+        if (base as NSString).pathExtension.isEmpty { base += ".txt" }
+        var dest = dir.appendingPathComponent(base)
+        var suffix = 2
+        while fm.fileExists(atPath: dest.path) {
+            let stem = (base as NSString).deletingPathExtension
+            let ext = (base as NSString).pathExtension
+            dest = dir.appendingPathComponent("\(stem) \(suffix).\(ext)")
+            suffix += 1
+        }
+        guard fm.createFile(atPath: dest.path, contents: nil) else { return nil }
+        _ = addFiles(to: panelID, paths: [dest.standardizedFileURL.path])
+        return dest.standardizedFileURL
     }
 
     /// 从文件收藏页移除一个文件（只取消收录，不碰磁盘文件）。
@@ -536,15 +607,23 @@ final class AppCatalog: ObservableObject {
         if let filePaths { items.append(contentsOf: favoriteFileItems(paths: filePaths)) }
         items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         if !browsing {
-            // 顶层才有「添加文件夹」入口；收起时靠它把更多文件夹加进来。
-            items.append(RingItem(id: "__folder_add__", name: "添加文件夹",
-                                  url: URL(fileURLWithPath: NSHomeDirectory()),
-                                  hue: 0.55, icon: nil, kind: .addFolder))
-            // 「新建文件夹」：自己起名字在磁盘上建一个真目录并收进这一页，
-            // 跟「添加」已有的并列，位置排在它前面（更符合先新建再收录的顺序）。
-            items.append(RingItem(id: "__folder_new__", name: "新建文件夹",
-                                  url: URL(fileURLWithPath: NSHomeDirectory()),
-                                  hue: 0.42, icon: nil, kind: .newFolder))
+            if filePaths != nil {
+                // 混合收纳页：入口是文件——选已有文件（真移进来）/ 自己建一个空文件。
+                items.append(RingItem(id: "__file_add__", name: "添加文件",
+                                      url: URL(fileURLWithPath: NSHomeDirectory()),
+                                      hue: 0.55, icon: nil, kind: .addFile))
+                items.append(RingItem(id: "__file_new__", name: "新建文件",
+                                      url: URL(fileURLWithPath: NSHomeDirectory()),
+                                      hue: 0.42, icon: nil, kind: .newFile))
+            } else {
+                // 纯文件夹页顶层：「添加文件夹」+「新建文件夹」入口。
+                items.append(RingItem(id: "__folder_add__", name: "添加文件夹",
+                                      url: URL(fileURLWithPath: NSHomeDirectory()),
+                                      hue: 0.55, icon: nil, kind: .addFolder))
+                items.append(RingItem(id: "__folder_new__", name: "新建文件夹",
+                                      url: URL(fileURLWithPath: NSHomeDirectory()),
+                                      hue: 0.42, icon: nil, kind: .newFolder))
+            }
         }
         return items
     }

@@ -289,6 +289,10 @@ struct RingItem: Identifiable, Equatable {
         case addFolder
         /// 文件夹页里的「新建文件夹」按钮：点它弹命名窗口，在当前位置真的 mkdir。
         case newFolder
+        /// 混合收纳页顶层的「添加文件」按钮：选已有文件，真移动到这一页专属目录。
+        case addFile
+        /// 混合收纳页顶层的「新建文件」按钮：弹命名窗口建一个空文件并收录。
+        case newFile
     }
 
     let id: String

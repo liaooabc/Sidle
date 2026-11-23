@@ -235,7 +235,7 @@ struct SettingsView: View {
         onPagesChanged()
     }
 
-    /// 往当前文件收藏页里加一或多个文件。
+    /// 往当前混合页里加一或多个文件：真移动到专属目录，跟拨盘拖入一致。
     private func addFilesToCurrentPage() {
         guard let panel = currentPanel, panel.isFilePage else { return }
         let open = NSOpenPanel()
@@ -243,9 +243,30 @@ struct SettingsView: View {
         open.canChooseDirectories = false
         open.allowsMultipleSelection = true
         open.prompt = "添加文件"
-        open.message = "选一个或多个文件加入收藏"
+        open.message = "选一个或多个文件加入，它们会被移到这个收纳盘的专属目录"
         guard open.runModal() == .OK else { return }
-        _ = panels.addFiles(to: panel.id, paths: open.urls.map { $0.standardizedFileURL.path })
+        let urls = open.urls.filter { !$0.hasDirectoryPath }
+        let landed = sidleImportFiles(urls, into: sidleShelfDirectory(for: panel.id), move: true)
+        _ = panels.addFiles(to: panel.id, paths: landed.map { $0.standardizedFileURL.path })
+        onPagesChanged()
+    }
+
+    /// 在当前混合页里新建一个空文件：命名窗口 + 落进专属目录。
+    private func createFileInCurrentPage() {
+        guard let panel = currentPanel, panel.isFilePage else { return }
+        let alert = NSAlert()
+        alert.messageText = "新建文件"
+        alert.informativeText = "建立在这个收纳盘的专属目录里（~/Sidle 收藏）"
+        alert.addButton(withTitle: "创建")
+        alert.addButton(withTitle: "取消")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = "未命名"
+        field.placeholderString = "文件名称"
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        _ = panels.createEmptyFile(in: panel.id, named: field.stringValue)
         onPagesChanged()
     }
 
@@ -973,16 +994,16 @@ struct SettingsView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     Button {
-                        addFoldersToCurrentPage()
+                        createFileInCurrentPage()
                     } label: {
-                        Label("添加文件夹", systemImage: "folder.badge.plus")
+                        Label("新建文件", systemImage: "doc.badge.plus")
                             .font(.system(size: 11))
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
 
-                captionText("这一页是混合收纳盘：文件夹和文件药丸并排。拖文件进来会真移动到一个专属目录（~/Sidle 收藏/），药丸指向新位置；拖文件夹进来只是收录、不动磁盘。点文件药丸用默认程序打开，右键可移出收藏。")
+                captionText("这一页是混合收纳盘：文件夹和文件药丸并排。添加 / 新建文件、拖文件进来，都会真移动到一个专属目录（~/Sidle 收藏/），药丸指向新位置；拖文件夹进来只是收录、不动磁盘。点文件药丸用默认程序打开，右键可移出收藏。")
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

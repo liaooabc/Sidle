@@ -483,10 +483,10 @@ struct RingView: View {
                             .multilineTextAlignment(.center)
                     }
                 } else if isFilePage {
-                    Text("还没有收藏文件")
+                    Text("还没有文件")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(ink.opacity(0.9))
-                    Text("拖文件到拨盘上就会变成药丸")
+                    Text("拖文件进来，或点「添加文件 / 新建文件」")
                         .font(.system(size: 11.5, weight: .regular))
                         .foregroundStyle(ink.opacity(0.62))
                         .multilineTextAlignment(.center)
@@ -680,6 +680,16 @@ struct RingView: View {
         return width
     }
 
+    /// 四种「新增入口」共用的符号：文件夹用 folder.badge.plus，文件用 doc.badge.plus，
+    /// 纯「添加」已有的都用 plus。放在这里免得 switch 里堆三元表达式。
+    private func actionIcon(for kind: RingItem.Kind) -> String {
+        switch kind {
+        case .newFolder: return "folder.badge.plus"
+        case .newFile: return "doc.badge.plus"
+        default: return "plus"
+        }
+    }
+
     /// 图标上下各留的空隙。左边距取同一个值，图标圆心才会跟药丸端部的
     /// 那段圆弧同心 —— 两条弧同心、半径只差这一圈，看起来才是「同一套弧度」。
     private var chipIconInset: CGFloat { 3.5 }
@@ -701,13 +711,13 @@ struct RingView: View {
                 Image(systemName: "arrow.up")
                     .font(.system(size: size * 0.5, weight: .semibold))
                     .foregroundStyle(ink.opacity(0.9))
-            case .addFolder, .newFolder:
+            case .addFolder, .newFolder, .addFile, .newFile:
                 Circle()
                     .fill(LinearGradient(colors: itemIconColors(item),
                                          startPoint: .topLeading,
                                          endPoint: .bottomTrailing))
-                Image(systemName: item.kind == .newFolder ? "folder.badge.plus" : "plus")
-                    .font(.system(size: size * (item.kind == .newFolder ? 0.44 : 0.5), weight: .semibold))
+                Image(systemName: actionIcon(for: item.kind))
+                    .font(.system(size: size * (item.kind == .newFolder || item.kind == .newFile ? 0.44 : 0.5), weight: .semibold))
                     .foregroundStyle(.white.opacity(0.97))
             case .folder, .file:
                 Circle()
