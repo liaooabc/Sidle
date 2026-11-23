@@ -513,7 +513,11 @@ final class RingController {
             : (frac < 1/3 ? .rightBottom : frac > 2/3 ? .rightTop : .rightCenter)
 
         Debug.log("pan end mouse=\(mouse) → \(newAnchor.rawValue) (was \(anchor.rawValue))")
-        drag.dragging = false
+        // 注意：这里不要提前把 drag.dragging 设回 false。松手后窗口仍停在旧 layout
+        // （旧朝向）上，若此刻解除拖动，视图会用旧朝向画出完整圆弧，跟着 hide 的淡出
+        // 一起闪一帧「原来的弧」，0.16s 后 show 换成新朝向才变——就是那一下闪现。
+        // 保持 dragging=true 期间视图只有页码条、没有圆弧；等下面 show() 用新 layout
+        // 重建窗口时，show 内部的 drag.dragging=false 与新朝向淡入同时生效，不再闪。
 
         let changed = newAnchor != anchor
         anchor = newAnchor
