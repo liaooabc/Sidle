@@ -30,7 +30,7 @@ private final class DragOutSource: NSObject, NSDraggingSource {
 }
 
 /// 拦截滚轮 / 拖动 / 按键的宿主视图。
-/// 按住文件药丸拖出去时，借 DragOutSource 把文件丢到桌面 / Finder。
+/// 按住文件 / 文件夹药丸拖出去时，借 DragOutSource 把它丢到桌面 / Finder。
 final class RingHostingView<Content: View>: NSHostingView<Content> {
     var onScroll: ((NSEvent) -> Void)?
     var onDrag: ((CGFloat) -> Void)?
@@ -60,8 +60,8 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     /// 拖放进入/离开时通知控制器冻结自动收起、给视觉反馈。
     var onDragEnter: (() -> Void)?
     var onDragExit: (() -> Void)?
-    /// 按住某颗药丸拖出去：命中则给出要拖出的文件 URL，没命中返回 nil。
-    /// 只有文件药丸（真实存在的文件）能拖出，app / 虚拟入口一律不响应。
+    /// 按住某颗药丸拖出去：命中则给出要拖出的文件 / 文件夹 URL，没命中返回 nil。
+    /// 只有真实存在的文件或文件夹药丸能拖出，app / 虚拟入口一律不响应。
     var dragOutURLAt: ((CGPoint) -> URL?)?
     /// 拖出真正开始（超过阈值）时通知控制器冻结收起、抑制接下来的误点击。
     var onDragOutBegin: (() -> Void)?
@@ -339,7 +339,8 @@ final class RingController {
     /// 本次拖出的文件药丸：拖影一拿起就从拨盘上摘掉，落空再放回来。
     private var dragOutItem: RingItem?
     private var dragOutIndex = 0
-    /// 拖出的是不是文件收藏页顶层的药丸（只有这种才真正取消收录）。
+    /// 拖出的是不是页顶层的收录项（文件收藏页的文件/文件夹，或收纳盘顶层的文件夹）。
+    /// 只有顶层收录项落地成功才真正取消收录；钻进文件夹内部拖出来的只是副本。
     private var dragOutFromShelf = false
     /// 一次拖动结束后，紧接着的那次 mouseUp 会被 SwiftUI 误判成点击启动；
     /// 用时间戳压住一小段窗口内的 launch。
@@ -691,21 +692,27 @@ final class RingController {
         hosting.onRightClick = { [weak self] point in
             self?.handleRightClick(at: point)
         }
-        // 按住文件药丸拖出到桌面：命中真实存在的文件才给 URL，app / 虚拟入口不拖出。
+        // 按住文件 / 文件夹药丸拖出到桌面：命中真实存在的项目才给 URL，app / 虚拟入口不拖出。
         hosting.dragOutURLAt = { [weak self] point in
             guard let self else { return nil }
             let layout = BandLayout(edge: self.anchor.edge, metrics: self.metrics)
             guard let idx = self.dropIndex(at: point, layout: layout),
                   self.pageItems.indices.contains(idx) else { return nil }
             let item = self.pageItems[idx]
-            guard item.kind == .file else { return nil }
+            guard item.kind == .file || item.kind == .folder else { return nil }
             let url = item.url.standardizedFileURL
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
             self.dragOutItem = item
             self.dragOutIndex = idx
-            // 只有文件收藏页顶层的药丸是「收录」，拖出去才算真正拿走。
-            self.dragOutFromShelf = self.panels.panels.indices.contains(self.pageIndex)
-                && self.panels.panels[self.pageIndex].isFilePage
+            // 页顶层的两项才是「收录」：混合页的文件/文件夹，或收纳盘顶层的文件夹。
+            // 钻进某个文件夹后看到的子项只是磁盘内容，拖出去是副本，不该取消收录。
+            if self.panels.panels.indices.contains(self.pageIndex) {
+                let panel = self.panels.panels[self.pageIndex]
+                self.dragOutFromShelf = panel.isFilePage
+                    || (panel.isFolder && self.folderBrowseRoot == nil)
+            } else {
+                self.dragOutFromShelf = false
+            }
             return url
         }
         hosting.onDragOutBegin = { [weak self] in
@@ -737,18 +744,26 @@ final class RingController {
             let succeeded = operation != []
             if succeeded && self.dragOutFromShelf,
                self.panels.panels.indices.contains(self.pageIndex) {
-                // 真·拿走：取消收录并删掉收藏目录里的原件（桌面已有一份副本）。
                 let panelID = self.panels.panels[self.pageIndex].id
                 let url = item.url.standardizedFileURL
-                self.panels.removeFile(from: panelID, path: url.path)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    if FileManager.default.fileExists(atPath: url.path) {
-                        try? FileManager.default.removeItem(at: url)
+                if item.kind == .folder {
+                    // 文件夹是「收录」，磁盘原件不属于 Sidle：只取消收录，绝不删目录。
+                    self.panels.removeFolder(from: panelID, path: url.path)
+                } else {
+                    // 文件是「真移动进 Sidle」：取消收录并删掉收藏目录里的原件
+                    // （桌面已有一份副本），等于整颗药丸被拖走。
+                    self.panels.removeFile(from: panelID, path: url.path)
+                    let shelf = sidleShelfDirectory(for: panelID).standardizedFileURL.path
+                    let inShelf = url.path.hasPrefix(shelf + "/")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        if inShelf, FileManager.default.fileExists(atPath: url.path) {
+                            try? FileManager.default.removeItem(at: url)
+                        }
                     }
                 }
                 self.refreshPage()
             } else {
-                // 拖到一半取消 / 拖空（或文件夹里的文件只是复制出去）：药丸回到原位。
+                // 拖到一半取消 / 拖空（或钻进文件夹后只是复制出去）：药丸回到原位。
                 let items = self.pageItemsFor(self.pageIndex)
                 self.pageItems = items
                 self.page.items = items
