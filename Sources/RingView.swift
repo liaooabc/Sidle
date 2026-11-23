@@ -1115,9 +1115,10 @@ struct FolderActionMenu: View {
         }
         .frame(width: 138)
         .padding(5)
-        .background { ChipBackdrop(radius: 11, tintScale: 0.8) }
+        // 半径取内容高度的一半，做成跟药丸同款胶囊；tint 也用药丸的满档。
+        .background { ChipBackdrop(radius: 34) }
         .overlay {
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: 34, style: .continuous)
                 .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.12 : 0.10), lineWidth: 0.6)
         }
         .shadow(color: .black.opacity(scheme == .dark ? 0.30 : 0.18), radius: 10, y: 4)
@@ -1138,7 +1139,7 @@ struct FolderActionMenu: View {
         .padding(.horizontal, 8)
         .frame(height: 28)
         .background {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(state.hovered == idx ? Color.accentColor.opacity(0.38) : Color.clear)
         }
         .contentShape(Rectangle())

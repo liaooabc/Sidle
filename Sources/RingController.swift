@@ -7,6 +7,13 @@ final class RingPanel: NativeGlassPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// 文件夹页右键菜单的窗口。必须继承 NativeGlassPanel —— 普通 NSPanel 拿不到
+/// active appearance，SwiftUI 的 .glassEffect 会降级成一块厚白磨砂。
+private final class FolderMenuPanel: NativeGlassPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
 /// 拦截滚轮 / 拖动 / 按键的宿主视图。
 final class RingHostingView<Content: View>: NSHostingView<Content> {
     var onScroll: ((NSEvent) -> Void)?
@@ -859,7 +866,7 @@ final class RingController {
                     visible.maxY - menuSize.height - 8)
         let origin = NSPoint(x: x, y: y)
 
-        let menu = NSPanel(contentRect: NSRect(origin: origin, size: menuSize),
+        let menu = FolderMenuPanel(contentRect: NSRect(origin: origin, size: menuSize),
                            styleMask: [.borderless, .nonactivatingPanel],
                            backing: .buffered, defer: false)
         menu.isOpaque = false
