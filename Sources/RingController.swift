@@ -1144,17 +1144,18 @@ final class RingController {
         guard let host = panel else { return }
         dismissActionMenu(rescheduleHide: false)
 
-        // 贴着药丸屏幕内的那一侧弹，不压住药丸；右边空间不够就翻到左侧。
-        let chip = dropChipCenter(idx, layout: layout)
-        let pill = NSPoint(x: host.frame.minX + chip.x, y: host.frame.maxY - chip.y)
-        let half = chipWidthForDisplay(item.name) / 2
+        // 贴着鼠标右键点弹，距离固定、所有药丸一致——不用药丸宽度算，
+        // 否则名字越长药丸越宽、菜单就被推得越远（小夭反馈"有的离太远"）。
+        // viewPoint 是视图坐标(y 向下)，换成屏幕坐标。
+        let anchor = NSPoint(x: host.frame.minX + viewPoint.x,
+                             y: host.frame.maxY - viewPoint.y)
         let visible = host.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? host.frame
         let menuSize = CGSize(width: 170, height: 92)   // 内容 148×68 + 12 的阴影余量
         let gap: CGFloat = 8
-        var x = pill.x + half + gap
-        if x + menuSize.width > visible.maxX - 8 { x = pill.x - half - gap - menuSize.width }
+        var x = anchor.x + gap
+        if x + menuSize.width > visible.maxX - 8 { x = anchor.x - gap - menuSize.width }
         x = min(max(x, visible.minX + 8), visible.maxX - menuSize.width - 8)
-        let y = min(max(pill.y - menuSize.height / 2, visible.minY + 8),
+        let y = min(max(anchor.y - menuSize.height / 2, visible.minY + 8),
                     visible.maxY - menuSize.height - 8)
         let origin = NSPoint(x: x, y: y)
 
