@@ -589,43 +589,49 @@ final class AppCatalog: ObservableObject {
     /// 一页真正要显示的 app。自定义页按用户勾选的顺序排；
     /// 「最近使用」按启动时间、「常用」按启动次数排；
     /// 已经卸载掉的 app 直接跳过，不占位也不报错。
-    /// 收纳盘顶层：显示已收录的根文件夹 + 一颗「添加文件夹」。
+    /// 收纳盘顶层：显示已收录的根文件夹 + 两颗入口药丸。
     /// `browsing` 表示当前是否正处在某个文件夹内部（顶层时才有添加入口）。
-    /// `filePaths` 非 nil 时这一页是混合收纳页：文件夹药丸 + 文件药丸一起按名字排；
-    /// 传 nil 则是普通文件夹页，行为照旧。
+    /// `filePaths` 非 nil 时这一页是混合收纳页：`文件夹（按名字）→ 两颗文件入口 → 文件（按名字）`。
+    /// 小夭要入口永远夹在中间，不跟着名字混排；传 nil 则是普通文件夹页，行为照旧。
     func folderTopItems(paths: [String], browsing: Bool, filePaths: [String]? = nil) -> [RingItem] {
         let fm = FileManager.default
-        var items: [RingItem] = []
+        var folders: [RingItem] = []
         for path in paths {
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { continue }
             let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
-            items.append(RingItem(id: url.path, name: url.lastPathComponent,
-                                  url: url, hue: Catalog.hue(for: url.path),
-                                  icon: nil, kind: .folder))
+            folders.append(RingItem(id: url.path, name: url.lastPathComponent,
+                                    url: url, hue: Catalog.hue(for: url.path),
+                                    icon: nil, kind: .folder))
         }
-        if let filePaths { items.append(contentsOf: favoriteFileItems(paths: filePaths)) }
-        items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        if !browsing {
-            if filePaths != nil {
-                // 混合收纳页：入口是文件——选已有文件（真移进来）/ 自己建一个空文件。
-                items.append(RingItem(id: "__file_add__", name: "添加文件",
-                                      url: URL(fileURLWithPath: NSHomeDirectory()),
-                                      hue: 0.55, icon: nil, kind: .addFile))
-                items.append(RingItem(id: "__file_new__", name: "新建文件",
-                                      url: URL(fileURLWithPath: NSHomeDirectory()),
-                                      hue: 0.42, icon: nil, kind: .newFile))
-            } else {
-                // 纯文件夹页顶层：「添加文件夹」+「新建文件夹」入口。
-                items.append(RingItem(id: "__folder_add__", name: "添加文件夹",
-                                      url: URL(fileURLWithPath: NSHomeDirectory()),
-                                      hue: 0.55, icon: nil, kind: .addFolder))
-                items.append(RingItem(id: "__folder_new__", name: "新建文件夹",
-                                      url: URL(fileURLWithPath: NSHomeDirectory()),
-                                      hue: 0.42, icon: nil, kind: .newFolder))
-            }
+        folders.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let files = filePaths.map { favoriteFileItems(paths: $0) } ?? []   // 已按名字排好
+        guard !browsing else { return folders + files }
+
+        // 两颗入口永远在文件夹与文件中间。
+        let entries: [RingItem]
+        if filePaths != nil {
+            // 混合收纳页：入口是文件——选已有文件（真移进来）/ 自己建一个空文件。
+            entries = [
+                RingItem(id: "__file_add__", name: "添加文件",
+                         url: URL(fileURLWithPath: NSHomeDirectory()),
+                         hue: 0.55, icon: nil, kind: .addFile),
+                RingItem(id: "__file_new__", name: "新建文件",
+                         url: URL(fileURLWithPath: NSHomeDirectory()),
+                         hue: 0.42, icon: nil, kind: .newFile)
+            ]
+        } else {
+            // 纯文件夹页顶层：「添加文件夹」+「新建文件夹」入口。
+            entries = [
+                RingItem(id: "__folder_add__", name: "添加文件夹",
+                         url: URL(fileURLWithPath: NSHomeDirectory()),
+                         hue: 0.55, icon: nil, kind: .addFolder),
+                RingItem(id: "__folder_new__", name: "新建文件夹",
+                         url: URL(fileURLWithPath: NSHomeDirectory()),
+                         hue: 0.42, icon: nil, kind: .newFolder)
+            ]
         }
-        return items
+        return folders + entries + files
     }
 
     /// 文件收藏页：把收录的文件路径变成药丸。文件已从磁盘上删掉的跳过，不占位。
