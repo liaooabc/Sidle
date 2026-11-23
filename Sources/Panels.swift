@@ -59,13 +59,13 @@ struct OrbitPanel: Codable, Identifiable, Equatable {
     static var frequent: OrbitPanel { OrbitPanel(id: frequentID, name: "常用", appIDs: nil) }
 }
 
-/// 混合收纳页的专属目录：拖进来的文件真移动到这里，药丸指向新位置。
-/// 用页 id 当目录名，页改名也不会让已收的文件失联。拨盘和设置面板共用同一份。
+/// 收纳盘的中转目录：拖进来的文件/文件夹真移动到这里，药丸指向新位置。
+/// 不再按页分 UUID 子目录——所有内容直接放在 ~/Sidle 收藏/ 根下，
+/// 从访达打开只进一层就能看到。多页同名靠 sidleImportFiles 自动加序号区分。
+/// 参数保留是为了兼容调用点，语义上已忽略。
 func sidleShelfDirectory(for panelID: String) -> URL {
-    let safeID = panelID.replacingOccurrences(of: OrbitPanel.fileIDPrefix, with: "")
     let dir = URL(fileURLWithPath: NSHomeDirectory())
         .appendingPathComponent("Sidle 收藏", isDirectory: true)
-        .appendingPathComponent(safeID, isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
 }
@@ -139,6 +139,9 @@ final class PanelStore: ObservableObject {
             panels = [OrbitPanel(id: "demo-empty", name: "空页预览", appIDs: [])]
         } else {
             let defaults = UserDefaults.standard
+            // 0.7.x 以前每页把文件放在 ~/Sidle 收藏/<页ID>/ 子目录，访达里要多点一层。
+            // 一次性拍平到根目录：搬文件 + 改存档路径，只做一次。
+            flattenShelfIfNeeded()
             // 文件夹功能已移除：清掉旧存档里的组数据，以及页面里残留的 group token，
             // 否则它们会作为无效条目一直留在页面数据里（虽然界面上看不到）。
             defaults.removeObject(forKey: "orbit.groups")
@@ -174,6 +177,73 @@ final class PanelStore: ObservableObject {
                 }
             }
         }
+    }
+
+    /// 一次性迁移：0.7.x 以前每页把文件放在 ~/Sidle 收藏/<页ID>/ 子目录，
+    /// 访达里要点两层才能看到内容。现在统一拍平到根目录，只做一次。
+    private static let shelfFlattenedKey = "orbit.shelfFlattened"
+    private func flattenShelfIfNeeded() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: Self.shelfFlattenedKey) else { return }
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Sidle 收藏", isDirectory: true)
+        var mapping: [String: String] = [:]   // 旧绝对路径 -> 新绝对路径
+
+        if let subs = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
+                                                  options: .skipsHiddenFiles) {
+            for sub in subs {
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: sub.path, isDirectory: &isDir), isDir.boolValue else { continue }
+                guard let children = try? fm.contentsOfDirectory(at: sub, includingPropertiesForKeys: nil,
+                                                                 options: .skipsHiddenFiles) else { continue }
+                for child in children {
+                    let name = child.lastPathComponent
+                    var dest = root.appendingPathComponent(name)
+                    if fm.fileExists(atPath: dest.path) {
+                        let base = (name as NSString).deletingPathExtension
+                        let ext = (name as NSString).pathExtension
+                        var n = 2
+                        while true {
+                            let cand = ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)"
+                            let p = root.appendingPathComponent(cand)
+                            if !fm.fileExists(atPath: p.path) { dest = p; break }
+                            n += 1
+                        }
+                    }
+                    if (try? fm.moveItem(at: child, to: dest)) != nil {
+                        mapping[child.standardizedFileURL.path] = dest.standardizedFileURL.path
+                    }
+                }
+                // 搬空后删掉旧的 UUID 子目录（.DS_Store 一起清）。
+                if let rest = try? fm.contentsOfDirectory(at: sub, includingPropertiesForKeys: nil),
+                   rest.allSatisfy({ $0.lastPathComponent.hasPrefix(".") }) {
+                    for dot in rest { try? fm.removeItem(at: dot) }
+                    try? fm.removeItem(at: sub)
+                }
+            }
+        }
+        guard !mapping.isEmpty else {
+            defaults.set(true, forKey: Self.shelfFlattenedKey)
+            return
+        }
+
+        // 所有页里指向旧路径的引用改成新路径；带子目录前缀的（文件夹内部项）也接上。
+        func rewrite(_ path: String) -> String {
+            let std = (path as NSString).standardizingPath
+            if let hit = mapping[std] { return hit }
+            for (old, new) in mapping where std.hasPrefix(old + "/") {
+                return new + std.dropFirst(old.count)
+            }
+            return path
+        }
+        for i in panels.indices {
+            panels[i].filePaths = panels[i].filePaths?.map(rewrite)
+            panels[i].folderPaths = panels[i].folderPaths?.map(rewrite)
+            panels[i].folderPath = panels[i].folderPath.map(rewrite)
+        }
+        save()
+        defaults.set(true, forKey: Self.shelfFlattenedKey)
     }
 
     // MARK: 读
