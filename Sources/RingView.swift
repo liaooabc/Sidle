@@ -353,8 +353,12 @@ struct RingView: View {
     let folderAtTop: Bool
     /// 文件拖放悬停时命中的药丸序号，高亮成落点目标；nil = 没有。
     let dropTargetIndex: Int?
+    /// 混合页上有东西正拖进来：盘上只显示「添加文件」提示卡。
+    let dropHovering: Bool
     /// 空状态下点「去设置添加」用——打开设置面板。
     let onOpenSettings: () -> Void
+    /// 混合页提示卡片点击：打开文件/文件夹选择器。
+    let onAddFiles: () -> Void
 
     private var center: CGPoint { layout.center }
     private var angle: CGFloat { layout.angle }
@@ -423,8 +427,9 @@ struct RingView: View {
             // 滚动条压在窗口最边上，得先画，否则会盖住药丸。
             scrollBar
             ticks
-            chips
-            // 一页都没有时，在药丸该在的位置画一句提示，点一下打开设置。
+            // 混合页拖东西进来悬停时，已有药丸先藏起来，只留「添加文件」提示卡当落点。
+            if !(isFilePage && dropHovering) { chips }
+            // 空页 / 混合页拖入悬停时，在药丸该在的位置画「添加文件」提示卡。
             emptyHint
             // 下拉刷新式翻页提示：贴着被拉出的那一端，拉够变「松开翻页」。
             pullHintView
@@ -461,7 +466,8 @@ struct RingView: View {
     /// 文字块和 app 药丸用同一套玻璃底（ChipBackdrop），不直接浮在空里。
     @ViewBuilder
     private var emptyHint: some View {
-        if items.isEmpty {
+        // 混合页拖入悬停时也要显示这张卡（此时 items 可能非空，药丸已被藏起）。
+        if items.isEmpty || (isFilePage && dropHovering) {
             let p = arcPoint(angle)
             // 贴左/右时把提示卡片放到 app 药丸那条中线上（弧点往里半颗药丸宽），
             // 避开外侧的刻度带；贴上下时仍用原来的小幅内移。
@@ -483,13 +489,27 @@ struct RingView: View {
                             .multilineTextAlignment(.center)
                     }
                 } else if isFilePage {
-                    Text("还没有文件")
+                    // 拖动悬停时这是落点提示：强调「松手添加」；空页时是可点的入口。
+                    Text(dropHovering ? "添加文件" : (items.isEmpty ? "还没有文件" : "添加文件"))
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(ink.opacity(0.9))
-                    Text("拖文件进来，或点「添加文件 / 新建文件」")
+                    Text(dropHovering ? "松手把文件 / 文件夹放进这里"
+                                      : "把文件或文件夹拖到这里，或点这里添加")
                         .font(.system(size: 11.5, weight: .regular))
                         .foregroundStyle(ink.opacity(0.62))
                         .multilineTextAlignment(.center)
+                    if !dropHovering {
+                        Button { onAddFiles() } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("添加文件")
+                                    .font(.system(size: 12.5, weight: .medium))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(ink.opacity(0.85))
+                    }
                 } else if isRecentPage || isFrequentPage {
                     Text("还没有使用记录")
                         .font(.system(size: 14, weight: .medium))

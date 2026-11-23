@@ -503,6 +503,7 @@ final class RingController {
                 fileDragActive = false
                 hideDropGuide()
             }
+            page.dropHovering = false
             return
         }
 
@@ -651,6 +652,8 @@ final class RingController {
             } else if let id = panels.addFilePage(paths: [], name: "文件收藏") {
                 pageIndex = panels.panels.firstIndex(where: { $0.id == id }) ?? pageIndex
             }
+            // 拖着文件弹出来的：盘上直接显示「添加文件」提示卡当落点。
+            page.dropHovering = true
         }
         // 每次展开文件夹页都回到收纳盘顶层，不记住上次进了哪个文件夹。
         folderSubPath = ""
@@ -716,6 +719,9 @@ final class RingController {
                                                          },
                                                          onOpenSettings: { [weak self] in
                                                              self?.onOpenSettings?()
+                                                         },
+                                                         onAddFiles: { [weak self] in
+                                                             self?.addFilesViaPicker()
                                                          }))
         // 只有按在「页面按钮」（页码圆点条）上才允许拖动换边；别处按下照旧是滚动/点击。
         // 命中矩形按版面几何算，跟 RingView.dotsAnchor 一一对应（见 pageGripRect）。
@@ -1271,13 +1277,18 @@ final class RingController {
     }
 
     /// 拖动悬停：把命中药丸记下来，交给视图高亮。
+    /// 混合页顶层有东西拖进来时，开启「只显示添加文件提示卡」状态。
     private func hoverDrop(at viewPoint: CGPoint?) {
         guard let viewPoint, panel != nil else {
             page.dropTargetIndex = nil
+            page.dropHovering = false
             return
         }
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         page.dropTargetIndex = dropIndex(at: viewPoint, layout: layout)
+        let onMixedTop = panels.panels.indices.contains(pageIndex)
+            && panels.panels[pageIndex].isFilePage && folderBrowseRoot == nil
+        page.dropHovering = onMixedTop
     }
 
     /// 文件落到面板上：判断目标文件夹，把文件复制（或 Option 移动）进去。
@@ -1798,12 +1809,8 @@ final class RingController {
         guard items.map({ $0.id }) != pageItems.map({ $0.id }) else { return }
         pageItems = items
         wheel.reset(count: items.count)
-        // 混合页顶层：拖入文件/文件夹后重排，让「添加文件」入口停在指针（弧中）不跑位。
-        // 入口在数据上本就夹在文件夹与文件中间，这里只把焦点也钉在它上面。
-        let onMixedTop = panels.panels.indices.contains(pageIndex)
-            && panels.panels[pageIndex].isFilePage && folderBrowseRoot == nil
-        let entrySlot = onMixedTop ? items.firstIndex(where: { $0.kind == .addFile }) : nil
-        wheel.seed(entrySlot.map { CGFloat($0) } ?? 0)
+        // 拖入后重排：焦点从第一个（文件夹在上）看起，内容自动排列。
+        wheel.seed(0)
         resyncTick()
         page.items = items
         page.index = pageIndex
@@ -2144,6 +2151,7 @@ private struct RingRoot: View {
     let onLaunch: (RingItem) -> Void
     let onPickPage: (Int) -> Void
     let onOpenSettings: () -> Void
+    let onAddFiles: () -> Void
 
     var body: some View {
         RingView(dialAppearance: dialAppearance,
@@ -2169,6 +2177,8 @@ private struct RingRoot: View {
                  isFilePage: page.isFilePage,
                  folderAtTop: page.folderAtTop,
                  dropTargetIndex: page.dropTargetIndex,
-                 onOpenSettings: onOpenSettings)
+                 dropHovering: page.dropHovering,
+                 onOpenSettings: onOpenSettings,
+                 onAddFiles: onAddFiles)
     }
 }

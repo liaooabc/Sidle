@@ -591,8 +591,8 @@ final class AppCatalog: ObservableObject {
     /// 已经卸载掉的 app 直接跳过，不占位也不报错。
     /// 收纳盘顶层：显示已收录的根文件夹 + 两颗入口药丸。
     /// `browsing` 表示当前是否正处在某个文件夹内部（顶层时才有添加入口）。
-    /// `filePaths` 非 nil 时这一页是混合收纳页：`文件夹（按名字）→ 一颗「添加文件」入口 → 文件（按名字）`。
-    /// 小夭要入口永远夹在中间，不跟着名字混排；传 nil 则是普通文件夹页，行为照旧。
+    /// `filePaths` 非 nil 时这一页是混合收纳页：`文件夹（按名字）→ 文件（按名字）`。
+    /// 没有常驻入口药丸——添加靠空页 / 拖入悬停时的提示卡；传 nil 则是普通文件夹页，行为照旧。
     func folderTopItems(paths: [String], browsing: Bool, filePaths: [String]? = nil) -> [RingItem] {
         let fm = FileManager.default
         var folders: [RingItem] = []
@@ -608,15 +608,10 @@ final class AppCatalog: ObservableObject {
         let files = filePaths.map { favoriteFileItems(paths: $0) } ?? []   // 已按名字排好
         guard !browsing else { return folders + files }
 
-        // 入口永远夹在文件夹与文件中间。
+        // 混合页没有常驻入口药丸：添加靠空页提示卡 / 拖入悬停提示卡。
         let entries: [RingItem]
         if filePaths != nil {
-            // 混合收纳页：只要一颗「添加文件」——文件和文件夹都能选，都真移进来。
-            entries = [
-                RingItem(id: "__file_add__", name: "添加文件",
-                         url: URL(fileURLWithPath: NSHomeDirectory()),
-                         hue: 0.55, icon: nil, kind: .addFile)
-            ]
+            entries = []
         } else {
             // 纯文件夹页顶层：「添加文件夹」+「新建文件夹」入口。
             entries = [
@@ -730,6 +725,8 @@ final class PageState: ObservableObject {
     @Published var folderAtTop = true
     /// 文件拖放悬停命中的药丸序号，高亮落点目标。
     @Published var dropTargetIndex: Int? = nil
+    /// 混合页上有东西正拖进来悬停：盘上只显示「添加文件」提示卡，藏起已有药丸。
+    @Published var dropHovering = false
 }
 
 // MARK: - 设置面板的临时状态
