@@ -678,14 +678,11 @@ final class AppCatalog: ObservableObject {
         let files = filePaths.map { favoriteFileItems(paths: $0) } ?? []   // 已按名字排好
         guard !browsing else { return folders + files }
 
-        // 混合页顶层：一颗「添加文件」入口，夹在文件夹与文件中间；文件/文件夹都能选、都真移进来。
+        // 混合页顶层：不再常驻「添加文件」入口——直接把文件拖进拨盘即可收录，
+        // 拖入时盘上会临时摆一颗同款药丸当落点。文件夹页仍保留自己的两个入口。
         let entries: [RingItem]
         if filePaths != nil {
-            entries = [
-                RingItem(id: "__file_add__", name: "添加文件",
-                         url: URL(fileURLWithPath: NSHomeDirectory()),
-                         hue: 0.55, icon: nil, kind: .addFile)
-            ]
+            entries = []
         } else {
             // 纯文件夹页顶层：「添加文件夹」+「新建文件夹」入口。
             entries = [

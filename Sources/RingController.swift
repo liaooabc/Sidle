@@ -336,6 +336,11 @@ final class RingController {
     private var appPageDropMode = false
     private var appPageDropSavedItems: [RingItem] = []
     private var appPageDropSavedCursor: CGFloat = 0
+    /// 盘面正处于「文件拖入落点」状态（pageItems 是一颗「添加文件」药丸）。
+    /// 跟 app 落点对称：拖进来时显示，松手/取消后恢复原盘面。
+    private var fileDropMode = false
+    private var fileDropSavedItems: [RingItem] = []
+    private var fileDropSavedCursor: CGFloat = 0
     /// 下一次 show 时强制切到文件夹页（拖文件靠近屏幕边时置位）。
     private var revealFolderOnShow = false
     /// 拖文件但面板还没展开时，先钉一块「页码圆点条」当落点指示，
@@ -538,8 +543,9 @@ final class RingController {
                 hideDropGuide()
             }
             page.dropHovering = false
-            // 拖 app 结束却没落在任何页药丸上（拖出面板 / 取消）：恢复原盘面。
+            // 拖 app / 文件结束却没落在药丸上（拖出面板 / 取消）：恢复原盘面。
             if appPageDropMode { exitAppPageDropMode() }
+            if fileDropMode { exitFileDropMode() }
             return
         }
 
@@ -568,9 +574,13 @@ final class RingController {
                     revealFolderOnShow = false
                     hideDropGuide()
                     page.dropHovering = false
+                    if fileDropMode { exitFileDropMode() }
                     if panel != nil, !appPageDropMode { enterAppPageDropMode() }
-                } else if appPageDropMode {
-                    exitAppPageDropMode()
+                } else {
+                    if appPageDropMode { exitAppPageDropMode() }
+                    let onFileTop = panels.panels.indices.contains(pageIndex)
+                        && panels.panels[pageIndex].isFilePage && folderBrowseRoot == nil
+                    if onFileTop, panel != nil { enterFileDropMode() }
                 }
             }
         }
@@ -583,6 +593,7 @@ final class RingController {
             draggingAppOnly = false
             hideDropGuide()
             if appPageDropMode { exitAppPageDropMode() }
+            if fileDropMode { exitFileDropMode() }
         }
     }
 
@@ -590,15 +601,29 @@ final class RingController {
     /// poll() 读 .drag 剪贴板那帧常读不到 URL，会把 app 当文件、先切到文件页；
     /// 真正拖进来后这里一旦发现全是 .app，就立刻把盘面换成「各页药丸」落点。
     private func applyDragClassification(_ appOnly: Bool) {
-        guard appOnly, panel != nil else { return }
-        if !draggingAppOnly {
-            draggingAppOnly = true
-            revealFolderOnShow = false
+        guard panel != nil else { return }
+        if appOnly {
+            if !draggingAppOnly {
+                draggingAppOnly = true
+                revealFolderOnShow = false
+                if fileDropMode { exitFileDropMode() }
+            }
+            page.dropHovering = false
+            // 面板已展开但被 poll 误切到别页/普通盘面：强制换成页药丸。
+            // enterAppPageDropMode 内部有 !appPageDropMode 守卫，重复调用安全。
+            if !appPageDropMode { enterAppPageDropMode() }
+        } else {
+            // 普通文件：面板已展开且停在文件收藏页顶层时，换成「添加文件」落点药丸。
+            // 不在文件页（如文件夹页）就别切——那是要把文件存进文件夹的场景。
+            if draggingAppOnly {
+                draggingAppOnly = false
+                if appPageDropMode { exitAppPageDropMode() }
+            }
+            page.dropHovering = false
+            let onFileTop = panels.panels.indices.contains(pageIndex)
+                && panels.panels[pageIndex].isFilePage && folderBrowseRoot == nil
+            if onFileTop { enterFileDropMode() }
         }
-        page.dropHovering = false
-        // 面板已展开但被 poll 误切到别页/普通盘面：强制换成页药丸。
-        // enterAppPageDropMode 内部有 !appPageDropMode 守卫，重复调用安全。
-        if !appPageDropMode { enterAppPageDropMode() }
     }
 
     /// 拖 .app 时把盘面临时换成「可编辑 app 页」的一排药丸。
@@ -646,6 +671,43 @@ final class RingController {
         }
     }
     private static let appPageChipPrefix = "__apppage_drop__"
+
+    // MARK: 文件拖入落点（跟 app 落点对称）
+
+    /// 拖普通文件/文件夹进来时，盘上临时摆的那一颗「添加文件」药丸。
+    /// 复用 .addFile 的渲染（蓝底加号），只是 id 带前缀，launch 时不弹选择器。
+    private func fileDropChips() -> [RingItem] {
+        [RingItem(id: Self.fileDropChipID, name: "添加文件",
+                  url: URL(fileURLWithPath: NSHomeDirectory()),
+                  hue: 0.55, icon: nil, kind: .addFile)]
+    }
+    private static let fileDropChipID = "__file_drop__"
+
+    /// 面板已展开时才把盘面换成落点药丸；面板收起时留给 show() 处理。
+    private func enterFileDropMode() {
+        guard panel != nil, !fileDropMode, !appPageDropMode else { return }
+        fileDropSavedItems = pageItems
+        fileDropSavedCursor = wheel.cur
+        fileDropMode = true
+        pageItems = fileDropChips()
+        page.items = pageItems
+        page.dropHovering = false
+        page.dropTargetIndex = nil
+        wheel.reset(count: pageItems.count)
+        wheel.seed(0)
+        resyncTick()
+    }
+
+    private func exitFileDropMode() {
+        guard fileDropMode else { return }
+        fileDropMode = false
+        pageItems = fileDropSavedItems
+        page.items = pageItems
+        page.dropTargetIndex = nil
+        wheel.reset(count: pageItems.count)
+        wheel.seed(fileDropSavedCursor)
+        resyncTick()
+    }
 
     // MARK: 拖文件时的落点指示
 
@@ -764,6 +826,7 @@ final class RingController {
         // 拖文件靠近屏幕边：默认进「文件收藏页」，松手就把文件收成一颗药丸。
         // 有收藏页就进最近那页；一个都没有就临时建一个空的文件收藏页。
         // 要存进文件夹：先自己切到文件夹页，再拖文件进去（dropFiles 认当前页）。
+        var openingForFileDrop = false
         if revealFolderOnShow {
             revealFolderOnShow = false
             if let at = panels.panels.lastIndex(where: { $0.isFilePage }) {
@@ -771,11 +834,11 @@ final class RingController {
             } else if let id = panels.addFilePage(paths: [], name: "文件收藏") {
                 pageIndex = panels.panels.firstIndex(where: { $0.id == id }) ?? pageIndex
             }
-            // 拖着文件弹出来的：盘上直接显示「添加文件」提示卡当落点。
-            page.dropHovering = true
+            // 拖着文件弹出来的：盘上换成「添加文件」药丸当落点（不再用玻璃提示卡）。
+            openingForFileDrop = true
         }
-        // 纯 app 拖拽：不显示「添加文件」提示卡；盘面在下面换成「各可编辑页」的药丸。
-        if draggingAppOnly { page.dropHovering = false }
+        // 玻璃提示卡彻底不用了：文件/app 落点都走各自的药丸。
+        page.dropHovering = false
         // 每次展开文件夹页都回到收纳盘顶层，不记住上次进了哪个文件夹。
         folderSubPath = ""
         folderBrowseRoot = nil
@@ -791,12 +854,19 @@ final class RingController {
             } else {
                 pageItems = normalItems
             }
+        } else if openingForFileDrop {
+            // 普通文件拖进来：盘上只留一颗「添加文件」药丸当落点。
+            fileDropSavedItems = normalItems
+            fileDropSavedCursor = CGFloat(min(max(savedCursor, 0), max(normalItems.count - 1, 0)))
+            fileDropMode = true
+            pageItems = fileDropChips()
         } else {
             pageItems = normalItems
         }
         wheel.reset(count: pageItems.count)
         if !pageItems.isEmpty {
-            let seed = draggingAppOnly && appPageDropMode ? 0 : min(max(savedCursor, 0), pageItems.count - 1)
+            let onDropChip = (draggingAppOnly && appPageDropMode) || openingForFileDrop
+            let seed = onDropChip ? 0 : min(max(savedCursor, 0), pageItems.count - 1)
             wheel.seed(CGFloat(seed))
         }
         // 调试钩子：ORBIT_AT=0 直接摆到第一个、=999 摆到最后，截图验版面用。
@@ -1169,8 +1239,9 @@ final class RingController {
         stopFrameTimer()
         removeScrollMonitor()
         rememberSpot()
-        // 收起时若还在 app 落点模式，把标志清掉；下次 show 会重建正常盘面。
+        // 收起时若还在 app / 文件落点模式，把标志清掉；下次 show 会重建正常盘面。
         appPageDropMode = false
+        fileDropMode = false
         page.dropHovering = false
         wheel.appeared = false
         wheel.barVisible = false
@@ -1587,22 +1658,19 @@ final class RingController {
         }
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         page.dropTargetIndex = dropIndex(at: viewPoint, layout: layout)
-        // 拖 app 时盘上是「页药丸」落点，dropTargetIndex 上面已按命中设好用于高亮；
-        // 不要开「添加文件」提示卡（那会让人以为落在文件页）。
-        if draggingAppOnly {
-            page.dropHovering = false
-            return
-        }
-        let onMixedTop = panels.panels.indices.contains(pageIndex)
-            && panels.panels[pageIndex].isFilePage && folderBrowseRoot == nil
-        page.dropHovering = onMixedTop
+        // 落点药丸（app 页药丸 / 文件「添加文件」药丸）靠 dropTargetIndex 高亮即可。
+        // 玻璃提示卡彻底不用了，任何拖拽都不再开 dropHovering。
+        page.dropHovering = false
     }
 
     /// 文件落到面板上：判断目标文件夹，把文件复制（或 Option 移动）进去。
     private func dropFiles(_ urls: [URL], at viewPoint: CGPoint, move: Bool) {
         guard panels.panels.indices.contains(pageIndex) else { return }
-        // 落地后一定退出「提示卡落点」状态，让内容药丸恢复显示。
+        // 落地后一定退出落点状态，让内容药丸恢复显示。
         page.dropHovering = false
+        // 文件落点药丸模式：先记下是否在文件页顶层落点，再退出恢复原盘面。
+        // 后面的收录/刷新都基于真实面板数据，不依赖落点药丸。
+        defer { if fileDropMode { exitFileDropMode() } }
         // .app 是 bundle（目录），要最先摘出来，否则会被当成普通文件夹收录。
         // 纯 app 拖拽：盘上摆的是「各页药丸」，松手命中哪颗就加进那页（不弹窗）。
         let apps = urls.filter { $0.pathExtension.lowercased() == "app" }
@@ -1625,9 +1693,9 @@ final class RingController {
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         let idx = dropIndex(at: viewPoint, layout: layout)
         // 落点命中文件夹药丸 → 用户明确要存进那个文件夹，优先照办。
-        // 但混合页顶层是「提示卡落点」模式：盘上根本没显示药丸，不能按看不见的槽位
+        // 但文件拖入落点模式（盘上只有一颗「添加文件」药丸）时，不能按看不见的槽位
         // 把文件塞进某个文件夹——文件一律收成顶层药丸，文件夹上、文件下。
-        let atMixedTop = current.isFilePage && folderBrowseRoot == nil
+        let atMixedTop = (current.isFilePage && folderBrowseRoot == nil) || fileDropMode
         var hitFolder: URL?
         if !atMixedTop, let idx, pageItems.indices.contains(idx),
            pageItems[idx].kind == .folder || pageItems[idx].kind == .goUp {
@@ -2138,12 +2206,8 @@ final class RingController {
         guard items.map({ $0.id }) != pageItems.map({ $0.id }) else { return }
         pageItems = items
         wheel.reset(count: items.count)
-        // 混合页顶层：焦点钉在「添加文件」入口，让它稳在指针（弧中）位置，
-        // 文件夹在上、文件在下从它两侧展开。其它页照旧从第一个看起。
-        let onMixedTop = panels.panels.indices.contains(pageIndex)
-            && panels.panels[pageIndex].isFilePage && folderBrowseRoot == nil
-        let entrySlot = onMixedTop ? items.firstIndex(where: { $0.kind == .addFile }) : nil
-        wheel.seed(entrySlot.map { CGFloat($0) } ?? 0)
+        // 混合页顶层不再有常驻「添加文件」药丸（直接拖进来添加），照旧从第一个看起。
+        wheel.seed(0)
         resyncTick()
         page.items = items
         page.index = pageIndex
@@ -2245,6 +2309,8 @@ final class RingController {
         case .newFolder:
             createFolder(item)
         case .addFile:
+            // 落点药丸（拖文件进来时临时摆的那颗）不响应点击，免得误弹选择器。
+            if item.id == Self.fileDropChipID { break }
             addFilesViaPicker()
         case .newFile:
             createFile(item)
