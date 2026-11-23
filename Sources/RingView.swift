@@ -935,6 +935,9 @@ struct PageDotsView: View {
     let vertical: Bool
     /// 面板里点圆点可以切页；落点指示窗口忽略鼠标，传 nil 即可。
     var onPick: ((Int) -> Void)? = nil
+    /// 拖文件时屏幕边那个提前提示条专用：让当前页那颗亮点做亮度呼吸，
+    /// 便于用户在别的窗口拖动时一眼发现「落点在边缘这条线上」。拨盘里不传、保持静态。
+    var breatheGuideDot = false
 
     @Environment(\.colorScheme) private var scheme
     private var ink: Color { scheme == .dark ? .white : .black }
@@ -994,6 +997,9 @@ struct PageDotsView: View {
                 .frame(width: 7, height: 7)
                 .scaleEffect(scale)
                 .frame(width: 10, height: 15)
+                // 拖动提示条里的当前页亮点：叠一层亮度呼吸，让它在屏幕边一闪一闪，
+                // 用户在别的窗口拖动时也能发现落点在这条线上。跟药丸同一套覆盖层做法。
+                .modifier(ChipBreathModifier(active: active && breatheGuideDot, radius: 5))
                 .contentShape(Rectangle())
                 .onTapGesture { onPick?(index) }
         }
