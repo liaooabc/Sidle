@@ -925,11 +925,6 @@ struct RingView: View {
 
 /// 页码圆点条：拨盘里显示的那块玻璃小牌，同时也是拖文件时提前显示的落点指示。
 /// 两处共用同一个视图，保证「先看到点、再展开面板」时外观严丝合缝。
-/// 当前页圆点的呼吸相位。用 ObservableObject 而不是 @State：本机裸 swiftc 编 @State 宏那套起不来。
-final class PageDotsBreathState: ObservableObject {
-    @Published var breathing = false
-}
-
 struct PageDotsView: View {
     let pageCount: Int
     let pageIndex: Int
@@ -937,10 +932,6 @@ struct PageDotsView: View {
     let vertical: Bool
     /// 面板里点圆点可以切页；落点指示窗口忽略鼠标，传 nil 即可。
     var onPick: ((Int) -> Void)? = nil
-
-    /// 当前页圆点的轻微呼吸：只缩放、不上颜色。以 1.14 为中心在 1.08↔1.20 间往复。
-    /// 用 ObservableObject 而不是 @State：本机裸 swiftc 编宏那套起不来。
-    @ObservedObject private var breath = PageDotsBreathState()
 
     @Environment(\.colorScheme) private var scheme
     private var ink: Color { scheme == .dark ? .white : .black }
@@ -978,12 +969,6 @@ struct PageDotsView: View {
             }
             .shadow(color: .black.opacity(scheme == .dark ? 0.14 : 0.08), radius: 5, y: 2)
             .animation(.easeOut(duration: 0.16), value: pageCount)
-            .onAppear {
-                // 很轻的往复呼吸：easeInOut + autoreverses，只有当前页那颗圆点在动。
-                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
-                    breath.breathing = true
-                }
-            }
         }
     }
 
@@ -994,15 +979,24 @@ struct PageDotsView: View {
         // 点本身 7pt，外面 10×15 的点击区：横向只留 10（条就那么宽），
         // 纵向 15 让三颗排开后有 8pt 的视觉间隙。
         // 全部用刻度同色的墨点，不上彩色：当前页实心放大，其余淡一点。
-        return Circle()
-            .fill(ink.opacity(active ? 0.9 : 0.42))
-            .frame(width: 7, height: 7)
-            // 当前页：静态放大 1.08 + 极轻呼吸（1.08↔1.20）；其余固定 1。只缩放不上色。
-            .scaleEffect(active ? (breath.breathing ? 1.20 : 1.08) : 1)
-            .frame(width: 10, height: 15)
-            .contentShape(Rectangle())
-            .onTapGesture { onPick?(index) }
-            .animation(.easeOut(duration: 0.14), value: active)
+        //
+        // 呼吸用 TimelineView 逐帧算正弦波驱动，而不是 withAnimation + @Published：
+        // 本机裸 swiftc 下声明式动画在有些 macOS 上不插值（旧彩虹边也踩过），布尔翻转
+        // 的 repeatForever 常常只停在终值、看不出往复。逐帧算则百分百稳定。
+        return TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let wave = (sin(t * .pi) + 1) / 2     // t*π → 2 秒一个完整呼吸周期，0↔1 平滑往复
+            // 当前页 1.0↔1.42（圆点 7pt↔9.9pt，刚好填满 10pt frame、不侵入邻点）；其余固定 1。
+            // 只缩放不上色、不闪。
+            let scale: CGFloat = active ? (1.0 + 0.42 * CGFloat(wave)) : 1
+            return Circle()
+                .fill(ink.opacity(active ? 0.9 : 0.42))
+                .frame(width: 7, height: 7)
+                .scaleEffect(scale)
+                .frame(width: 10, height: 15)
+                .contentShape(Rectangle())
+                .onTapGesture { onPick?(index) }
+        }
     }
 }
 
