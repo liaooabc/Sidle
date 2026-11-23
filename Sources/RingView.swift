@@ -1,11 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// 拖动换边时的视图状态：由控制器写入，视图据此把整盘内容换成单个提示药丸。
+/// 拖动换边时的视图状态：由控制器写入，视图据此把整盘内容换成单个页面按钮。
 final class DragState: ObservableObject {
     @Published var dragging = false
-    /// 当前页名，拖动时显示在提示药丸上。
-    @Published var pageName = ""
 }
 
 /// 拨盘状态：`cur` 是指针当前对准的项（浮点，便于平滑滚动）。
@@ -381,9 +379,12 @@ struct RingView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             if drag.dragging {
-                // 拖动换边：刻度、药丸、滚动条、页点全部隐藏，只留一个页面提示药丸
-                // 钉在窗口中心，跟着整块窗口一起被拖走。松手落位后切回正常盘面。
-                dragHint
+                // 拖动换边：刻度、App 药丸、滚动条全部隐藏，只留「页面按钮」本身——
+                // 也就是那块页码圆点条。它钉在窗口贴边那一侧的原位（dotsAnchor）；
+                // 窗口整体跟着鼠标平移，而鼠标正是按在页码条上拿起的，所以页码条
+                // 始终压在鼠标底下、和手在一起，不会像旧版页名药丸那样飘在窗口中心
+                // 离手老远。松手落位后切回正常盘面。
+                pageDots
             } else {
                 // 盘的内容单独一层：切页时整层淡出/位移，页点留在原地不动
                 // （它是位置指示，跟着一起滑走会看着像也换页了）。
@@ -397,31 +398,6 @@ struct RingView: View {
         .opacity(appeared ? 1 : 0)
         .scaleEffect(appeared ? 1 : 0.94, anchor: .center)
         .animation(.easeOut(duration: 0.16), value: appeared)
-    }
-
-    /// 拖动换边时显示的页面提示药丸：跟普通药丸同一套玻璃底，居中标出当前页名。
-    private var dragHint: some View {
-        let name = drag.pageName.isEmpty ? "页面" : drag.pageName
-        return HStack(spacing: 9) {
-            Image(systemName: "square.grid.2x2")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(ink.opacity(0.85))
-            Text(name)
-                .font(.system(size: 14.5, weight: .medium))
-                .foregroundStyle(ink)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background { ChipBackdrop(radius: metrics.chipRadius) }
-        .overlay {
-            RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
-                .strokeBorder(ink.opacity(scheme == .dark ? 0.16 : 0.12), lineWidth: 0.8)
-        }
-        .shadow(color: .black.opacity(scheme == .dark ? 0.26 : 0.14), radius: 12, y: 4)
-        .position(x: layout.size.width / 2, y: layout.size.height / 2)
-        .transition(.opacity.combined(with: .scale(scale: 0.94)))
-        .animation(.easeOut(duration: 0.13), value: drag.dragging)
     }
 
     private var content: some View {

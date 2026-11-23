@@ -370,7 +370,6 @@ final class RingController {
             self.panMouseStart = mouse
             self.isPanning = true
             self.cancelHide()                 // 拖到一半别被自动收起
-            self.drag.pageName = self.currentPageName()
             withAnimation(.easeOut(duration: 0.12)) { self.drag.dragging = true }
             Debug.log("pan begin mouse=\(mouse)")
         }
@@ -489,12 +488,6 @@ final class RingController {
         let pad: CGFloat = 6
         return CGRect(x: cx - w / 2 - pad, y: cy - h / 2 - pad,
                       width: w + pad * 2, height: h + pad * 2)
-    }
-
-    /// 当前页的显示名，拖动提示药丸上用。
-    private func currentPageName() -> String {
-        guard panels.panels.indices.contains(pageIndex) else { return "页面" }
-        return panels.panels[pageIndex].name
     }
 
     /// 松手落位：按指针离哪条屏幕边最近，算出新的吸附点，写回偏好并原地重摆。
