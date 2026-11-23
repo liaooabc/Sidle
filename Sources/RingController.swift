@@ -215,7 +215,11 @@ final class RingController {
         let point = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
         else { return }
-        let zone = anchor.hotZone(in: screen.frame)
+        // 触发区 = 面板展开后占据的整块矩形：鼠标进到面板范围就能唤出。
+        // 旧版四个角只有 26×26 的角块，得把鼠标怼到屏幕角尖才弹，面板本体却沿边铺了
+        // 好几百 pt——既难触发，弹出来后也不好接着滚。改成面板 frame 后，触发范围
+        // 和面板本体一致，四个角也一样宽松。
+        let zone = BandLayout(edge: anchor.edge, metrics: metrics).frame(on: screen.frame, anchor: anchor)
 
         if let panel {
             // 从设置面板点「预览」时，指针本来就是离开面板的，不能让它 0.26s 后收起来。
