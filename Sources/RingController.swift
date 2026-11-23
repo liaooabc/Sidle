@@ -1668,9 +1668,11 @@ final class RingController {
         guard panels.panels.indices.contains(pageIndex) else { return }
         // 落地后一定退出落点状态，让内容药丸恢复显示。
         page.dropHovering = false
-        // 文件落点药丸模式：先记下是否在文件页顶层落点，再退出恢复原盘面。
-        // 后面的收录/刷新都基于真实面板数据，不依赖落点药丸。
-        defer { if fileDropMode { exitFileDropMode() } }
+        // 文件落点药丸模式：先记下标志、立刻退出恢复原盘面，再做收录。
+        // 不能等收录完再退——collectFiles 里 refreshPage 已写入含新文件的盘面，
+        // 那时再退出会把旧盘面盖回去，新加的文件就不显示了。
+        let wasFileDrop = fileDropMode
+        if fileDropMode { exitFileDropMode() }
         // .app 是 bundle（目录），要最先摘出来，否则会被当成普通文件夹收录。
         // 纯 app 拖拽：盘上摆的是「各页药丸」，松手命中哪颗就加进那页（不弹窗）。
         let apps = urls.filter { $0.pathExtension.lowercased() == "app" }
@@ -1695,7 +1697,7 @@ final class RingController {
         // 落点命中文件夹药丸 → 用户明确要存进那个文件夹，优先照办。
         // 但文件拖入落点模式（盘上只有一颗「添加文件」药丸）时，不能按看不见的槽位
         // 把文件塞进某个文件夹——文件一律收成顶层药丸，文件夹上、文件下。
-        let atMixedTop = (current.isFilePage && folderBrowseRoot == nil) || fileDropMode
+        let atMixedTop = (current.isFilePage && folderBrowseRoot == nil) || wasFileDrop
         var hitFolder: URL?
         if !atMixedTop, let idx, pageItems.indices.contains(idx),
            pageItems[idx].kind == .folder || pageItems[idx].kind == .goUp {
