@@ -935,8 +935,10 @@ struct PageDotsView: View {
     let vertical: Bool
     /// 面板里点圆点可以切页；落点指示窗口忽略鼠标，传 nil 即可。
     var onPick: ((Int) -> Void)? = nil
-    /// 拖文件时屏幕边那个提前提示条专用：让当前页那颗亮点做亮度呼吸，
-    /// 便于用户在别的窗口拖动时一眼发现「落点在边缘这条线上」。拨盘里不传、保持静态。
+    /// 拖文件时屏幕边那个提前提示条专用：让**整块玻璃背板**做亮度呼吸，
+    /// 便于用户在别的窗口拖动时一眼发现「落点在边缘这条线上」。
+    /// 注意不是让某一颗小点动——里面的圆点保持静态，用 ChipBreathModifier 盖住整块。
+    /// 拨盘里不传、保持静态（拨盘的呼吸由选中药丸自己负责）。
     var breatheGuideDot = false
 
     @Environment(\.colorScheme) private var scheme
@@ -974,6 +976,10 @@ struct PageDotsView: View {
                     .strokeBorder(ink.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.6)
             }
             .shadow(color: .black.opacity(scheme == .dark ? 0.14 : 0.08), radius: 5, y: 2)
+            // 拖动提前提示条：让**整块背板**明暗呼吸（不是某一颗点）。
+            // ChipBreathModifier 的 overlay 铺满整条，圆角 11 跟背板一致，
+            // 所以用户从别的窗口拖东西过来时，看到的是整条一起缓慢起伏。
+            .modifier(ChipBreathModifier(active: breatheGuideDot, radius: 11))
             .animation(.easeOut(duration: 0.16), value: pageCount)
         }
     }
@@ -985,21 +991,19 @@ struct PageDotsView: View {
         // 点本身 7pt，外面 10×15 的点击区：横向只留 10（条就那么宽），
         // 纵向 15 让三颗排开后有 8pt 的视觉间隙。
         // 全部用刻度同色的墨点，不上彩色：当前页实心放大，其余淡一点。
-        // 当前页那颗跟着药丸一起做呼吸——用跟 ChipBreathModifier 完全相同的正弦波
-        // （2.4 秒周期、同一时间基准），所以药丸提亮时圆点放大、压暗时缩小，天然同步。
-        // 其余圆点静态。
+        // 拨盘里的当前页点跟着药丸一起缩放呼吸（2.4 秒周期、同一时间基准），
+        // 药丸提亮时放大、压暗时缩小；其余圆点静态。
+        // 但拖动提前提示条里（breatheGuideDot）圆点保持静态——呼吸交给整块背板，
+        // 不再让某颗小点独自闪动，否则用户会以为「动的是点、不是板」。
         return TimelineView(.animation) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let delta = sin(t * 2 * .pi / 2.4)          // 跟药丸同一条曲线，-1↔1
-            let scale: CGFloat = active ? (1.14 + 0.14 * delta) : 1  // 1.0↔1.28，幅度克制
+            let scale: CGFloat = active ? (breatheGuideDot ? 1.14 : 1.14 + 0.14 * delta) : 1
             return Circle()
                 .fill(ink.opacity(active ? 0.9 : 0.42))
                 .frame(width: 7, height: 7)
                 .scaleEffect(scale)
                 .frame(width: 10, height: 15)
-                // 拖动提示条里的当前页亮点：叠一层亮度呼吸，让它在屏幕边一闪一闪，
-                // 用户在别的窗口拖动时也能发现落点在这条线上。跟药丸同一套覆盖层做法。
-                .modifier(ChipBreathModifier(active: active && breatheGuideDot, radius: 5))
                 .contentShape(Rectangle())
                 .onTapGesture { onPick?(index) }
         }
