@@ -235,6 +235,20 @@ struct SettingsView: View {
         onPagesChanged()
     }
 
+    /// 往当前文件收藏页里加一或多个文件。
+    private func addFilesToCurrentPage() {
+        guard let panel = currentPanel, panel.isFilePage else { return }
+        let open = NSOpenPanel()
+        open.canChooseFiles = true
+        open.canChooseDirectories = false
+        open.allowsMultipleSelection = true
+        open.prompt = "添加文件"
+        open.message = "选一个或多个文件加入收藏"
+        guard open.runModal() == .OK else { return }
+        _ = panels.addFiles(to: panel.id, paths: open.urls.map { $0.standardizedFileURL.path })
+        onPagesChanged()
+    }
+
     /// Qark 式面板：顶部居中玻璃胶囊 + 居中大标题 + 内容区。
     /// 卡片底：深色比窗口底稍亮，像一块浮起来的板。
     private var cardFill: Color {
@@ -747,7 +761,7 @@ struct SettingsView: View {
                     .fill(hairline)
                     .frame(width: 0.5, height: 14)
                     .padding(.horizontal, 2)
-                if !panel.automatic && !panel.isFolder {
+                if !panel.automatic && !panel.isFolder && !panel.isFilePage {
                     Button("清空") {
                         panels.clear(panel.id)
                         onPagesChanged()
@@ -842,6 +856,81 @@ struct SettingsView: View {
                 .controlSize(.small)
 
                 captionText("这一页是一个收纳盘：顶层列出你添加的文件夹，点一个进入浏览它的文件和子文件夹。把文件拖到拨盘上会自动弹出这页，松在某个文件夹上就把文件存进去（按住 Option 为移动）。文件夹内容每次展开都会重新读取。")
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else if let panel = currentPanel, panel.isFilePage {
+            // 文件收藏页：列出收录的文件，点开 / 移出。
+            let paths = panel.filePaths ?? []
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color.accentColor)
+                    Text(panel.name)
+                        .font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Text("\(paths.count) 个文件")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.bottom, 2)
+
+                if paths.isEmpty {
+                    Text("还没有收录文件。把文件拖到拨盘上就会变成药丸。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(paths, id: \.self) { path in
+                        HStack(spacing: 8) {
+                            Image(systemName: "doc")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text((path as NSString).lastPathComponent)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                Text(path)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer()
+                            Button {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                            } label: {
+                                Image(systemName: "arrow.up.forward.app")
+                                    .font(.system(size: 11))
+                            }
+                            .buttonStyle(.plain)
+                            .help("用默认程序打开")
+                            Button {
+                                panels.removeFile(from: panel.id, path: path)
+                                onPagesChanged()
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("从这个列表移除")
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+                    }
+                }
+
+                Button {
+                    addFilesToCurrentPage()
+                } label: {
+                    Label("添加文件", systemImage: "plus")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                captionText("这一页收藏文件：每颗药丸点一下就用系统默认程序打开，不会改动磁盘上的原文件。把文件拖到拨盘上就能加进来；拖到文件夹药丸上则是把文件存进那个文件夹。")
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

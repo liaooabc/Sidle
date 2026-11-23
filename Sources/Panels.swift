@@ -14,6 +14,8 @@ struct OrbitPanel: Codable, Identifiable, Equatable {
     var folderPath: String? = nil
     /// 文件夹页收录的多个根文件夹（收纳盘）。可选字段，旧存档解码为 nil。
     var folderPaths: [String]? = nil
+    /// 文件收藏页收录的文件路径。可选字段，旧存档解码为 nil。
+    var filePaths: [String]? = nil
 
     /// 这一页实际要显示的根文件夹。优先新字段；旧存档只有 folderPath 时退回单元素。
     var effectivePaths: [String] {
@@ -22,13 +24,19 @@ struct OrbitPanel: Codable, Identifiable, Equatable {
         return []
     }
 
-    /// 自动页 = 内容由系统决定、不可编辑的页。文件夹页虽然 appIDs 也是 nil，
-    /// 但它有路径、可改名，必须排除在外（否则设置里不让改名、逻辑全乱）。
-    var automatic: Bool { appIDs == nil && !isFolder }
+    /// 自动页 = 内容由系统决定、不可编辑的页。文件夹页 / 文件页虽然 appIDs 也是 nil，
+    /// 但它们是用户收录的内容、可改名，必须排除在外（否则设置里不让改名、逻辑全乱）。
+    var automatic: Bool { appIDs == nil && !isFolder && !isFilePage }
     /// 文件夹页：收纳盘，收录若干文件夹，顶层是这些文件夹的入口。
     /// 用固定前缀 id 识别，跟自动页、自定义页区分开。
     var isFolder: Bool { id.hasPrefix(Self.folderIDPrefix) }
     static let folderIDPrefix = "orbit.panel.folder."
+    /// 文件收藏页：收录若干文件，每颗药丸点一下用默认程序打开。
+    var isFilePage: Bool { id.hasPrefix(Self.fileIDPrefix) }
+    static let fileIDPrefix = "orbit.panel.files."
+    static func files(id: String, name: String, paths: [String]) -> OrbitPanel {
+        OrbitPanel(id: id, name: name, appIDs: nil, filePaths: paths)
+    }
     static func folder(id: String, name: String, paths: [String]) -> OrbitPanel {
         OrbitPanel(id: id, name: name, appIDs: nil, folderPaths: paths)
     }
@@ -160,6 +168,47 @@ final class PanelStore: ObservableObject {
         panels.append(created)
         save()
         return created.id
+    }
+
+    /// 从 Finder 拖文件进来：建一页「文件收藏页」，文件变成药丸。
+    /// 跟文件夹页一样允许重复路径（用户可能想分两页收藏），id 用 UUID 区分。
+    @discardableResult
+    func addFilePage(paths: [String], name: String? = nil) -> String? {
+        guard panels.count < Self.maxPages else { return nil }
+        let first = paths.first.map { ($0 as NSString).lastPathComponent } ?? ""
+        let created = OrbitPanel.files(id: OrbitPanel.fileIDPrefix + UUID().uuidString,
+                                       name: uniqueName(name ?? (first.isEmpty ? "文件" : first)),
+                                       paths: paths)
+        panels.append(created)
+        save()
+        return created.id
+    }
+
+    /// 往一个文件收藏页里追加文件。已存在的不重复加。
+    @discardableResult
+    func addFiles(to panelID: String, paths: [String]) -> Bool {
+        guard let at = panels.firstIndex(where: { $0.id == panelID }) else { return false }
+        var list = panels[at].filePaths ?? []
+        var changed = false
+        for path in paths {
+            let std = (path as NSString).standardizingPath
+            guard !list.contains(std) else { continue }
+            list.append(std)
+            changed = true
+        }
+        guard changed else { return false }
+        panels[at].filePaths = list
+        save()
+        return true
+    }
+
+    /// 从文件收藏页移除一个文件（只取消收录，不碰磁盘文件）。
+    func removeFile(from panelID: String, path: String) {
+        guard let at = panels.firstIndex(where: { $0.id == panelID }) else { return }
+        var list = panels[at].filePaths ?? []
+        list.removeAll { $0 == (path as NSString).standardizingPath }
+        panels[at].filePaths = list
+        save()
     }
 
     /// 往一个文件夹页（收纳盘）里加根文件夹。已存在的不重复加。
@@ -497,6 +546,22 @@ final class AppCatalog: ObservableObject {
         return items
     }
 
+    /// 文件收藏页：把收录的文件路径变成药丸。文件已从磁盘上删掉的跳过，不占位。
+    func favoriteFileItems(paths: [String]) -> [RingItem] {
+        let fm = FileManager.default
+        var items: [RingItem] = []
+        for path in paths {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue else { continue }
+            let url = URL(fileURLWithPath: path, isDirectory: false).standardizedFileURL
+            items.append(RingItem(id: url.path, name: url.lastPathComponent,
+                                  url: url, hue: Catalog.hue(for: url.path),
+                                  icon: nil, kind: .file))
+        }
+        items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return items
+    }
+
     /// 一页文件夹页在当前浏览目录下要显示的条目（直接子项：文件 + 子文件夹）。
     /// 隐藏文件跳过；每项 id 用绝对路径 —— 天然唯一，切页判断只按 id 就够。
     func folderItems(root: String, subPath: String = "") -> [RingItem] {
@@ -571,6 +636,8 @@ final class PageState: ObservableObject {
     @Published var isFrequent = false
     /// 当前页是不是文件夹页。
     @Published var isFolder = false
+    /// 当前页是不是文件收藏页。
+    @Published var isFilePage = false
     /// 文件夹页当前浏览的子目录名（相对根）；空串 = 根目录。
     /// 非空时在拨盘上显示一颗「返回上级」药丸。
     @Published var folderSubPath = ""

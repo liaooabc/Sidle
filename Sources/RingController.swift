@@ -521,12 +521,14 @@ final class RingController {
         let savedCursor = defaults.integer(forKey: LastSpot.cursor)
         let savedIndex = savedID.flatMap { id in panels.panels.firstIndex(where: { $0.id == id }) }
         pageIndex = min(max(savedIndex ?? 0, 0), max(panels.panels.count - 1, 0))
-        // 拖文件靠近屏幕边：切到一个文件夹页；一个都没有就建一个空收纳盘页。
+        // 拖文件靠近屏幕边：默认进「文件收藏页」，松手就把文件收成一颗药丸。
+        // 有收藏页就进最近那页；一个都没有就临时建一个空的文件收藏页。
+        // 要存进文件夹：先自己切到文件夹页，再拖文件进去（dropFiles 认当前页）。
         if revealFolderOnShow {
             revealFolderOnShow = false
-            if let at = panels.panels.firstIndex(where: { $0.isFolder }) {
+            if let at = panels.panels.lastIndex(where: { $0.isFilePage }) {
                 pageIndex = at
-            } else if let id = panels.addFolderPanel(path: "") {
+            } else if let id = panels.addFilePage(paths: [], name: "文件收藏") {
                 pageIndex = panels.panels.firstIndex(where: { $0.id == id }) ?? pageIndex
             }
         }
@@ -861,23 +863,50 @@ final class RingController {
         scheduleHide()
     }
 
+    /// Finder 拖进来的文件：先找已有的文件收藏页加进去，没有就新建一页并选中。
+    private func addFilePages(_ urls: [URL]) {
+        let paths = urls.map { $0.standardizedFileURL.path }
+        var targetID: String?
+        var targetIndex: Int?
+        if let at = panels.panels.firstIndex(where: { $0.isFilePage }) {
+            targetIndex = at
+            targetID = panels.panels[at].id
+            _ = panels.addFiles(to: panels.panels[at].id, paths: paths)
+        } else if let id = panels.addFilePage(paths: paths) {
+            targetID = id
+            targetIndex = panels.panels.firstIndex { $0.id == id }
+        }
+        guard let target = targetIndex, let id = targetID else { return }
+        pageIndex = target
+        folderSubPath = ""
+        folderBrowseRoot = nil
+        refreshPage()
+        let defaults = UserDefaults.standard
+        defaults.set(id, forKey: LastSpot.panelID)
+        defaults.set(0, forKey: LastSpot.cursor)
+        cancelHide()
+        scheduleHide()
+    }
+
     // MARK: 右键文件夹药丸 → 移除 / 访达显示
 
     /// 右键落在文件夹页顶层的某颗「已收录文件夹」上时弹菜单。
-    /// 只在顶层认 .folder（真实磁盘目录）；子目录里的项、虚拟按钮都不响应，
-    /// 免得右键一下把普通文件也当成可移除项。
+    /// 文件夹页顶层认 .folder（移出收纳盘），文件收藏页认 .file（移出收藏）。
+    /// 其它项（虚拟按钮、子目录里的文件）都不响应，免得误删。
     private func handleRightClick(at viewPoint: CGPoint) {
         guard panel != nil,
-              panels.panels.indices.contains(pageIndex),
-              panels.panels[pageIndex].isFolder,
-              folderBrowseRoot == nil else { return }
+              panels.panels.indices.contains(pageIndex) else { return }
+        let current = panels.panels[pageIndex]
+        let isFolderTop = current.isFolder && folderBrowseRoot == nil
+        let isFilePage = current.isFilePage
+        guard isFolderTop || isFilePage else { return }
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         guard let idx = dropIndex(at: viewPoint, layout: layout),
               pageItems.indices.contains(idx) else { return }
         let item = pageItems[idx]
-        guard item.kind == .folder else { return }
+        guard (isFolderTop && item.kind == .folder) || (isFilePage && item.kind == .file) else { return }
         let path = item.url.standardizedFileURL.path
-        let panelID = panels.panels[pageIndex].id
+        let panelID = current.id
 
         guard let host = panel else { return }
         dismissActionMenu(rescheduleHide: false)
@@ -909,7 +938,7 @@ final class RingController {
         menu.animationBehavior = .none
         menu.isMovable = false
         menu.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        menu.contentView = NSHostingView(rootView: FolderActionMenu(
+        let actionMenuView = FolderActionMenu(
             onShowInFinder: { [weak self] in
                 guard let self else { return }
                 self.dismissActionMenu()
@@ -919,11 +948,19 @@ final class RingController {
             onRemove: { [weak self] in
                 guard let self else { return }
                 self.dismissActionMenu()
-                self.panels.removeFolder(from: panelID, path: path)
+                if isFilePage {
+                    self.panels.removeFile(from: panelID, path: path)
+                } else {
+                    self.panels.removeFolder(from: panelID, path: path)
+                }
                 self.cancelHide()
                 self.refreshPage()
             }
-        ).frame(width: menuSize.width, height: menuSize.height))
+        )
+        var configured = actionMenuView
+        configured.removeTitle = isFilePage ? "移出收藏" : "移出收纳盘"
+        configured.removeIcon = isFilePage ? "bookmark.slash" : "folder.badge.minus"
+        menu.contentView = NSHostingView(rootView: configured.frame(width: menuSize.width, height: menuSize.height))
         menu.orderFrontRegardless()
         actionMenu = menu
         cancelHide()
@@ -1019,9 +1056,12 @@ final class RingController {
     private func dropFiles(_ urls: [URL], at viewPoint: CGPoint, move: Bool) {
         guard panels.panels.indices.contains(pageIndex),
               panels.panels[pageIndex].isFolder else {
-            // 落在非文件夹页：若拖的全是文件夹，退回旧行为——建文件夹页。
+            // 落在非文件夹页：按拖进来的东西分流——
+            // 文件夹 → 建文件夹页（旧行为）；文件 → 建/加文件收藏页（药丸点开即用）。
             let folders = urls.filter { urlIsDirectory($0) }
+            let files = urls.filter { !urlIsDirectory($0) }
             if !folders.isEmpty { addFolderPages(folders) }
+            if !files.isEmpty { addFilePages(files) }
             return
         }
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
@@ -1430,6 +1470,9 @@ final class RingController {
     private func pageItemsFor(_ index: Int, subPath: String) -> [RingItem] {
         guard panels.panels.indices.contains(index) else { return [] }
         let panel = panels.panels[index]
+        if panel.isFilePage {
+            return catalog.favoriteFileItems(paths: panel.filePaths ?? [])
+        }
         if panel.isFolder {
             // 收纳盘顶层：列各根文件夹 + 添加按钮。没进任何文件夹时是这个形态。
             guard let root = folderBrowseRoot else {
@@ -1456,6 +1499,7 @@ final class RingController {
         page.isRecent = p?.isRecent ?? false
         page.isFrequent = p?.isFrequent ?? false
         page.isFolder = p?.isFolder ?? false
+        page.isFilePage = p?.isFilePage ?? false
         page.folderSubPath = p?.isFolder == true ? folderSubPath : ""
         page.folderAtTop = p?.isFolder == true && folderBrowseRoot == nil
     }
@@ -1727,6 +1771,7 @@ private struct RingRoot: View {
                  isRecentPage: page.isRecent,
                  isFrequentPage: page.isFrequent,
                  isFolderPage: page.isFolder,
+                 isFilePage: page.isFilePage,
                  folderAtTop: page.folderAtTop,
                  dropTargetIndex: page.dropTargetIndex,
                  onOpenSettings: onOpenSettings)

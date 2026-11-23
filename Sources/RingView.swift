@@ -347,6 +347,8 @@ struct RingView: View {
     let isFrequentPage: Bool
     /// 当前页是文件夹页：空提示改成「文件夹是空的」，不给去设置按钮。
     let isFolderPage: Bool
+    /// 当前页是文件收藏页：空提示改成「拖文件进来」。
+    let isFilePage: Bool
     /// 文件夹页正停在收纳盘顶层（而非某个文件夹内部）。
     let folderAtTop: Bool
     /// 文件拖放悬停时命中的药丸序号，高亮成落点目标；nil = 没有。
@@ -480,6 +482,14 @@ struct RingView: View {
                             .foregroundStyle(ink.opacity(0.62))
                             .multilineTextAlignment(.center)
                     }
+                } else if isFilePage {
+                    Text("还没有收藏文件")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(ink.opacity(0.9))
+                    Text("拖文件到拨盘上就会变成药丸")
+                        .font(.system(size: 11.5, weight: .regular))
+                        .foregroundStyle(ink.opacity(0.62))
+                        .multilineTextAlignment(.center)
                 } else if isRecentPage || isFrequentPage {
                     Text("还没有使用记录")
                         .font(.system(size: 14, weight: .medium))
@@ -1104,6 +1114,9 @@ final class FolderActionMenuState: ObservableObject {
 struct FolderActionMenu: View {
     let onShowInFinder: () -> Void
     let onRemove: () -> Void
+    /// 文件夹页是「移出收纳盘」，文件收藏页是「移出收藏」。
+    var removeTitle: String = "移出收纳盘"
+    var removeIcon: String = "folder.badge.minus"
     @ObservedObject var state = FolderActionMenuState()
 
     @Environment(\.colorScheme) private var scheme
@@ -1111,7 +1124,7 @@ struct FolderActionMenu: View {
     var body: some View {
         VStack(spacing: 1) {
             row(0, icon: "folder", title: "在访达中显示", action: onShowInFinder)
-            row(1, icon: "folder.badge.minus", title: "移出收纳盘", action: onRemove)
+            row(1, icon: removeIcon, title: removeTitle, action: onRemove)
         }
         .frame(width: 138)
         .padding(5)
