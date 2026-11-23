@@ -867,7 +867,7 @@ struct RingView: View {
             .opacity(vis)
             // 选中的药丸做亮度呼吸（不改大小、不上色）：整颗明暗缓慢起伏，像在轻轻喘气。
             // 用 TimelineView 逐帧算正弦波——本机裸 swiftc 下声明式动画不插值，逐帧最稳。
-            .modifier(ChipBreathModifier(active: isSelected))
+            .modifier(ChipBreathModifier(active: isSelected, radius: metrics.chipRadius))
         }
         .rotationEffect(chipRotation)
         .position(pos)
@@ -1032,18 +1032,25 @@ private struct ArcBandShape: Shape {
 /// **不要再叠黑色蒙层 / 手绘描边**：variant 自带亮边与底板，叠上去就是双层白边 + 一层白雾，
 /// 越叠越不像玻璃（之前药丸「完全没有玻璃效果」就是这两条一起犯的）。
 /// 选中药丸的亮度呼吸：整颗药丸一起缓慢明暗起伏，不改大小、不上色。
-/// 用 TimelineView 逐帧算正弦波驱动 brightness——本机裸 swiftc 下声明式动画不插值
-/// （旧彩虹边、@State 布尔翻转都踩过），逐帧最稳。没选中时原样返回、不建时间线。
+/// 不用 `.brightness()`——那是 layer 滤镜，盖不到 ChipBackdrop 那层私有原生玻璃，
+/// 之前就是因此一点都看不出来。改成叠一层 SwiftUI 覆盖层（跟悬停蓝底同一套，确实可见）：
+/// 正弦波 -1↔1，低谷压黑、高峰提白，双向起伏才明显。
+/// 用 TimelineView 逐帧算——本机裸 swiftc 下声明式动画不插值，逐帧最稳。
 private struct ChipBreathModifier: ViewModifier {
     let active: Bool
+    let radius: CGFloat
 
     func body(content: Content) -> some View {
         if active {
             TimelineView(.animation) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
-                let wave = (sin(t * .pi) + 1) / 2   // t*π → 2 秒一个完整周期，0↔1 平滑往复
-                // 亮度 0.02↔0.20：低谷几乎不亮，高峰明显提亮；只动明暗不动大小/颜色。
-                content.brightness(0.02 + 0.18 * wave)
+                let delta = sin(t * 2 * .pi / 1.8)   // 1.8 秒一个完整呼吸周期，-1↔1
+                return content.overlay {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(delta >= 0 ? Color.white : Color.black)
+                        .opacity(abs(delta) * (delta >= 0 ? 0.30 : 0.26))
+                        .allowsHitTesting(false)
+                }
             }
         } else {
             content
