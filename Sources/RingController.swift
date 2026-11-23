@@ -1815,8 +1815,12 @@ final class RingController {
         guard items.map({ $0.id }) != pageItems.map({ $0.id }) else { return }
         pageItems = items
         wheel.reset(count: items.count)
-        // 拖入后重排：焦点从第一个（文件夹在上）看起，内容自动排列。
-        wheel.seed(0)
+        // 混合页顶层：焦点钉在「添加文件」入口，让它稳在指针（弧中）位置，
+        // 文件夹在上、文件在下从它两侧展开。其它页照旧从第一个看起。
+        let onMixedTop = panels.panels.indices.contains(pageIndex)
+            && panels.panels[pageIndex].isFilePage && folderBrowseRoot == nil
+        let entrySlot = onMixedTop ? items.firstIndex(where: { $0.kind == .addFile }) : nil
+        wheel.seed(entrySlot.map { CGFloat($0) } ?? 0)
         resyncTick()
         page.items = items
         page.index = pageIndex
