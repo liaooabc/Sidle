@@ -981,14 +981,22 @@ struct PageDotsView: View {
         // 圆圈 + tap 手势，尺寸完全由 frame 决定。
         // 点本身 7pt，外面 10×15 的点击区：横向只留 10（条就那么宽），
         // 纵向 15 让三颗排开后有 8pt 的视觉间隙。
-        // 全部用刻度同色的墨点，不上彩色：当前页实心放大，其余淡一点。静态，不做动画。
-        return Circle()
-            .fill(ink.opacity(active ? 0.9 : 0.42))
-            .frame(width: 7, height: 7)
-            .scaleEffect(active ? 1.14 : 1)
-            .frame(width: 10, height: 15)
-            .contentShape(Rectangle())
-            .onTapGesture { onPick?(index) }
+        // 全部用刻度同色的墨点，不上彩色：当前页实心放大，其余淡一点。
+        // 当前页那颗跟着药丸一起做呼吸——用跟 ChipBreathModifier 完全相同的正弦波
+        // （2.4 秒周期、同一时间基准），所以药丸提亮时圆点放大、压暗时缩小，天然同步。
+        // 其余圆点静态。
+        return TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let delta = sin(t * 2 * .pi / 2.4)          // 跟药丸同一条曲线，-1↔1
+            let scale: CGFloat = active ? (1.14 + 0.14 * delta) : 1  // 1.0↔1.28，幅度克制
+            return Circle()
+                .fill(ink.opacity(active ? 0.9 : 0.42))
+                .frame(width: 7, height: 7)
+                .scaleEffect(scale)
+                .frame(width: 10, height: 15)
+                .contentShape(Rectangle())
+                .onTapGesture { onPick?(index) }
+        }
     }
 }
 
