@@ -59,6 +59,8 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     var onDropHover: ((CGPoint?) -> Void)?
     /// 右键药丸回调（视图坐标 y 向下），用于「移出收纳盘 / 在访达显示」菜单。
     var onRightClick: ((CGPoint) -> Void)?
+    /// 双击药丸回调（视图坐标 y 向下），用于就地改名。
+    var onDoubleClick: ((CGPoint) -> Void)?
     /// 拖放进入/离开时通知控制器冻结自动收起、给视觉反馈。
     var onDragEnter: (() -> Void)?
     var onDragExit: (() -> Void)?
@@ -70,6 +72,8 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     /// 拖到桌面松手后通知控制器恢复自动收起；operation 为 [] 表示取消，药丸要回来。
     var onDragOutEnd: ((NSDragOperation) -> Void)?
     private var dragHighlight = false
+    /// 双击第二击：mouseDown 已交控制器改名，紧随的 mouseUp 不能再发 Button action。
+    private var skipNextMouseUp = false
 
     /// 按住文件 / 文件夹药丸准备拖出的屏幕起点与 URL。nil = 这次按下不是可拖出的项。
     private var dragOutStart: NSPoint?
@@ -130,6 +134,15 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
         // locationInWindow 是窗口坐标，转成视图坐标（y 向下）再判命中。
         let local = convert(event.locationInWindow, from: nil)
         let viewPoint = CGPoint(x: local.x, y: isFlipped ? local.y : bounds.height - local.y)
+        // 第二击：交给控制器改名，不再走 super，免得 SwiftUI Button 再触发一次单击启动。
+        if event.clickCount >= 2 {
+            panStart = nil
+            dragOutStart = nil
+            dragOutFile = nil
+            skipNextMouseUp = true
+            onDoubleClick?(viewPoint)
+            return
+        }
         if panGripRect?.contains(viewPoint) == true {
             panStart = NSEvent.mouseLocation
             dragOutStart = nil
@@ -201,6 +214,12 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     }
 
     override func mouseUp(with event: NSEvent) {
+        // 双击第二击的 mouseUp：不交给 SwiftUI，免得补发一次 onLaunch。
+        if skipNextMouseUp {
+            skipNextMouseUp = false
+            lastPoint = nil
+            return
+        }
         let wasPanning = panning
         let wasDraggingOut = draggingOut
         if panning {
@@ -359,6 +378,9 @@ final class RingController {
     /// 一次拖动结束后，紧接着的那次 mouseUp 会被 SwiftUI 误判成点击启动；
     /// 用时间戳压住一小段窗口内的 launch。
     private var suppressLaunchUntil = Date.distantPast
+    /// 单击启动要等一个双击判定窗口：双击第二击到来时取消它，改弹改名窗口。
+    private var pendingLaunch: DispatchWorkItem?
+    private let doubleClickDelay: TimeInterval = 0.26
     /// 系统音效，复用一个实例；播前 stop 才能连续触发。
     private lazy var tickSound: NSSound? = {
         NSSound(contentsOfFile: "/System/Library/Sounds/Pop.aiff", byReference: true)
@@ -676,7 +698,18 @@ final class RingController {
                                                              // 刚拖动换边落下时的那次误触发点击要吞掉，
                                                              // 但正常的药丸点击照常启动。
                                                              guard Date() > self.suppressLaunchUntil else { return }
-                                                             self.launch(item)
+                                                             // 延迟一个双击判定窗口：若紧接着来第二击就取消启动改改名。
+                                                             self.pendingLaunch?.cancel()
+                                                             let work = DispatchWorkItem { [weak self] in
+                                                                 guard let self else { return }
+                                                                 self.pendingLaunch = nil
+                                                                 guard Date() > self.suppressLaunchUntil else { return }
+                                                                 self.launch(item)
+                                                             }
+                                                             self.pendingLaunch = work
+                                                             DispatchQueue.main.asyncAfter(
+                                                                 deadline: .now() + self.doubleClickDelay,
+                                                                 execute: work)
                                                          },
                                                          onPickPage: { [weak self] index in
                                                              self?.pickPage(index)
@@ -705,6 +738,10 @@ final class RingController {
         }
         hosting.onRightClick = { [weak self] point in
             self?.handleRightClick(at: point)
+        }
+        // 双击药丸：取消排队中的单击启动，弹独立窗口改拨盘显示名。
+        hosting.onDoubleClick = { [weak self] point in
+            self?.handleDoubleClick(at: point)
         }
         // 按住文件 / 文件夹药丸拖出到桌面：命中真实存在的项目才给 URL，app / 虚拟入口不拖出。
         hosting.dragOutURLAt = { [weak self] point in
@@ -1198,7 +1235,8 @@ final class RingController {
         let p = CGPoint(x: layout.center.x + cos(a) * metrics.arcRadius,
                         y: layout.center.y + sin(a) * metrics.arcRadius)
         // 贴左/右时药丸整体往屏幕内挪半个身位；贴上下时不挪。
-        let half = chipWidthForDisplay(pageItems[idx].name) / 2
+        // 用显示名算宽度：改名后药丸变短，命中中心也跟着挪，跟视图一致。
+        let half = chipWidthForDisplay(catalog.displayName(for: pageItems[idx])) / 2
         switch layout.edge {
         case .left:  return CGPoint(x: p.x + half, y: p.y)
         case .right: return CGPoint(x: p.x - half, y: p.y)
@@ -1866,6 +1904,40 @@ final class RingController {
         case .newFile:
             createFile(item)
         }
+    }
+
+    // MARK: 双击改名
+
+    /// 双击药丸：先取消排队中的单击启动，再按落点命中的药丸弹改名窗口。
+    /// app / 文件 / 文件夹统一走 customNames（拨盘显示名），不碰磁盘；
+    /// 虚拟入口（添加 / 新建 / 返回）没有显示名，不响应改名。
+    private func handleDoubleClick(at viewPoint: CGPoint) {
+        pendingLaunch?.cancel()
+        pendingLaunch = nil
+        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
+        guard let idx = dropIndex(at: viewPoint, layout: layout),
+              pageItems.indices.contains(idx) else { return }
+        let item = pageItems[idx]
+        guard item.kind == .app || item.kind == .file || item.kind == .folder else { return }
+        renamePill(item)
+    }
+
+    /// 独立命名窗口改拨盘显示名。留空 = 恢复系统原名。
+    /// catalog 是 RingRoot 的 @ObservedObject，改完自动重绘，不用手动刷新拨盘。
+    private func renamePill(_ item: RingItem) {
+        let alert = NSAlert()
+        alert.messageText = "改名"
+        alert.informativeText = "只改拨盘里显示的名字，不会改动磁盘上的文件。"
+        alert.addButton(withTitle: "改名")
+        alert.addButton(withTitle: "取消")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = catalog.customNames[item.id] ?? item.name
+        field.placeholderString = item.name
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        catalog.setCustomName(field.stringValue, for: item.id)
     }
 
     /// 通用「换一屏内容」：收起面板时只做一次浅提亮，交代内容换过了。
