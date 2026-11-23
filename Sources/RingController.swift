@@ -190,10 +190,13 @@ final class RingController {
     private var folderBrowseRoot: String?
     /// 正在从桌面/访达拖动文件：poll 里靠 dragPboard 判定，用来让面板自动弹出。
     private var fileDragActive = false
-    /// dragPboard 上次的内容版本，避免每次轮询都重读整份 pasteboard。
-    private var lastDragPasteboardCount = -1
     /// 下一次 show 时强制切到文件夹页（拖文件靠近屏幕边时置位）。
     private var revealFolderOnShow = false
+    /// 拖文件但面板还没展开时，先钉一块「页码圆点条」当落点指示，
+    /// 让用户一眼看到要拖去哪儿；指针进到面板范围再展开完整拨盘。
+    private var dropGuide: NSPanel?
+    /// guide 的位置/页数签名，没变就不重建窗口。
+    private var dropGuideKey = ""
 
     /// 上次展开的位置：记页 id + 页内序号。用 id 不用序号——设置里能增删/重排页，
     /// 序号会错位；id 才认得出是哪一页。只存起来，读写靠 UserDefaults。
@@ -338,16 +341,99 @@ final class RingController {
     }
 
     /// 读拖动剪贴板判断「用户正在拖文件」。dragPboard 在拖动中带 fileURL 类型；
-    /// 只在内容版本变化时重读，30Hz 轮询也不费。鼠标键松开即视为拖动结束。
+    /// 鼠标键松开即视为拖动结束。状态一开始/一结束就顺手挂上/撤掉落点指示。
     private func updateFileDragState() {
-        let pb = NSPasteboard(name: .drag)
-        if pb.changeCount != lastDragPasteboardCount {
-            lastDragPasteboardCount = pb.changeCount
-            let hasFiles = pb.types?.contains(.fileURL) ?? false
-            fileDragActive = hasFiles && (NSEvent.pressedMouseButtons & 1) != 0
-        } else if fileDragActive, (NSEvent.pressedMouseButtons & 1) == 0 {
-            fileDragActive = false
+        let hasFiles = NSPasteboard(name: .drag).types?.contains(.fileURL) ?? false
+        let active = hasFiles && (NSEvent.pressedMouseButtons & 1) != 0
+        guard active != fileDragActive else { return }
+        fileDragActive = active
+        if active {
+            showDropGuide()
+        } else {
+            hideDropGuide()
         }
+    }
+
+    // MARK: 拖文件时的落点指示
+
+    /// 只画一块页码圆点条的小窗口，钉在当前吸附边、跟面板里页码条同一个位置。
+    /// 用户一开始拖文件就能看见「拖到哪儿」，进到面板展开范围后由 show() 撤掉它。
+    private func showDropGuide() {
+        guard panel == nil, fileDragActive else { return }
+        let count = panels.panels.count
+        guard count > 1 else { hideDropGuide(); return }  // 单页没有页码条
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+                ?? NSScreen.main else { return }
+
+        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
+        let frame = layout.frame(on: screen.frame, anchor: anchor)
+        let vertical = layout.edge == .left || layout.edge == .right
+        let dotSize = Self.pageDotsSize(pageCount: count, vertical: vertical)
+        let center = Self.dotsCenter(layout: layout, metrics: metrics)
+        // 多留一圈透明边给阴影，别被窗口边界切掉。
+        let size = CGSize(width: dotSize.width + 24, height: dotSize.height + 24)
+        let origin = NSPoint(x: frame.minX + center.x - size.width / 2,
+                             y: frame.maxY - center.y - size.height / 2)
+        let key = "\(Int(screen.frame.minX)),\(Int(screen.frame.minY)),\(Int(screen.frame.width))|"
+                  + "\(anchor.rawValue)|\(count)|\(pageIndex)"
+        if let guide = dropGuide, dropGuideKey == key {
+            guide.setFrame(NSRect(origin: origin, size: size), display: true)
+            guide.orderFrontRegardless()
+            return
+        }
+        hideDropGuide()
+
+        let guide = NSPanel(contentRect: NSRect(origin: origin, size: size),
+                            styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        guide.isOpaque = false
+        guide.backgroundColor = .clear
+        guide.hasShadow = false
+        guide.level = .popUpMenu
+        guide.ignoresMouseEvents = true          // 纯指示，绝不吃拖放/点击
+        guide.hidesOnDeactivate = false
+        guide.becomesKeyOnlyIfNeeded = true
+        guide.animationBehavior = .none
+        guide.isMovable = false
+        guide.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        let host = NSHostingView(rootView: PageDotsView(pageCount: count,
+                                                        pageIndex: pageIndex,
+                                                        vertical: vertical)
+            .frame(width: size.width, height: size.height))
+        guide.contentView = host
+        guide.orderFrontRegardless()
+        dropGuide = guide
+        dropGuideKey = key
+    }
+
+    private func hideDropGuide() {
+        guard let guide = dropGuide else { return }
+        guide.orderOut(nil)
+        guide.contentView = nil
+        dropGuide = nil
+        dropGuideKey = ""
+    }
+
+    /// 页码条中心，视图坐标 y 向下。跟 RingView.dotsAnchor 一一对应。
+    private static func dotsCenter(layout: BandLayout, metrics: RingMetrics) -> CGPoint {
+        let inset = metrics.cardInset + 8
+        switch layout.edge {
+        case .left:   return CGPoint(x: inset, y: layout.size.height / 2)
+        case .right:  return CGPoint(x: layout.size.width - inset, y: layout.size.height / 2)
+        case .bottom: return CGPoint(x: layout.size.width / 2, y: layout.size.height - inset)
+        case .top:    return CGPoint(x: layout.size.width / 2, y: inset)
+        }
+    }
+
+    /// 页码条本体尺寸（含内边距），跟 PageDotsView 的排版一致。
+    private static func pageDotsSize(pageCount: Int, vertical: Bool) -> CGSize {
+        if pageCount <= 5 {
+            return vertical
+                ? CGSize(width: 10 + 12, height: CGFloat(pageCount) * 15 + 8)
+                : CGSize(width: CGFloat(pageCount) * 10 + 8, height: 15 + 12)
+        }
+        return vertical ? CGSize(width: 22 + 12, height: 34 + 8)
+                        : CGSize(width: 34 + 8, height: 22 + 12)
     }
 
     /// 调试用：直接展开，不需要指针进热区，也不自动收起。
@@ -368,6 +454,8 @@ final class RingController {
         // 没有一页也要弹：空状态由视图层画一句「去设置里添加页面」的提示。
         // 只有连一个 app 都扫不到时才不弹（那种情况弹出来也是空壳）。
         guard !catalog.all.isEmpty else { return }
+        // 面板展开后，页码条由面板自己画；撤掉提前显示的落点指示。
+        hideDropGuide()
 
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         let frame = layout.frame(on: screen.frame, anchor: anchor)
@@ -588,31 +676,15 @@ final class RingController {
     private static func pageGripRect(layout: BandLayout, metrics: RingMetrics,
                                      pageCount: Int) -> CGRect? {
         guard pageCount > 1 else { return nil }
-        let inset = metrics.cardInset + 8
         let vertical = layout.edge == .left || layout.edge == .right
-        // 圆心照抄 RingView.dotsAnchor。
-        let cx: CGFloat
-        let cy: CGFloat
-        switch layout.edge {
-        case .left:   cx = inset;                    cy = layout.size.height / 2
-        case .right:  cx = layout.size.width - inset; cy = layout.size.height / 2
-        case .bottom: cx = layout.size.width / 2;    cy = layout.size.height - inset
-        case .top:    cx = layout.size.width / 2;    cy = inset
-        }
-        // 尺寸照抄 RingView.pageDots：每颗圆点 10×15，>5 页换成 n/N 文字
-        // （竖排 22×34、横排 34×22）。再各边加 pageDots 的 padding。
-        let w: CGFloat
-        let h: CGFloat
-        if pageCount <= 5 {
-            w = vertical ? 10 + 12 : CGFloat(pageCount) * 10 + 8
-            h = vertical ? CGFloat(pageCount) * 15 + 8 : 15 + 12
-        } else {
-            w = vertical ? 22 + 12 : 34 + 8
-            h = vertical ? 34 + 8 : 22 + 12
-        }
+        // 圆心照抄 RingView.dotsAnchor，尺寸照抄 PageDotsView。
+        let center = dotsCenter(layout: layout, metrics: metrics)
+        let dotSize = pageDotsSize(pageCount: pageCount, vertical: vertical)
         let pad: CGFloat = 6
-        return CGRect(x: cx - w / 2 - pad, y: cy - h / 2 - pad,
-                      width: w + pad * 2, height: h + pad * 2)
+        return CGRect(x: center.x - dotSize.width / 2 - pad,
+                      y: center.y - dotSize.height / 2 - pad,
+                      width: dotSize.width + pad * 2,
+                      height: dotSize.height + pad * 2)
     }
 
     /// 松手落位：按指针离哪条屏幕边最近，算出新的吸附点，写回偏好并原地重摆。
@@ -678,6 +750,14 @@ final class RingController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) {
             panel.orderOut(nil)
             panel.contentView = nil
+        }
+        // 文件还在拖、只是指针离开了面板：淡出后把落点指示挂回去，
+        // 用户不会瞬间失去目标。
+        if fileDragActive {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+                guard let self, self.fileDragActive else { return }
+                self.showDropGuide()
+            }
         }
     }
 

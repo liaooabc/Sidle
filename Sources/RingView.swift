@@ -534,42 +534,14 @@ struct RingView: View {
     ///
     /// 底下垫一条和 app 药丸同款的液态玻璃竖条：几个点直接浮在空里太散，
     /// 有了底板才像一块页码牌，材质也跟药丸是同一套。
-    @ViewBuilder
     private var pageDots: some View {
-        if pageCount > 1 {
-            let vertical = layout.edge == .left || layout.edge == .right
-            Group {
-                if pageCount <= 5 {
-                    if vertical {
-                        VStack(spacing: 0) {
-                            ForEach(0..<pageCount, id: \.self) { pageDot($0) }
-                        }
-                    } else {
-                        HStack(spacing: 0) {
-                            ForEach(0..<pageCount, id: \.self) { pageDot($0) }
-                        }
-                    }
-                } else {
-                    Text("\(min(pageIndex + 1, pageCount))/\(pageCount)")
-                        .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(ink.opacity(0.72))
-                        .frame(width: vertical ? 22 : 34, height: vertical ? 34 : 22)
-                }
-            }
-            // 竖条要做成「一条线」，窄边只给 6：条宽 = 点的横向 frame 10 + 12 = 22，
-            // 圆角取半宽 11，正好是一条圆头胶囊。
-            .padding(vertical ? EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
-                              : EdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4))
-            // 页码条玻璃底：图标面板的一部分，始终保留，不受整盘背景开关影响。
-            .background { ChipBackdrop(radius: 11, tintScale: 0.55) }
-            .overlay {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(ink.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.6)
-            }
-            .shadow(color: .black.opacity(scheme == .dark ? 0.14 : 0.08), radius: 5, y: 2)
-            .animation(.easeOut(duration: 0.16), value: pageCount)
+        // 同一块页码条也用在「拖文件时先显示的落点指示」上（DropGuide），
+        // 抽成独立视图，免得两处外观各写一份以后调样式跑偏。
+        PageDotsView(pageCount: pageCount,
+                     pageIndex: pageIndex,
+                     vertical: layout.edge == .left || layout.edge == .right,
+                     onPick: onPickPage)
             .position(dotsAnchor)
-        }
     }
 
     private var dotsAnchor: CGPoint {
@@ -580,27 +552,6 @@ struct RingView: View {
         case .bottom: return CGPoint(x: layout.size.width / 2, y: layout.size.height - inset)
         case .top: return CGPoint(x: layout.size.width / 2, y: inset)
         }
-    }
-
-    private func pageDot(_ index: Int) -> some View {
-        let active = index == pageIndex
-        // 不用 Button：macOS 的 Button 自带最小高度，会把 VStack 的间距撑成
-        // 一宽一窄。圆圈 + tap 手势，尺寸完全由 frame 决定。
-        //
-        // 点本身 7pt，外面 10×15 的点击区：横向只留 10（条就那么宽），
-        // 纵向 15 让三颗排开后有 8pt 的视觉间隙。
-        // 有玻璃底板兜着，不用再叠 shadow —— 那圈光晕在底板上会糊成毛边。
-        //
-        // 全部用刻度同色的墨点，不上彩色：当前页实心放大，其余淡一点，
-        // 靠大小/深浅区分「现在在哪儿」，不靠颜色。
-        return Circle()
-            .fill(ink.opacity(active ? 0.9 : 0.42))
-            .frame(width: 7, height: 7)
-            .scaleEffect(active ? 1.14 : 1)
-            .frame(width: 10, height: 15)
-            .contentShape(Rectangle())
-            .onTapGesture { onPickPage(index) }
-            .animation(.easeOut(duration: 0.14), value: active)
     }
 
     // MARK: 刻度
@@ -939,6 +890,72 @@ struct RingView: View {
 
 /// 沿拨盘弧线的一圈扇环，给整盘背景的液态玻璃当 Shape 用（`.glassEffect(in:)` 只吃 Shape）。
 /// 直接铺在窗口坐标里，不跟着 rect 缩放。
+/// 页码圆点条：拨盘里显示的那块玻璃小牌，同时也是拖文件时提前显示的落点指示。
+/// 两处共用同一个视图，保证「先看到点、再展开面板」时外观严丝合缝。
+struct PageDotsView: View {
+    let pageCount: Int
+    let pageIndex: Int
+    /// 贴左右时竖排、贴上下时横排，跟 BandLayout 一致。
+    let vertical: Bool
+    /// 面板里点圆点可以切页；落点指示窗口忽略鼠标，传 nil 即可。
+    var onPick: ((Int) -> Void)? = nil
+
+    @Environment(\.colorScheme) private var scheme
+    private var ink: Color { scheme == .dark ? .white : .black }
+
+    var body: some View {
+        if pageCount > 1 {
+            Group {
+                if pageCount <= 5 {
+                    if vertical {
+                        VStack(spacing: 0) {
+                            ForEach(0..<pageCount, id: \.self) { pageDot($0) }
+                        }
+                    } else {
+                        HStack(spacing: 0) {
+                            ForEach(0..<pageCount, id: \.self) { pageDot($0) }
+                        }
+                    }
+                } else {
+                    Text("\(min(pageIndex + 1, pageCount))/\(pageCount)")
+                        .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(ink.opacity(0.72))
+                        .frame(width: vertical ? 22 : 34, height: vertical ? 34 : 22)
+                }
+            }
+            // 竖条要做成「一条线」，窄边只给 6：条宽 = 点的横向 frame 10 + 12 = 22，
+            // 圆角取半宽 11，正好是一条圆头胶囊。
+            .padding(vertical ? EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
+                              : EdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4))
+            // 页码条玻璃底：图标面板的一部分，始终保留，不受整盘背景开关影响。
+            .background { ChipBackdrop(radius: 11, tintScale: 0.55) }
+            .overlay {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(ink.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.6)
+            }
+            .shadow(color: .black.opacity(scheme == .dark ? 0.14 : 0.08), radius: 5, y: 2)
+            .animation(.easeOut(duration: 0.16), value: pageCount)
+        }
+    }
+
+    private func pageDot(_ index: Int) -> some View {
+        let active = index == pageIndex
+        // 不用 Button：macOS 的 Button 自带最小高度，会把 VStack 的间距撑成一宽一窄。
+        // 圆圈 + tap 手势，尺寸完全由 frame 决定。
+        // 点本身 7pt，外面 10×15 的点击区：横向只留 10（条就那么宽），
+        // 纵向 15 让三颗排开后有 8pt 的视觉间隙。
+        // 全部用刻度同色的墨点，不上彩色：当前页实心放大，其余淡一点。
+        return Circle()
+            .fill(ink.opacity(active ? 0.9 : 0.42))
+            .frame(width: 7, height: 7)
+            .scaleEffect(active ? 1.14 : 1)
+            .frame(width: 10, height: 15)
+            .contentShape(Rectangle())
+            .onTapGesture { onPick?(index) }
+            .animation(.easeOut(duration: 0.14), value: active)
+    }
+}
+
 private struct ArcBandShape: Shape {
     let center: CGPoint
     let angle: CGFloat
