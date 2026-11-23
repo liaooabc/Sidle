@@ -37,6 +37,19 @@ private final class DragOutSource: NSObject, NSDraggingSource {
     }
 }
 
+/// 从 drag 剪贴板读 URL。早期帧 `readObjects(forClasses:)` 常返回空，
+/// 补一条读原始 fileURL 字符串的兜底，尽量在拖起来的第一帧就认出是不是 app，
+/// 好让「页药丸」提示条跟着拖拽立刻出现，而不是等拖进面板窗口。
+private func sidleDragURLs(from pb: NSPasteboard) -> [URL] {
+    let objects = (pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]) ?? []
+    if !objects.isEmpty { return objects }
+    let raw = pb.pasteboardItems?.compactMap { item -> URL? in
+        guard let s = item.string(forType: .fileURL) else { return nil }
+        return URL(string: s) ?? URL(fileURLWithPath: s)
+    } ?? []
+    return raw
+}
+
 /// 拦截滚轮 / 拖动 / 按键的宿主视图。
 /// 按住文件 / 文件夹药丸拖出去时，借 DragOutSource 把它丢到桌面 / Finder。
 final class RingHostingView<Content: View>: NSHostingView<Content> {
@@ -250,8 +263,7 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     // 必须写在类主体里：泛型类的 extension 不能放 @objc 成员。
     /// pasteboard 里的文件 / 文件夹 URL（拖什么都是文件 URL）。
     private func draggedURLs(from draggingInfo: NSDraggingInfo) -> [URL] {
-        let pb = draggingInfo.draggingPasteboard
-        return (pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]) ?? []
+        sidleDragURLs(from: draggingInfo.draggingPasteboard)
     }
 
     /// 把窗口坐标的落点转成视图坐标（y 向下，跟 SwiftUI 布局一致）。
@@ -564,7 +576,7 @@ final class RingController {
         // .drag 剪贴板在拖拽翻转那一帧常还没写入 URL，会把 app 误判成普通文件。
         // 拖拽期间每帧重判一次，一旦读到就纠正盘面（draggingEntered 那边还有可靠兜底）。
         if active {
-            let urls = (pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]) ?? []
+            let urls = sidleDragURLs(from: pb)
             let appOnly = !urls.isEmpty && urls.allSatisfy {
                 $0.pathExtension.lowercased() == "app"
             }
@@ -572,7 +584,6 @@ final class RingController {
                 draggingAppOnly = appOnly
                 if appOnly {
                     revealFolderOnShow = false
-                    hideDropGuide()
                     page.dropHovering = false
                     if fileDropMode { exitFileDropMode() }
                     if panel != nil, !appPageDropMode { enterAppPageDropMode() }
@@ -582,13 +593,17 @@ final class RingController {
                         && panels.panels[pageIndex].isFilePage && folderBrowseRoot == nil
                     if onFileTop, panel != nil { enterFileDropMode() }
                 }
+                // 判定翻转：提示条要从「页码圆点」换成「页药丸」（或反过来）。
+                // 面板已展开时 showDropGuide 会自己 early return，不干扰盘面。
+                if fileDragActive { showDropGuide() }
             }
         }
 
         guard active != fileDragActive else { return }
         fileDragActive = active
         if active {
-            if !draggingAppOnly { showDropGuide() }
+            // app / 文件都提前显示落点提示：app 是页药丸，文件是页码圆点。
+            showDropGuide()
         } else {
             draggingAppOnly = false
             hideDropGuide()
@@ -612,6 +627,8 @@ final class RingController {
             // 面板已展开但被 poll 误切到别页/普通盘面：强制换成页药丸。
             // enterAppPageDropMode 内部有 !appPageDropMode 守卫，重复调用安全。
             if !appPageDropMode { enterAppPageDropMode() }
+            // 面板尚未展开时，把提前提示条从圆点切成页药丸，让落点一拖就可见。
+            showDropGuide()
         } else {
             // 普通文件：面板已展开且停在文件收藏页顶层时，换成「添加文件」落点药丸。
             // 不在文件页（如文件夹页）就别切——那是要把文件存进文件夹的场景。
@@ -711,26 +728,49 @@ final class RingController {
 
     // MARK: 拖文件时的落点指示
 
-    /// 只画一块页码圆点条的小窗口，钉在当前吸附边、跟面板里页码条同一个位置。
-    /// 用户一开始拖文件就能看见「拖到哪儿」，进到面板展开范围后由 show() 撤掉它。
+    /// 拖东西进来、面板还没展开时钉在吸附边的小窗口，让用户一拖就看见落点：
+    /// 拖普通文件 → 页码圆点条；拖 app → 跟拨盘同款的彩色「页药丸」（几页几颗）。
+    /// 进到面板展开范围后由 show() 撤掉它，改由面板自己画。
     private func showDropGuide() {
         guard panel == nil, fileDragActive else { return }
-        let count = panels.panels.count
-        guard count > 1 else { hideDropGuide(); return }  // 单页没有页码条
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
                 ?? NSScreen.main else { return }
 
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         let frame = layout.frame(on: screen.frame, anchor: anchor)
         let vertical = layout.edge == .left || layout.edge == .right
-        let dotSize = Self.pageDotsSize(pageCount: count, vertical: vertical)
         let center = Self.dotsCenter(layout: layout, metrics: metrics)
-        // 多留一圈透明边给阴影，别被窗口边界切掉。
-        let size = CGSize(width: dotSize.width + 24, height: dotSize.height + 24)
+
+        // app / 文件两套内容，尺寸按各自的内容算。
+        let content: AnyView
+        let size: CGSize
+        let key: String
+        if draggingAppOnly {
+            let chips = appPageDropChips()
+            let pages = chips.map { (name: $0.name, hue: $0.hue) }
+            guard !pages.isEmpty else { hideDropGuide(); return }
+            let inner = Self.appPillsSize(pages: pages, vertical: vertical)
+            size = CGSize(width: inner.width + 24, height: inner.height + 24)
+            let signature = pages.map { "\($0.name):\($0.hue)" }.joined(separator: "|")
+            key = "app|\(anchor.rawValue)|\(signature)"
+            content = AnyView(AppPageDropGuideView(pages: pages, vertical: vertical)
+                .frame(width: size.width, height: size.height))
+        } else {
+            let count = panels.panels.count
+            guard count > 1 else { hideDropGuide(); return }  // 单页没有页码条
+            let dotSize = Self.pageDotsSize(pageCount: count, vertical: vertical)
+            size = CGSize(width: dotSize.width + 24, height: dotSize.height + 24)
+            key = "file|\(Int(screen.frame.minX)),\(Int(screen.frame.minY)),\(Int(screen.frame.width))|"
+                  + "\(anchor.rawValue)|\(count)|\(pageIndex)"
+            content = AnyView(PageDotsView(pageCount: count,
+                                           pageIndex: pageIndex,
+                                           vertical: vertical,
+                                           highlight: true)
+                .frame(width: size.width, height: size.height))
+        }
+
         let origin = NSPoint(x: frame.minX + center.x - size.width / 2,
                              y: frame.maxY - center.y - size.height / 2)
-        let key = "\(Int(screen.frame.minX)),\(Int(screen.frame.minY)),\(Int(screen.frame.width))|"
-                  + "\(anchor.rawValue)|\(count)|\(pageIndex)"
         if let guide = dropGuide, dropGuideKey == key {
             guide.setFrame(NSRect(origin: origin, size: size), display: true)
             guide.orderFrontRegardless()
@@ -751,15 +791,29 @@ final class RingController {
         guide.animationBehavior = .none
         guide.isMovable = false
         guide.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        let host = NSHostingView(rootView: PageDotsView(pageCount: count,
-                                                        pageIndex: pageIndex,
-                                                        vertical: vertical,
-                                                        highlight: true)
-            .frame(width: size.width, height: size.height))
-        guide.contentView = host
+        guide.contentView = NSHostingView(rootView: content)
         guide.orderFrontRegardless()
         dropGuide = guide
         dropGuideKey = key
+    }
+
+    /// 提前提示条里那排「页药丸」的外框尺寸，跟 AppPageDropGuideView 的排版对齐：
+    /// 每颗 28 高、8 间距、外面 12 padding。横向时按名字宽度累加。
+    private static func appPillsSize(pages: [(name: String, hue: Double)], vertical: Bool) -> CGSize {
+        let pillH: CGFloat = 28
+        let gap: CGFloat = 8
+        let pad: CGFloat = 12
+        let n = max(pages.count, 1)
+        if vertical {
+            return CGSize(width: 160 + pad * 2,
+                          height: CGFloat(n) * pillH + CGFloat(max(n - 1, 0)) * gap + pad * 2)
+        } else {
+            let f = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+            let widest = pages.map { (($0.name as NSString).size(withAttributes: [.font: f]).width) }.max() ?? 60
+            let pillW = min(max(widest + 20 + 7 + 18, 80), 160)
+            return CGSize(width: CGFloat(n) * pillW + CGFloat(max(n - 1, 0)) * gap + pad * 2,
+                          height: pillH + pad * 2)
+        }
     }
 
     private func hideDropGuide() {

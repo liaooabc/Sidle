@@ -939,7 +939,7 @@ struct PageDotsView: View {
     private var ink: Color { scheme == .dark ? .white : .black }
 
     /// 首尾同色，转满一圈时接缝不断。比系统纯色更饱和，细边上也看得清。
-    private static let rainbowStops: [Gradient.Stop] = [
+    static let rainbowStops: [Gradient.Stop] = [
         .init(color: Color(red: 1.00, green: 0.30, blue: 0.36), location: 0.00),
         .init(color: .orange, location: 0.15),
         .init(color: .yellow, location: 0.30),
@@ -1020,6 +1020,76 @@ struct PageDotsView: View {
             .contentShape(Rectangle())
             .onTapGesture { onPick?(index) }
             .animation(.easeOut(duration: 0.14), value: active)
+    }
+}
+
+/// 拖 app 时提前显示的「页药丸」提示：跟拨盘展开后那排 appPage 药丸完全同款，
+/// 只是排在屏幕边的一条玻璃小牌里。让用户一拖起来就看见「有几页、拖到哪页」，
+/// 不用非得把 app 拖进热区、等面板展开才看到落点。
+struct AppPageDropGuideView: View {
+    /// 每一页一颗药丸：名字 + 颜色跟 appPageDropChips() 一一对应。
+    let pages: [(name: String, hue: Double)]
+    let vertical: Bool
+
+    @Environment(\.colorScheme) private var scheme
+    private var ink: Color { scheme == .dark ? .white : .black }
+
+    var body: some View {
+        Group {
+            if vertical {
+                VStack(spacing: 8) {
+                    ForEach(Array(pages.indices), id: \.self) { pagePill(pages[$0]) }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    ForEach(Array(pages.indices), id: \.self) { pagePill(pages[$0]) }
+                }
+            }
+        }
+        .padding(12)
+        .background { ChipBackdrop(radius: 16, tintScale: 0.7) }
+        .overlay {
+            // 跟页码圆点条同款流动彩虹边：明确这是「拖进来」的落点提示。
+            TimelineView(.animation) { timeline in
+                let turn = timeline.date.timeIntervalSinceReferenceDate
+                    .truncatingRemainder(dividingBy: 2.8) / 2.8
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(ink.opacity(0.22), lineWidth: 3.4)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(AngularGradient(stops: PageDotsView.rainbowStops,
+                                                      center: .center,
+                                                      startAngle: .degrees(turn * 360),
+                                                      endAngle: .degrees(turn * 360 + 360)),
+                                      lineWidth: 2.3)
+                }
+            }
+        }
+        .shadow(color: .black.opacity(scheme == .dark ? 0.16 : 0.10), radius: 8, y: 3)
+    }
+
+    @ViewBuilder
+    private func pagePill(_ page: (name: String, hue: Double)) -> some View {
+        HStack(spacing: 7) {
+            ZStack {
+                Circle()
+                    .fill(LinearGradient(colors: [
+                        Color(hue: page.hue, saturation: 0.58, brightness: 0.78),
+                        Color(hue: page.hue, saturation: 0.76, brightness: 0.52)
+                    ], startPoint: .topLeading, endPoint: .bottomTrailing))
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.97))
+            }
+            .frame(width: 20, height: 20)
+            Text(page.name)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(ink.opacity(0.92))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 28)
+        .background { ChipBackdrop(radius: 14, tintScale: 0.55) }
     }
 }
 
