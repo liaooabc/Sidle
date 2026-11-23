@@ -7,6 +7,13 @@ final class RingPanel: NativeGlassPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// NSMenuItem 的 target 必须是 NSObject；用它把菜单点击桥回闭包。
+private final class MenuAction: NSObject {
+    private let block: () -> Void
+    init(_ block: @escaping () -> Void) { self.block = block }
+    @objc func fire() { block() }
+}
+
 /// 拦截滚轮 / 拖动 / 按键的宿主视图。
 final class RingHostingView<Content: View>: NSHostingView<Content> {
     var onScroll: ((NSEvent) -> Void)?
@@ -32,6 +39,8 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     var onDropFiles: (([URL], CGPoint, Bool) -> Void)?
     /// 拖动悬停时回调落点视图坐标，用于高亮目标药丸。nil = 离开。
     var onDropHover: ((CGPoint?) -> Void)?
+    /// 右键药丸回调（视图坐标 y 向下），用于「移出收纳盘 / 在访达显示」菜单。
+    var onRightClick: ((CGPoint) -> Void)?
     /// 拖放进入/离开时通知控制器冻结自动收起、给视觉反馈。
     var onDragEnter: (() -> Void)?
     var onDragExit: (() -> Void)?
@@ -62,6 +71,14 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
 
     override func scrollWheel(with event: NSEvent) {
         onScroll?(event)
+    }
+
+    /// 右键：转成视图坐标（y 向下）交给控制器，让它按药丸几何判断点中了谁。
+    /// 不调 super —— SwiftUI 的药丸是 tap 手势，右键本就无动作，别弹系统菜单。
+    override func rightMouseDown(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        let p = CGPoint(x: local.x, y: isFlipped ? local.y : bounds.height - local.y)
+        onRightClick?(p)
     }
 
     private var lastPoint: NSPoint?
@@ -550,6 +567,9 @@ final class RingController {
         hosting.onDragExit = { [weak self] in
             self?.armHideAfterDragLeave()
         }
+        hosting.onRightClick = { [weak self] point in
+            self?.handleRightClick(at: point)
+        }
         // 兜底命中区对齐「整片面板背景」：半径从「刻度内侧」一直铺到「药丸末端」
         // （和 RingView.panelBackdrop 同范围），角度在可见扇区内。
         // 小夭要的是「刻度条往屏幕内到 app 那一整片都能滚」，不能只有药丸那一条
@@ -802,6 +822,51 @@ final class RingController {
         // 拖放结束后指针多半还在面板上，别立刻收起。
         cancelHide()
         scheduleHide()
+    }
+
+    // MARK: 右键文件夹药丸 → 移除 / 访达显示
+
+    /// 右键落在文件夹页顶层的某颗「已收录文件夹」上时弹菜单。
+    /// 只在顶层认 .folder（真实磁盘目录）；子目录里的项、虚拟按钮都不响应，
+    /// 免得右键一下把普通文件也当成可移除项。
+    private func handleRightClick(at viewPoint: CGPoint) {
+        guard panel != nil,
+              panels.panels.indices.contains(pageIndex),
+              panels.panels[pageIndex].isFolder,
+              folderBrowseRoot == nil else { return }
+        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
+        guard let idx = dropIndex(at: viewPoint, layout: layout),
+              pageItems.indices.contains(idx) else { return }
+        let item = pageItems[idx]
+        guard item.kind == .folder else { return }
+        let path = item.url.standardizedFileURL.path
+        let panelID = panels.panels[pageIndex].id
+
+        let menu = NSMenu()
+        let show = NSMenuItem(title: "在访达中显示", action: #selector(MenuAction.fire), keyEquivalent: "")
+        let showAction = MenuAction { [weak self] in
+            guard let self else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            self.hide()
+        }
+        show.target = showAction
+        show.representedObject = showAction   // NSMenuItem.target 是 weak，用 representedObject 强持有保活
+        menu.addItem(show)
+        menu.addItem(NSMenuItem.separator())
+        let remove = NSMenuItem(title: "移出收纳盘", action: #selector(MenuAction.fire), keyEquivalent: "")
+        let removeAction = MenuAction { [weak self] in
+            guard let self else { return }
+            self.panels.removeFolder(from: panelID, path: path)
+            self.cancelHide()
+            self.refreshPage()
+        }
+        remove.target = removeAction
+        remove.representedObject = removeAction
+        menu.addItem(remove)
+
+        // 菜单锚在药丸附近；popUpMenu 位置用屏幕坐标。
+        let screenPoint = NSEvent.mouseLocation
+        menu.popUp(positioning: nil, at: screenPoint, in: nil)
     }
 
     // MARK: 文件拖放 → 存进文件夹
