@@ -100,9 +100,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "circle.hexagongrid",
-                                   accessibilityDescription: "Sidle")
-            button.image?.isTemplate = true
+            button.image = makeMenuBarIcon()
+            button.setAccessibilityLabel("Sidle")
         }
 
         let menu = NSMenu()
@@ -126,6 +125,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         item.menu = menu
         statusItem = item
+    }
+
+    /// 菜单栏图标的简化版：屏幕边缘竖线 + 三颗药丸，中间那颗更靠右。
+    private func makeMenuBarIcon() -> NSImage {
+        let side: CGFloat = 18
+        let image = NSImage(size: NSSize(width: side, height: side))
+        for scale in [1, 2] {
+            let pixels = Int(side) * scale
+            guard let ctx = CGContext(data: nil, width: pixels, height: pixels,
+                                      bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { continue }
+            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+
+            func fill(_ x: CGFloat, _ top: CGFloat, _ w: CGFloat, _ h: CGFloat) {
+                let s = CGFloat(scale)
+                // 图形在 18×18 里偏左，先右移 1.7 让视觉居中
+                let rect = CGRect(x: (x + 1.7) * s, y: (side - top - h) * s,
+                                  width: w * s, height: h * s)
+                ctx.addPath(CGPath(roundedRect: rect,
+                                   cornerWidth: h / 2 * s,
+                                   cornerHeight: h / 2 * s,
+                                   transform: nil))
+                ctx.fillPath()
+            }
+
+            // 图形整体放大，四周留出安全边距
+            let grow: CGFloat = 1.35
+            ctx.saveGState()
+            ctx.translateBy(x: side / 2 * CGFloat(scale), y: side / 2 * CGFloat(scale))
+            ctx.scaleBy(x: grow, y: grow)
+            ctx.translateBy(x: -side / 2 * CGFloat(scale), y: -side / 2 * CGFloat(scale))
+
+            // 屏幕边缘的竖线
+            fill(2.2, 4.2, 2.0, 9.6)
+            // 三颗药丸，中间一颗更长、更靠右，暗示弧线
+            fill(6.5, 4.5, 4.3, 1.6)
+            fill(7.2, 8.15, 5.2, 1.7)
+            fill(6.5, 11.9, 4.3, 1.6)
+
+            ctx.restoreGState()
+
+            guard let cgImage = ctx.makeImage() else { continue }
+            let rep = NSBitmapImageRep(cgImage: cgImage)
+            rep.size = NSSize(width: side, height: side)
+            image.addRepresentation(rep)
+        }
+        image.isTemplate = true
+        return image
     }
 
     private func installMainMenu() {

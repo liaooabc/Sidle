@@ -15,12 +15,16 @@ struct OrbitPanel: Codable, Identifiable, Equatable {
     /// 「最近使用」自动页：内容来自 RecentStore，按最近启动排序。
     /// 用固定 id 识别，老存档里没有这个字段也不需要迁移。
     var isRecent: Bool { id == Self.recentID }
+    /// 「常用」自动页：内容来自 RecentStore，按启动次数排序。
+    var isFrequent: Bool { id == Self.frequentID }
     var appCount: Int { appIDs?.count ?? 0 }
 
     static let allID = "orbit.panel.all"
     static let recentID = "orbit.panel.recent"
+    static let frequentID = "orbit.panel.frequent"
     static var all: OrbitPanel { OrbitPanel(id: allID, name: "全部", appIDs: nil) }
     static var recent: OrbitPanel { OrbitPanel(id: recentID, name: "最近使用", appIDs: nil) }
+    static var frequent: OrbitPanel { OrbitPanel(id: frequentID, name: "常用", appIDs: nil) }
 }
 
 // MARK: - 页库
@@ -45,6 +49,8 @@ final class PanelStore: ObservableObject {
     private static let recentSeedKey = "orbit.recentSeeded"
     /// 旧版本把这页插在第二位，升级后一次性挪到最前；之后用户自己排的序不再动。
     private static let recentFirstKey = "orbit.recentMovedToFront"
+    /// 「常用」页同样只自动插一次，位置紧跟在「最近使用」后面。
+    private static let frequentSeedKey = "orbit.frequentSeeded"
 
     init() {
         panels = Self.load()
@@ -53,6 +59,17 @@ final class PanelStore: ObservableObject {
             panels = [OrbitPanel(id: "demo-empty", name: "空页预览", appIDs: [])]
         } else {
             let defaults = UserDefaults.standard
+            // 文件夹功能已移除：清掉旧存档里的组数据，以及页面里残留的 group token，
+            // 否则它们会作为无效条目一直留在页面数据里（虽然界面上看不到）。
+            defaults.removeObject(forKey: "orbit.groups")
+            if panels.contains(where: { panel in
+                panel.appIDs?.contains { $0.hasPrefix("group:") } ?? false
+            }) {
+                for i in panels.indices {
+                    panels[i].appIDs?.removeAll { $0.hasPrefix("group:") }
+                }
+                save()
+            }
             if !defaults.bool(forKey: Self.recentSeedKey) {
                 defaults.set(true, forKey: Self.recentSeedKey)
                 if !panels.contains(where: { $0.isRecent }), panels.count < Self.maxPages {
@@ -65,6 +82,14 @@ final class PanelStore: ObservableObject {
                 if let at = panels.firstIndex(where: { $0.isRecent }), at != 0 {
                     let moved = panels.remove(at: at)
                     panels.insert(moved, at: 0)
+                    save()
+                }
+            }
+            if !defaults.bool(forKey: Self.frequentSeedKey) {
+                defaults.set(true, forKey: Self.frequentSeedKey)
+                if !panels.contains(where: { $0.isFrequent }), panels.count < Self.maxPages {
+                    let at = panels.firstIndex(where: { $0.isRecent }).map { $0 + 1 } ?? 0
+                    panels.insert(.frequent, at: min(at, panels.count))
                     save()
                 }
             }
@@ -107,6 +132,17 @@ final class PanelStore: ObservableObject {
         panels.insert(.recent, at: 0)
         save()
         return OrbitPanel.recentID
+    }
+
+    /// 用户删掉「常用」后，从设置里手动加回来（紧跟在「最近使用」后面）。
+    @discardableResult
+    func addFrequentPanel() -> String? {
+        guard panels.count < Self.maxPages,
+              !panels.contains(where: { $0.isFrequent }) else { return nil }
+        let at = panels.firstIndex(where: { $0.isRecent }).map { $0 + 1 } ?? 0
+        panels.insert(.frequent, at: min(at, panels.count))
+        save()
+        return OrbitPanel.frequentID
     }
 
     func removePanel(id: String) {
@@ -240,6 +276,8 @@ final class RecentStore: ObservableObject {
 
     /// 已按最近使用排好序的 id（新 → 旧）。视图只读它，不直接碰 Entry。
     @Published private(set) var orderedIDs: [String] = []
+    /// 「常用」页：按启动次数从多到少排，次数相同再按最近使用。
+    @Published private(set) var frequentIDs: [String] = []
 
     private var entries: [Entry] = []
     private var observer: NSObjectProtocol?
@@ -301,6 +339,12 @@ final class RecentStore: ObservableObject {
         // 交给目录层先按扫描结果过滤，再截到 pageLimit。
         // 这里如果先截断，常用终端 / 系统工具会占掉名额却显示不出来。
         orderedIDs = entries.map(\.id)
+        frequentIDs = entries
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.lastUsed > rhs.lastUsed
+            }
+            .map(\.id)
     }
 
     private func save() {
@@ -360,11 +404,17 @@ final class AppCatalog: ObservableObject {
     }
 
     /// 一页真正要显示的 app。自定义页按用户勾选的顺序排；
-    /// 「最近使用」页按使用记录的顺序排；已经卸载掉的 app 直接跳过，不占位也不报错。
-    func items(for panel: OrbitPanel, recentIDs: [String] = []) -> [RingItem] {
+    /// 「最近使用」按启动时间、「常用」按启动次数排；
+    /// 已经卸载掉的 app 直接跳过，不占位也不报错。
+    func items(for panel: OrbitPanel,
+               recentIDs: [String] = [],
+               frequentIDs: [String] = []) -> [RingItem] {
         if panel.isRecent {
             // 先按目录过滤掉系统工具 / 已卸载 app，再截到一页长度。
             return Array(recentIDs.compactMap { byID[$0] }.prefix(RecentStore.pageLimit))
+        }
+        if panel.isFrequent {
+            return Array(frequentIDs.compactMap { byID[$0] }.prefix(RecentStore.pageLimit))
         }
         guard let appIDs = panel.appIDs else { return all }
         return appIDs.compactMap { byID[$0] }
@@ -386,6 +436,8 @@ final class PageState: ObservableObject {
     @Published var shift: CGFloat = 0
     /// 当前页是不是「最近使用」：空页提示要按类型换文案。
     @Published var isRecent = false
+    /// 当前页是不是「常用」。
+    @Published var isFrequent = false
 }
 
 // MARK: - 设置面板的临时状态

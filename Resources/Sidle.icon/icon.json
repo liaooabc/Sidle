@@ -1,32 +1,138 @@
 {
+  "features": [
+    "refractivity",
+    "specular-location"
+  ],
   "groups": [
     {
+      "hidden": false,
       "layers": [
         {
-          "image-name": "bg-light.png",
-          "name": "bg-light",
-          "opacity-specializations": [
+          "hidden": false,
+          "image-name-specializations": [
+            {
+              "value": "content-light.png"
+            },
             {
               "appearance": "dark",
-              "value": 0.0
+              "value": "content-dark.png"
             },
             {
               "appearance": "tinted",
-              "value": 0.0
+              "value": "content-dark.png"
             }
-          ]
+          ],
+          "name": "Content"
+        }
+      ],
+      "name": "Content"
+    },
+    {
+      "blur-material": 0,
+      "hidden": false,
+      "layers": [
+        {
+          "glass": true,
+          "hidden": false,
+          "image-name-specializations": [
+            {
+              "value": "pill-top-light.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "pill-top-dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "pill-top-dark.png"
+            }
+          ],
+          "name": "App Top"
         },
         {
-          "image-name": "bg-dark.png",
-          "name": "bg-dark",
-          "opacity-specializations": [
+          "glass": true,
+          "hidden": false,
+          "image-name-specializations": [
             {
-              "appearance": "light",
-              "value": 0.0
+              "value": "pill-mid-light.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "pill-mid-dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "pill-mid-dark.png"
             }
-          ]
+          ],
+          "name": "App Mid"
+        },
+        {
+          "glass": true,
+          "hidden": false,
+          "image-name-specializations": [
+            {
+              "value": "pill-bottom-light.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "pill-bottom-dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "pill-bottom-dark.png"
+            }
+          ],
+          "name": "App Bottom"
         }
-      ]
+      ],
+      "lighting": "individual",
+      "name": "Apps",
+      "refractivity": {
+        "depth": 0,
+        "enabled": true,
+        "strength": 0.22
+      },
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.1
+      },
+      "specular-specializations": [
+        {
+          "value": "inside"
+        },
+        {
+          "appearance": "tinted",
+          "value": "inside"
+        }
+      ],
+      "translucency": {
+        "enabled": true,
+        "value": 0.08
+      }
+    },
+    {
+      "hidden": false,
+      "layers": [
+        {
+          "hidden": false,
+          "image-name-specializations": [
+            {
+              "value": "base-light.png"
+            },
+            {
+              "appearance": "dark",
+              "value": "base-dark.png"
+            },
+            {
+              "appearance": "tinted",
+              "value": "base-dark.png"
+            }
+          ],
+          "name": "Backplate"
+        }
+      ],
+      "name": "Backplate"
     }
   ],
   "supported-platforms": {

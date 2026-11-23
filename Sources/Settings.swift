@@ -189,73 +189,170 @@ struct SettingsView: View {
     /// 本机裸 swiftc 下 @Environment 可用（NativeGlass / RingView 已在用），只有 @State 不行。
     @Environment(\.colorScheme) private var colorScheme
 
-    /// 胶囊选中态：深色下白底黑字，浅色下黑底白字，跟 Qark 一致。
-    private var pillSelectedBG: Color { colorScheme == .dark ? .white : .black }
-    private var pillSelectedFG: Color { colorScheme == .dark ? .black : .white }
+    /// Qark 式面板：顶部居中玻璃胶囊 + 居中大标题 + 内容区。
+    /// 卡片底：深色比窗口底稍亮，像一块浮起来的板。
+    private var cardFill: Color {
+        colorScheme == .dark ? Color.white.opacity(0.045) : Color.white
+    }
+
+    /// 顶栏选中态。
+    private var tabSelectedFill: Color {
+        colorScheme == .dark ? Color.primary.opacity(0.12) : Color.black.opacity(0.06)
+    }
+
+    private var hairline: Color {
+        Color.primary.opacity(colorScheme == .dark ? 0.09 : 0.07)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            // 顶栏：交通灯留白 + 居中胶囊分段 + 右侧预览入口
-            ZStack {
-                topPills
-                HStack {
-                    Spacer()
-                    Button { onPreview() } label: {
-                        Text("预览拨盘")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 30)   // 给浮在透明标题栏上的交通灯让位
-            .padding(.bottom, 2)
-
-            // 大标题 + 副标题
-            VStack(spacing: 3) {
-                Text(nav.section.title)
-                    .font(.system(size: 26, weight: .bold))
-                if let sub = nav.section.subtitle {
-                    Text(sub)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.top, 16)
-            .padding(.bottom, 8)
-
+            topBar
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // 系统材质铺底：深色下近黑、浅色下浅灰，跟随系统的浅/深/自动。
-        // 用厚材质：有玻璃质感但不至于把窗后内容透得太乱（Qark 本体也是实底）。
+        .ignoresSafeArea()
         .background {
-            RoundedRectangle(cornerRadius: 0, style: .continuous)
-                .fill(.ultraThickMaterial)
-                .ignoresSafeArea()
+            Group {
+                if colorScheme == .dark {
+                    LinearGradient(colors: [Color(white: 0.075), Color(white: 0.035)],
+                                   startPoint: .top, endPoint: .bottom)
+                } else {
+                    Rectangle().fill(.ultraThickMaterial)
+                }
+            }
+            .ignoresSafeArea()
         }
     }
 
-    /// 顶部居中胶囊分段导航，替代原来的左侧边栏。
-    private var topPills: some View {
-        HStack(spacing: 2) {
+    // MARK: 顶部导航
+
+    private var topBar: some View {
+        ZStack {
+            topCapsule
+            HStack {
+                Spacer()
+                Button { onPreview() } label: {
+                    Text("预览拨盘")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.85))
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .padding(.trailing, 24)
+            }
+        }
+        .padding(.top, 8)
+        .frame(height: 60, alignment: .top)
+    }
+
+    private var topCapsule: some View {
+        HStack(spacing: 3) {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color.primary.opacity(0.10))
+                .frame(width: 26, height: 26)
+                .overlay {
+                    HStack(spacing: 2.2) {
+                        Circle().fill(Color.primary.opacity(0.45)).frame(width: 2.6, height: 2.6)
+                        Circle().fill(Color.primary.opacity(0.85)).frame(width: 3.4, height: 3.4)
+                        Circle().fill(Color.primary.opacity(0.45)).frame(width: 2.6, height: 2.6)
+                    }
+                }
+                .padding(.leading, 5)
+                .padding(.trailing, 3)
+
             ForEach(SettingsSection.allCases, id: \.self) { section in
                 let on = nav.section == section
                 Button { nav.section = section } label: {
                     Text(section.title)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(on ? pillSelectedFG : Color.secondary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(on ? pillSelectedBG : Color.clear))
+                        .font(.system(size: 13.5, weight: on ? .semibold : .medium))
+                        .foregroundStyle(on ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(on ? tabSelectedFill : Color.clear))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
             }
+
+            Rectangle()
+                .fill(hairline)
+                .frame(width: 0.5, height: 16)
+                .padding(.horizontal, 6)
+
+            Button { onPreview() } label: {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .help("预览拨盘")
         }
-        .padding(3)
-        .background(Capsule().fill(Color.primary.opacity(0.06)))
+        .padding(4)
+        .background { ChipBackdrop(radius: 20, tintScale: 0.4) }
+    }
+
+    // MARK: 内容卡片零件
+
+    private func sectionCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            content()
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .fill(cardFill))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .strokeBorder(hairline, lineWidth: 0.7))
+    }
+
+    private func settingRow<Content: View>(_ title: String,
+                                           @ViewBuilder control: () -> Content) -> some View {
+        HStack {
+            settingLabel(title)
+            Spacer(minLength: 12)
+            control()
+        }
+    }
+
+    private func settingLabel(_ text: String) -> some View {
+        Text(text).font(.system(size: 12.5))
+    }
+
+    private func captionText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var rowDivider: some View {
+        Rectangle().fill(hairline).frame(height: 0.5)
+    }
+
+    private func actionRow(_ title: String, icon: String,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 18)
+                Text(title)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -270,83 +367,155 @@ struct SettingsView: View {
     // MARK: 通用
 
     private var generalPage: some View {
-        Form {
-            Section {
-                Picker("外观", selection: $store.appearance) {
-                    ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                        Text(mode.title).tag(mode)
+        VStack(spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(spacing: 12) {
+                sectionCard {
+                    settingRow("外观") {
+                        Picker("外观", selection: $store.appearance) {
+                            ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                                Text(mode.title).tag(mode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 210)
                     }
+                    rowDivider
+                    settingRow("整盘磨砂背景") {
+                        Toggle("整盘磨砂背景", isOn: $store.dialBackdrop)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                    captionText("关掉后去掉整盘那圈磨砂，背景变透明；每个 app 图标自己的玻璃底始终保留。只作用于 Sidle，不改变系统外观。")
+                    rowDivider
+                    settingRow("开机启动") {
+                        Toggle("开机启动", isOn: $store.launchAtLogin)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                    captionText("登录 Mac 时自动运行 Sidle。状态与系统设置 > 通用 > 登录项同步。")
                 }
-                .pickerStyle(.segmented)
-                Toggle("整盘磨砂背景", isOn: $store.dialBackdrop)
-            } header: {
-                Text("外观")
-            } footer: {
-                Text("关掉后去掉整盘那圈磨砂，背景变透明；每个 app 图标自己的玻璃底始终保留。只作用于 Sidle，不改变系统外观。")
+                .frame(maxHeight: .infinity, alignment: .top)
+
+                sectionCard {
+                    settingRow("滚动音效") {
+                        Toggle("滚动音效", isOn: $store.soundEnabled)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                    rowDivider
+                    HStack(spacing: 10) {
+                        settingLabel("音量")
+                            .foregroundStyle(store.soundEnabled ? Color.primary : Color.secondary)
+                        Slider(value: $store.soundVolume, in: 0...1, step: 0.05)
+                            .disabled(!store.soundEnabled)
+                        Text("\(Int(store.soundVolume * 100))%")
+                            .font(.system(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: 34, alignment: .trailing)
+                    }
+                    captionText("竖向滚动经过每一颗 app 时播放提示音。")
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
             }
 
-            Section {
-                Toggle("开机启动", isOn: $store.launchAtLogin)
-            } header: {
-                Text("启动")
-            } footer: {
-                Text("登录 Mac 时自动运行 Sidle。状态与系统设置 > 通用 > 登录项同步。")
+            VStack(spacing: 12) {
+                sectionCard {
+                    AnchorPicker(selection: $store.anchor)
+                        .frame(height: 118)
+                    captionText("鼠标甩到屏幕边缘，停一下就展开。")
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+
+                sectionCard {
+                    settingRow("尺寸") {
+                        Picker("尺寸", selection: $store.sizeName) {
+                            Text("小").tag("small")
+                            Text("中").tag("medium")
+                            Text("大").tag("large")
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 190)
+                    }
+                    rowDivider
+                    VStack(spacing: 4) {
+                        HStack {
+                            settingLabel("触发停留")
+                            Spacer()
+                            Text(String(format: "%.2f 秒", store.dwell))
+                                .font(.system(size: 10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(value: $store.dwell, in: 0...0.4, step: 0.02)
+                        HStack {
+                            Text("立即")
+                            Spacer()
+                            Text("慢")
+                        }
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.tertiary)
+                    }
+                    captionText("指针在边缘停这么久之后展开，太短容易误触。")
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
             }
-
-            Section {
-                Toggle("滚动音效", isOn: $store.soundEnabled)
-                HStack {
-                    Text("音量").foregroundStyle(.secondary)
-                    Slider(value: $store.soundVolume, in: 0...1, step: 0.05)
-                        .disabled(!store.soundEnabled)
-                    Text("\(Int(store.soundVolume * 100))%")
-                        .monospacedDigit().foregroundStyle(.secondary)
-                        .frame(width: 38, alignment: .trailing)
-                }
-            } header: {
-                Text("音效")
-            } footer: {
-                Text("竖向滚动经过每一颗 app 时播放提示音。")
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-            Section {
-                AnchorPicker(selection: $store.anchor)
-                    .frame(height: 150)
-            } header: {
-                Text("吸附位置")
-            } footer: {
-                Text("鼠标甩到屏幕边缘，停一下就会展开。")
-            }
+            previewStrip
+                .frame(height: 72)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
+    }
 
-            Section {
-                Picker("尺寸", selection: $store.sizeName) {
-                    Text("小").tag("small")
-                    Text("中").tag("medium")
-                    Text("大").tag("large")
+    /// 对应 Qark 底部那张大预览卡：告诉用户去哪儿看效果，并给一个直接预览的入口。
+    private var previewStrip: some View {
+        sectionCard {
+            HStack(spacing: 14) {
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                        .frame(width: 64, height: 44)
+                    Capsule()
+                        .fill(Color.accentColor.opacity(0.85))
+                        .frame(width: 2.5, height: 26)
+                        .padding(.leading, 10)
+                    HStack(spacing: 3) {
+                        Circle().fill(Color.primary.opacity(0.35)).frame(width: 3, height: 3)
+                        Circle().fill(Color.primary.opacity(0.75)).frame(width: 3.5, height: 3.5)
+                        Circle().fill(Color.primary.opacity(0.35)).frame(width: 3, height: 3)
+                    }
+                    .padding(.leading, 20)
                 }
-                .pickerStyle(.segmented)
 
-                Slider(value: $store.dwell, in: 0...0.4, step: 0.02) {
-                    Text("触发停留")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("看它在屏幕边缘展开")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("把指针甩到屏幕左边，停一下就能看到拨盘。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
                 }
-                HStack {
-                    Text("立即").foregroundStyle(.tertiary)
-                    Spacer()
-                    Text(String(format: "%.2f 秒", store.dwell))
-                        .monospacedDigit().foregroundStyle(.secondary)
-                    Spacer()
-                    Text("慢").foregroundStyle(.tertiary)
+
+                Spacer(minLength: 8)
+
+                Button { onPreview() } label: {
+                    Text("预览拨盘")
+                        .font(.system(size: 10.5, weight: .semibold))
                 }
-                .font(.caption)
-            } header: {
-                Text("尺寸与触发")
-            } footer: {
-                Text("指针在边缘停这么久之后展开，太短容易误触。")
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
             }
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .navigationTitle("通用")
     }
 
     // MARK: 面板
@@ -363,240 +532,363 @@ struct SettingsView: View {
     }
 
     private var panelsPage: some View {
-        Form {
-            Section {
-                // 自定义页签：单击切页、双击就地改名、按住拖动排序。
-                // 段内选中态自己画，跟随强调色；自动页不能改名，但可以一起排序。
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(Array(panels.panels.enumerated()), id: \.element.id) { idx, panel in
-                            let isCurrent = panel.id == editor.selectedID
-                            ZStack {
-                                if editor.renamingPanelID == panel.id {
-                                    TextField("页名", text: $editor.renamingPanelText, onCommit: {
-                                        commitPanelRename(panel)
-                                    })
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(height: 22)
-                                } else {
-                                    Text(panel.name)
-                                        .font(.system(size: 12, weight: isCurrent ? .semibold : .regular))
-                                        .lineLimit(1)
-                                        .contentShape(Rectangle())
-                                        .onTapGesture {
-                                            let id = panel.id
-                                            // 单击延迟一点，给双击留判定窗口；双击进了编辑就不切页。
-                                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                                guard editor.renamingPanelID != id else { return }
-                                                editor.select(id)
-                                                onPagesChanged()
-                                            }
-                                        }
-                                        .onTapGesture(count: 2) {
-                                            guard !panel.automatic else { return }  // 自动页名不可改
-                                            editor.renamingPanelID = panel.id
-                                            editor.renamingPanelText = panel.name
-                                        }
-                                }
-                            }
-                            .frame(width: panelTabWidth, height: 28)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(isCurrent ? Color.accentColor.opacity(0.18)
-                                                    : Color.primary.opacity(0.06))
-                            )
-                            // 插入指示线：落在左半画在左边、右半画在右边。
-                            .overlay(alignment: .leading) {
-                                if editor.panelDropInsertAt == idx {
-                                    Rectangle().fill(Color.accentColor).frame(width: 2)
-                                }
-                            }
-                            .overlay(alignment: .trailing) {
-                                if editor.panelDropInsertAt == idx + 1 {
-                                    Rectangle().fill(Color.accentColor).frame(width: 2)
-                                }
-                            }
-                            .opacity(editor.draggingPanelID == panel.id ? 0.4 : 1)
-                            .onDrag {
-                                editor.draggingPanelID = panel.id
-                                return NSItemProvider(object: panel.id as NSString)
-                            }
-                            .onDrop(of: [.text], delegate: panelTabDrop(row: idx))
-                        }
+        VStack(spacing: 12) {
+            pagesStrip
 
-                        // 末尾落点：拖到这里放到最后一页。
-                        ZStack(alignment: .leading) {
-                            if editor.panelDropInsertAt == panels.panels.count {
-                                Rectangle().fill(Color.accentColor).frame(width: 2)
+            VStack(spacing: 0) {
+                pagesToolbar
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                rowDivider
+                appsEditor
+                    .padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(cardFill))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(hairline, lineWidth: 0.7))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            captionText("页签双击改名、按住拖动可排序；左右横扫屏幕边缘可切页。")
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
+    }
+
+    /// 自定义页签：单击切页、双击就地改名、按住拖动排序。
+    /// 选中态画成白色胶囊，对应 Qark 里的子页签。
+    private var pagesStrip: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(panels.panels.enumerated()), id: \.element.id) { idx, panel in
+                let isCurrent = panel.id == editor.selectedID
+                ZStack {
+                    if editor.renamingPanelID == panel.id {
+                        TextField("页名", text: $editor.renamingPanelText, onCommit: {
+                            commitPanelRename(panel)
+                        })
+                        .textFieldStyle(.roundedBorder)
+                        .frame(height: 20)
+                    } else {
+                        HStack(spacing: 4) {
+                            Text(panel.name)
+                                .font(.system(size: 11.5, weight: isCurrent ? .semibold : .regular))
+                                .foregroundStyle(isCurrent ? Color.black.opacity(0.85) : Color.secondary)
+                                .lineLimit(1)
+                            if isCurrent {
+                                Circle()
+                                    .fill(Color.accentColor)
+                                    .frame(width: 4, height: 4)
                             }
-                            Text("末尾").font(.caption2).foregroundStyle(.tertiary)
-                                .frame(width: 36)
                         }
-                        .onDrop(of: [.text],
-                                delegate: panelTabDrop(row: panels.panels.count, atEnd: true))
                     }
                 }
-                .disabled(panels.panels.isEmpty)
-
-                HStack {
-                    Text("共 \(panels.panels.count) 页")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if !panels.panels.contains(where: { $0.isRecent }) {
-                        Button {
-                            if let id = panels.addRecentPanel() {
-                                editor.select(id)
-                                onPagesChanged()
-                            }
-                        } label: {
-                            Label("最近使用页", systemImage: "clock.arrow.circlepath")
-                        }
-                        .disabled(panels.panels.count >= PanelStore.maxPages)
-                    }
-                    Button {
-                        if let id = panels.addPanel() {
-                            editor.select(id)
-                            onPagesChanged()
-                        }
-                    } label: {
-                        Label("新建页", systemImage: "plus")
-                    }
-                    .disabled(panels.panels.count >= PanelStore.maxPages)
+                .frame(width: panelTabWidth, height: 26)
+                // 整个胶囊都是点击区，单击立刻切页；改名改到右键菜单，避免双击判定拖慢单击。
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    editor.select(panel.id)
+                    onPagesChanged()
                 }
-
-                if let panel = currentPanel {
-                    HStack {
-                        if !panel.automatic {
-                            Button("清空") {
-                                panels.clear(panel.id)
-                                onPagesChanged()
-                            }
-                        }
-                        Button("删除", role: .destructive) {
-                            panels.removePanel(id: panel.id)
-                            editor.select(panels.panels.first?.id ?? "")
-                            onPagesChanged()
-                        }
-                        // 保护页：始终保底一页，最后一页删不掉。
-                        .disabled(panels.panels.count <= 1)
+                .contextMenu {
+                    Button("重命名") {
+                        guard !panel.automatic else { return }
+                        editor.renamingPanelID = panel.id
+                        editor.renamingPanelText = panel.name
+                    }
+                    .disabled(panel.automatic)
+                }
+                .background(
+                    Capsule().fill(isCurrent ? Color.white : Color.clear)
+                        .shadow(color: .black.opacity(isCurrent ? 0.18 : 0), radius: 3, y: 1)
+                )
+                // 插入指示线：落在左半画在左边、右半画在右边。
+                .overlay(alignment: .leading) {
+                    if editor.panelDropInsertAt == idx {
+                        Rectangle().fill(Color.accentColor).frame(width: 2)
                     }
                 }
-            } header: {
-                Text("页面")
-            } footer: {
-                Text("至少保留一页，最后一页不能删除；页里可以一个 app 都没有。页签双击改名、按住拖动可排序。左右横扫屏幕边缘可切页。")
+                .overlay(alignment: .trailing) {
+                    if editor.panelDropInsertAt == idx + 1 {
+                        Rectangle().fill(Color.accentColor).frame(width: 2)
+                    }
+                }
+                .opacity(editor.draggingPanelID == panel.id ? 0.4 : 1)
+                .onDrag {
+                    editor.draggingPanelID = panel.id
+                    return NSItemProvider(object: panel.id as NSString)
+                }
+                .onDrop(of: [.text], delegate: panelTabDrop(row: idx))
             }
 
-            Section {
-                if let panel = currentPanel {
-                    let editable = !panel.automatic
-                    let pageApps = catalog.items(for: panel, recentIDs: recents.orderedIDs)
-                    HStack(spacing: 0) {
-                        // 左栏：全部应用（可搜索、可拖出；拖回到这里 = 从本页移除）
-                        VStack(alignment: .leading, spacing: 6) {
-                            TextField("搜索应用", text: $editor.query)
-                                .textFieldStyle(.roundedBorder)
-                        ScrollView {
-                            LazyVStack(spacing: 2) {
-                                ForEach(filteredApps) { app in
-                                    appListRow(app,
-                                               marked: panels.contains(app.id, in: panel.id))
-                                        .frame(height: 30)
-                                        .onDrag {
-                                            if editable { editor.draggingID = app.id }
-                                            return NSItemProvider(object: app.id as NSString)
-                                        }
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onDrop(of: [.text], delegate: catalogDrop(panel: panel, enabled: editable))
-                    .background(editor.hoverCatalog && editable
-                                ? Color.accentColor.opacity(0.08) : Color.clear)
-                    .cornerRadius(6)
-
-                        Divider().frame(height: 300)
-
-                        // 右栏：本页应用（拖进来、拖动排序、× 或拖回左边移除）
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(editable ? "本页应用"
-                                              : (panel.isRecent ? "本页应用 · 最近使用" : "本页应用 · 自动收录"))
-                                    .font(.subheadline.weight(.medium))
-                                Spacer()
-                                Text("\(pageApps.count)")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                            }
-                            ScrollView {
-                                LazyVStack(spacing: 0) {
-                                    if panel.isRecent, pageApps.isEmpty {
-                                        Text("还没有使用记录。用拨盘（或任意方式）启动应用后，这里会按最近顺序自动收录。")
-                                            .font(.caption2).foregroundStyle(.tertiary)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .padding(.vertical, 8)
-                                    }
-                                    ForEach(Array(pageApps.enumerated()), id: \.element.id) { idx, app in
-                                        ZStack(alignment: .top) {
-                                            // 插入指示线：画在「插到第 idx 位之前」的那一行顶上。
-                                            if editor.dropInsertAt == idx {
-                                                Rectangle().fill(Color.accentColor).frame(height: 2)
-                                            }
-                                            appListRow(app, marked: false,
-                                                       trailing: editable ? "xmark.circle" : nil) {
-                                                panels.remove(app.id, from: panel.id)
-                                                onPagesChanged()
-                                            }
-                                            .frame(height: 30)
-                                            .opacity(editor.draggingID == app.id ? 0.4 : 1)
-                                            .onDrag {
-                                                if editable { editor.draggingID = app.id }
-                                                return NSItemProvider(object: app.id as NSString)
-                                            }
-                                            .onDrop(of: [.text],
-                                                    delegate: rowDrop(row: idx, panel: panel, enabled: editable))
-                                        }
-                                    }
-                                    // 末尾落点：拖到这里加到最后一格。
-                                    ZStack(alignment: .top) {
-                                        if editor.dropInsertAt == pageApps.count {
-                                            Rectangle().fill(Color.accentColor).frame(height: 2)
-                                        }
-                                        if editable {
-                                            Text("拖到这里加到末尾")
-                                                .font(.caption2).foregroundStyle(.tertiary)
-                                                .frame(maxWidth: .infinity, minHeight: 22)
-                                        }
-                                    }
-                                    .onDrop(of: [.text],
-                                            delegate: rowDrop(row: pageApps.count, panel: panel,
-                                                              enabled: editable, atEnd: true))
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    .frame(height: 300)
-                    if !editable {
-                        Text(panel.isRecent
-                             ? "这一页自动收录最近使用的应用，按启动时间排序，不能编辑。想固定顺序就用自定义页。"
-                             : "这一页自动收录全部应用，不能编辑。想自己排就新建一个页面。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                } else {
-                    Text("还没有面板。点「新建页」开始搭一页。")
-                        .foregroundStyle(.secondary)
+            // 末尾落点：拖到这里放到最后一页。
+            ZStack(alignment: .leading) {
+                if editor.panelDropInsertAt == panels.panels.count {
+                    Rectangle().fill(Color.accentColor).frame(width: 2)
                 }
-            } header: {
-                Text("应用")
-            } footer: {
-                Text("左边是全部应用，右边是当前页面。把 app 从左边拖进右边添加，在右边拖动可排序；拖回左边或点 × 移除。双击名字可改名。")
+                Text("末尾")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 36)
+            }
+            .onDrop(of: [.text],
+                    delegate: panelTabDrop(row: panels.panels.count, atEnd: true))
+        }
+        .padding(3)
+        .background { ChipBackdrop(radius: 16, tintScale: 0.4) }
+        .disabled(panels.panels.isEmpty)
+    }
+
+    private var pagesToolbar: some View {
+        HStack(spacing: 8) {
+            Text("共 \(panels.panels.count) 页")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Spacer()
+            if !panels.panels.contains(where: { $0.isRecent }) {
+                Button {
+                    if let id = panels.addRecentPanel() {
+                        editor.select(id)
+                        onPagesChanged()
+                    }
+                } label: {
+                    Label("最近使用页", systemImage: "clock.arrow.circlepath")
+                        .font(.system(size: 10.5))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(panels.panels.count >= PanelStore.maxPages)
+            }
+            if !panels.panels.contains(where: { $0.isFrequent }) {
+                Button {
+                    if let id = panels.addFrequentPanel() {
+                        editor.select(id)
+                        onPagesChanged()
+                    }
+                } label: {
+                    Label("常用页", systemImage: "chart.bar.fill")
+                        .font(.system(size: 10.5))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(panels.panels.count >= PanelStore.maxPages)
+            }
+            Button {
+                if let id = panels.addPanel() {
+                    editor.select(id)
+                    onPagesChanged()
+                }
+            } label: {
+                Label("新建页", systemImage: "plus")
+                    .font(.system(size: 10.5))
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(panels.panels.count >= PanelStore.maxPages)
+
+            if let panel = currentPanel {
+                Rectangle()
+                    .fill(hairline)
+                    .frame(width: 0.5, height: 14)
+                    .padding(.horizontal, 2)
+                if !panel.automatic {
+                    Button("清空") {
+                        panels.clear(panel.id)
+                        onPagesChanged()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                Button("删除", role: .destructive) {
+                    panels.removePanel(id: panel.id)
+                    editor.select(panels.panels.first?.id ?? "")
+                    onPagesChanged()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                // 保护页：始终保底一页，最后一页删不掉。
+                .disabled(panels.panels.count <= 1)
             }
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .navigationTitle("面板")
+    }
+
+    @ViewBuilder
+    private var appsEditor: some View {
+        if let panel = currentPanel {
+            let editable = !panel.automatic
+            let pageApps = catalog.items(for: panel,
+                                         recentIDs: recents.orderedIDs,
+                                         frequentIDs: recents.frequentIDs)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    catalogColumn(panel: panel, editable: editable)
+                    pageColumn(panel: panel, editable: editable, pageApps: pageApps)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if !editable {
+                    captionText(panel.isRecent
+                                ? "这一页自动收录最近使用的应用，按启动时间排序，不能编辑。想固定顺序就用自定义页。"
+                                : panel.isFrequent
+                                ? "这一页按启动次数自动排序，用得多就排在前面，不能编辑。"
+                                : "这一页自动收录全部应用，不能编辑。想自己排就新建一个页面。")
+                }
+            }
+        } else {
+            Text("还没有面板。点「新建页」开始搭一页。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// 左栏：全部应用（可搜索、可拖出；拖回到这里 = 从本页移除）
+    private func catalogColumn(panel: OrbitPanel, editable: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                TextField("搜索应用", text: $editor.query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(Color.primary.opacity(0.05)))
+
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(filteredApps) { app in
+                        let inPage = panels.contains(app.id, in: panel.id)
+                        appListRow(app, marked: inPage,
+                                   onToggle: editable ? {
+                                       if inPage {
+                                           panels.remove(app.id, from: panel.id)
+                                       } else {
+                                           panels.place(app.id, in: panel.id, at: Int.max)
+                                       }
+                                       onPagesChanged()
+                                   } : nil)
+                            .padding(.leading, 8)
+                            .padding(.trailing, 14)
+                            .frame(height: 40)
+                            .contentShape(Rectangle())
+                            .onDrag {
+                                if editable { editor.draggingID = app.id }
+                                return NSItemProvider(object: app.id as NSString)
+                            }
+                    }
+                }
+            }
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(editor.hoverCatalog && editable
+                      ? Color.accentColor.opacity(0.10)
+                      : Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.035))
+        }
+        .onDrop(of: [.text], delegate: catalogDrop(panel: panel, enabled: editable))
+    }
+
+    /// 右栏：本页应用（拖进来、拖动排序、× 或拖回左边移除）。
+    private func pageColumn(panel: OrbitPanel, editable: Bool,
+                            pageApps: [RingItem]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Text(columnTitle(panel: panel, editable: editable))
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(pageApps.count)")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 26)
+
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if panel.isRecent, pageApps.isEmpty {
+                        Text("还没有使用记录。用拨盘（或任意方式）启动应用后，这里会按最近顺序自动收录。")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 8)
+                    }
+                    if panel.isFrequent, pageApps.isEmpty {
+                        Text("还没有启动记录。多启动几次应用后，这里会按启动次数自动排序。")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 8)
+                    }
+                    ForEach(Array(pageApps.enumerated()), id: \.element.id) { idx, app in
+                        ZStack(alignment: .top) {
+                            // 插入指示线：画在「插到第 idx 位之前」的那一行顶上。
+                            if editor.dropInsertAt == idx {
+                                Rectangle().fill(Color.accentColor).frame(height: 2)
+                            }
+                            appListRow(app, marked: false,
+                                       trailing: editable ? "xmark.circle" : nil,
+                                       showsDragHandle: editable,
+                                       onTrailing: {
+                                           panels.remove(app.id, from: panel.id)
+                                           onPagesChanged()
+                                       })
+                            .padding(.leading, 8)
+                            .padding(.trailing, 26)
+                            .frame(height: 40)
+                            .contentShape(Rectangle())
+                            .opacity(editor.draggingID == app.id ? 0.4 : 1)
+                            .onDrag {
+                                if editable { editor.draggingID = app.id }
+                                return NSItemProvider(object: app.id as NSString)
+                            }
+                            .onDrop(of: [.text],
+                                    delegate: rowDrop(row: idx, panel: panel, enabled: editable))
+                        }
+                    }
+                    // 末尾落点：拖到这里加到最后一格。
+                    ZStack(alignment: .top) {
+                        if editor.dropInsertAt == pageApps.count {
+                            Rectangle().fill(Color.accentColor).frame(height: 2)
+                        }
+                        if editable {
+                            Text("拖到这里加到末尾")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.tertiary)
+                                .frame(maxWidth: .infinity, minHeight: 22)
+                        }
+                    }
+                    .onDrop(of: [.text],
+                            delegate: rowDrop(row: pageApps.count, panel: panel,
+                                              enabled: editable, atEnd: true))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.035))
+        }
+    }
+
+    private func columnTitle(panel: OrbitPanel, editable: Bool) -> String {
+        if editable { return "本页应用" }
+        if panel.isRecent { return "本页应用 · 最近使用" }
+        if panel.isFrequent { return "本页应用 · 常用" }
+        return "本页应用 · 自动收录"
     }
 
     @ViewBuilder
@@ -604,31 +896,44 @@ struct SettingsView: View {
         if let icon = app.icon {
             Image(nsImage: icon)
                 .resizable().interpolation(.high)
-                .frame(width: 18, height: 18)
+                .frame(width: 26, height: 26)
         } else {
-            RoundedRectangle(cornerRadius: 4)
+            RoundedRectangle(cornerRadius: 6)
                 .fill(app.color)
-                .frame(width: 18, height: 18)
+                .frame(width: 26, height: 26)
         }
     }
 
-    /// 双栏共用的一行：图标 + 显示名（双击改名）+ 可选尾标（左栏的「已加入」勾 /
-    /// 右栏的 × 移除）。单击不再有动作——添加/移除全走拖放，避免和双击改名抢手势。
+    /// 双栏共用的一行：开关 / 图标 + 显示名（双击改名）+ 可选尾标（右栏的删除与拖动手柄）。
     @ViewBuilder
     private func appListRow(_ app: RingItem, marked: Bool,
                             trailing: String? = nil,
-                            onTrailing: (() -> Void)? = nil) -> some View {
-        HStack(spacing: 8) {
+                            showsDragHandle: Bool = false,
+                            onTrailing: (() -> Void)? = nil,
+                            onToggle: (() -> Void)? = nil) -> some View {
+        HStack(spacing: 9) {
+            if let onToggle {
+                Button(action: onToggle) {
+                    Image(systemName: marked ? "checkmark.circle.fill" : "plus.circle.fill")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .help(marked ? "从本页移除" : "加到本页")
+            }
             appIcon(app)
             if editor.renamingID == app.id {
                 TextField("显示名", text: $editor.renamingText, onCommit: {
                     commitRename(app)
                 })
                 .textFieldStyle(.roundedBorder)
-                .frame(height: 22)
+                .frame(height: 26)
             } else {
                 Text(catalog.displayName(for: app))
-                    .font(.system(size: 12))
+                    .font(.system(size: 13.5))
                     .lineLimit(1)
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) {
@@ -637,17 +942,36 @@ struct SettingsView: View {
                     }
             }
             Spacer(minLength: 4)
-            if marked {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.caption).foregroundStyle(Color.accentColor)
-            }
             if let trailing, let onTrailing {
                 Button(action: onTrailing) {
                     Image(systemName: trailing)
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .help("从本页移除")
             }
+            if showsDragHandle {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+                    .onDrag {
+                        editor.draggingID = app.id
+                        return NSItemProvider(object: app.id as NSString)
+                    }
+                    .help("拖动排序")
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(hairline)
+                .frame(height: 0.5)
+                .padding(.leading, onToggle == nil ? 38 : 60)
         }
     }
 
@@ -703,45 +1027,50 @@ struct SettingsView: View {
     // MARK: 关于
 
     private var aboutPage: some View {
-        Form {
-            Section {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            sectionCard {
                 HStack(spacing: 11) {
                     appBadge(size: 40)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Sidle").font(.headline)
-                        Text("贴边拨盘启动器").font(.subheadline).foregroundStyle(.secondary)
+                        Text("Sidle")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("贴边拨盘启动器")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Text("v\(version)").foregroundStyle(.tertiary)
+                    Text("v\(version)")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
                 }
-                LabeledContent("已收录应用", value: "\(store.appCount)")
-            } header: {
-                Text("Sidle")
+                rowDivider
+                HStack {
+                    settingLabel("已收录应用")
+                    Spacer()
+                    Text("\(store.appCount)")
+                        .font(.system(size: 12, weight: .medium))
+                        .monospacedDigit()
+                }
+                rowDivider
+                actionRow("预览一次", icon: "play.circle") { onPreview() }
+                rowDivider
+                actionRow("重新扫描应用", icon: "arrow.clockwise") { onRescan() }
             }
-
-            Section {
-                Button("预览一次") { onPreview() }
-                Button("重新扫描应用") { onRescan() }
-            } header: {
-                Text("操作")
-            }
+            .frame(maxWidth: 640)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .navigationTitle("关于")
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 20)
     }
 
     private func appBadge(size: CGFloat) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
-                .fill(LinearGradient(colors: [Color(red: 0.24, green: 0.47, blue: 0.98),
-                                              Color(red: 0.36, green: 0.22, blue: 0.86)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-            Image(systemName: "circle.hexagongrid")
-                .font(.system(size: size * 0.48, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.95))
-        }
-        .frame(width: size, height: size)
+        Image(nsImage: NSApp.applicationIconImage)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size, height: size)
     }
 }
 
@@ -986,7 +1315,10 @@ final class SettingsWindowController {
                                 onPagesChanged: { [weak self] in
                                     self?.controller.refreshPage()
                                 })
-        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        let hosting = NSHostingController(rootView: view)
+        // 不让 SwiftUI 内容高度反推窗口尺寸，窗口固定 900×640。
+        hosting.sizingOptions = []
+        let window = NSWindow(contentViewController: hosting)
         window.title = "Sidle 设置"
         window.styleMask = [.titled, .closable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true
@@ -1000,7 +1332,8 @@ final class SettingsWindowController {
         case "dark": window.appearance = NSAppearance(named: .darkAqua)
         default: window.appearance = nil
         }
-        window.setContentSize(NSSize(width: 720, height: 560))
+        window.setContentSize(NSSize(width: 900, height: 640))
+        window.contentMinSize = NSSize(width: 780, height: 620)
         window.center()
         self.window = window
 
@@ -1018,5 +1351,9 @@ final class SettingsWindowController {
 
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        // 开局不把焦点交给首个控件，避免 SwiftUI 顺手把内容滚到中间。
+        DispatchQueue.main.async {
+            window.makeFirstResponder(nil)
+        }
     }
 }

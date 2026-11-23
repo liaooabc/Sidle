@@ -227,6 +227,8 @@ struct RingView: View {
     let onPickPage: (Int) -> Void
     /// 当前页是「最近使用」时，空页提示换成「还没有使用记录」，不给去设置的按钮。
     let isRecentPage: Bool
+    /// 当前页是「常用」时同理。
+    let isFrequentPage: Bool
     /// 空状态下点「去设置添加」用——打开设置面板。
     let onOpenSettings: () -> Void
 
@@ -333,7 +335,7 @@ struct RingView: View {
             let cy: CGFloat = layout.edge == .bottom ? p.y - inset
                             : layout.edge == .top ? p.y + inset : p.y
             VStack(spacing: 8) {
-                if isRecentPage {
+                if isRecentPage || isFrequentPage {
                     Text("还没有使用记录")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(ink.opacity(0.9))

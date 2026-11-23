@@ -252,6 +252,8 @@ final class RingController {
         page.total = panels.panels.count
         page.isRecent = panels.panels.indices.contains(pageIndex)
             && panels.panels[pageIndex].isRecent
+        page.isFrequent = panels.panels.indices.contains(pageIndex)
+            && panels.panels[pageIndex].isFrequent
         page.opacity = 1
         page.shift = 0
         Debug.log("show pages=\(panels.panels.map { $0.name }) index=\(pageIndex) "
@@ -711,6 +713,7 @@ final class RingController {
         page.index = index
         page.total = panels.panels.count
         page.isRecent = panels.panels.indices.contains(index) && panels.panels[index].isRecent
+        page.isFrequent = panels.panels.indices.contains(index) && panels.panels[index].isFrequent
         // 横滑切页：只把位置夹进新一页范围、不归零，避免整列药丸瞬间跳一下。
         // 竖滚到边界续滚翻页：让所有页连成一条有序长带子，落点接着滚动方向。
         //   往下翻（在本页尾）→ 落新页第一个，继续朝下顺序往下；
@@ -738,7 +741,9 @@ final class RingController {
 
     private func pageItemsFor(_ index: Int) -> [RingItem] {
         guard panels.panels.indices.contains(index) else { return [] }
-        return catalog.items(for: panels.panels[index], recentIDs: recents.orderedIDs)
+        return catalog.items(for: panels.panels[index],
+                             recentIDs: recents.orderedIDs,
+                             frequentIDs: recents.frequentIDs)
     }
 
     /// 设置面板里改完页内容后回调：正在展示的那一页如果对不上了就重摆。
@@ -747,6 +752,8 @@ final class RingController {
         page.total = panels.panels.count
         page.isRecent = panels.panels.indices.contains(pageIndex)
             && panels.panels[pageIndex].isRecent
+        page.isFrequent = panels.panels.indices.contains(pageIndex)
+            && panels.panels[pageIndex].isFrequent
         guard panel != nil else { return }
         let items = pageItemsFor(pageIndex)
         guard items.map({ $0.id }) != pageItems.map({ $0.id }) else { return }
@@ -850,6 +857,7 @@ private struct RingRoot: View {
                  onLaunch: onLaunch,
                  onPickPage: onPickPage,
                  isRecentPage: page.isRecent,
+                 isFrequentPage: page.isFrequent,
                  onOpenSettings: onOpenSettings)
     }
 }
