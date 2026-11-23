@@ -1194,6 +1194,97 @@ struct FolderActionMenu: View {
     }
 }
 
+/// 拖 .app 进来后「选加到哪一页」的独立玻璃窗口状态。
+final class AppPagePickerState: ObservableObject {
+    @Published var hovered = -1
+}
+
+/// 拖 .app 进来后的选页窗口：列出所有可编辑 app 页，点一行把 app 加进去。
+/// 外观跟右键菜单同一套玻璃（ChipBackdrop + 胶囊描边），不引入系统文件选择器。
+struct AppPagePicker: View {
+    struct Page: Identifiable {
+        let id: String
+        let name: String
+        let appCount: Int
+    }
+    let pages: [Page]
+    let appName: String
+    let onPick: (String) -> Void
+    let onCancel: () -> Void
+    @ObservedObject var state = AppPagePickerState()
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "app.badge")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Color.primary.opacity(0.7))
+                Text("把「\(appName)」加入哪一页？")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color.primary.opacity(0.92))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+
+            Divider().background(Color.primary.opacity(0.12))
+
+            ForEach(Array(pages.enumerated()), id: \.element.id) { i, page in
+                HStack(spacing: 8) {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(0.7))
+                        .frame(width: 15)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(page.name)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(Color.primary.opacity(0.94))
+                        Text("\(page.appCount) 个 app")
+                            .font(.system(size: 10, weight: .regular))
+                            .foregroundStyle(Color.primary.opacity(0.55))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 38)
+                .background {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(state.hovered == i ? Color.accentColor.opacity(0.38) : Color.clear)
+                }
+                .contentShape(Rectangle())
+                .onHover { entering in
+                    if entering { state.hovered = i }
+                    else if state.hovered == i { state.hovered = -1 }
+                }
+                .onTapGesture { onPick(page.id) }
+            }
+
+            Divider().background(Color.primary.opacity(0.12))
+            Button {
+                onCancel()
+            } label: {
+                Text("取消")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.primary.opacity(0.7))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(width: 210)
+        .padding(6)
+        .background { ChipBackdrop(radius: 14) }
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.12 : 0.10), lineWidth: 0.6)
+        }
+        .shadow(color: .black.opacity(scheme == .dark ? 0.30 : 0.18), radius: 10, y: 4)
+    }
+}
+
 /// 药丸宽度只跟名字有关，量一次就够。滚动时每帧都要算 8 颗，
 /// 每次都走一遍 `NSFont.size(withAttributes:)` 是白扔的 CPU。
 final class ChipWidthCache {

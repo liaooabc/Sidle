@@ -14,6 +14,12 @@ private final class FolderMenuPanel: NativeGlassPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// 拖 .app 进来后的选页窗口。必须继承 NativeGlassPanel，理由同 FolderMenuPanel。
+private final class AppPickerPanel: NativeGlassPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
 /// 拖出源的回调桥。NSHostingView 已遵循 NSDraggingSource 且方法不可覆写，
 /// 所以另外用一个轻量对象当 source，拖出结束时回调宿主清状态。
 private final class DragOutSource: NSObject, NSDraggingSource {
@@ -324,6 +330,12 @@ final class RingController {
     /// 点菜单外面就收起；菜单一关就摘掉监视器。
     private var actionMenuMonitor: Any?
 
+    /// 拖 .app 进来后的选页窗口：跟右键菜单同一套玻璃，点页加入、点外面取消。
+    private var appPicker: NSPanel?
+    private var appPickerMonitor: Any?
+    /// 当前等待选页的 app（bundle id + 显示名）。
+    private var pendingApp: (id: String, name: String)?
+
     /// 上次展开的位置：记页 id + 页内序号。用 id 不用序号——设置里能增删/重排页，
     /// 序号会错位；id 才认得出是哪一页。只存起来，读写靠 UserDefaults。
     private enum LastSpot {
@@ -443,8 +455,9 @@ final class RingController {
         if let panel {
             // 从设置面板点「预览」时，指针本来就是离开面板的，不能让它 0.26s 后收起来。
             // 拖动换边期间也绝不能收——窗口正跟着指针走，任何一帧的滞后都会被误判成「离开了」。
-            // 右键菜单开着时指针在菜单上（不在拨盘矩形里），也不能收。
+            // 右键菜单 / app 选页窗口开着时指针在弹窗上（不在拨盘矩形里），也不能收。
             if isPanning || isDraggingOut || previewUntil != nil || actionMenu != nil
+                || appPicker != nil
                 || panel.frame.insetBy(dx: -24, dy: -24).contains(point) {
                 cancelHide()
             } else {
@@ -1210,6 +1223,110 @@ final class RingController {
         }
     }
 
+    // MARK: 拖 .app 进来 → 选页加入
+
+    /// 从拖进来的 .app 里解析出可加入的 app（bundle id + 显示名），跳过自身/无效的。
+    private func appInfo(from urls: [URL]) -> [(id: String, name: String)] {
+        let selfPath = Bundle.main.bundleURL.standardizedFileURL.path
+        var result: [(id: String, name: String)] = []
+        for url in urls {
+            let path = url.standardizedFileURL.path
+            guard path != selfPath, let bundle = Bundle(url: url) else { continue }
+            let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? url.deletingPathExtension().lastPathComponent
+            let id = bundle.bundleIdentifier ?? path
+            result.append((id, name))
+        }
+        return result
+    }
+
+    /// 弹「加入哪一页」窗口。位置贴着鼠标落点，跟右键菜单同一套定位逻辑。
+    private func offerAppPages(_ urls: [URL], at viewPoint: CGPoint) {
+        let apps = appInfo(from: urls)
+        guard !apps.isEmpty, let host = panel else { return }
+        // 可编辑的 app 页：appIDs != nil（自动页为 nil，文件页/文件夹页也排除）。
+        let pages = panels.panels.filter { $0.appIDs != nil }.map {
+            AppPagePicker.Page(id: $0.id, name: $0.name, appCount: $0.appCount)
+        }
+        guard !pages.isEmpty else { return }
+
+        dismissAppPicker(rescheduleHide: false)
+        cancelHide()
+
+        // 多 app 只取第一个显示名做标题；加入时全部一起加。
+        pendingApp = apps.first
+        let anchor = NSPoint(x: host.frame.minX + viewPoint.x,
+                             y: host.frame.maxY - viewPoint.y)
+        let visible = host.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? host.frame
+        // 高度随页数增长：头部 32 + 分隔 1 + 每页 38 + 分隔 1 + 取消 26 + padding 12。
+        let height = CGFloat(32 + 1 + pages.count * 38 + 1 + 26 + 12)
+        let size = CGSize(width: 222, height: height)
+        var x = anchor.x + 8
+        if x + size.width > visible.maxX - 8 { x = anchor.x - 8 - size.width }
+        x = min(max(x, visible.minX + 8), visible.maxX - size.width - 8)
+        let y = min(max(anchor.y - size.height / 2, visible.minY + 8),
+                    visible.maxY - size.height - 8)
+
+        let picker = AppPickerPanel(contentRect: NSRect(origin: NSPoint(x: x, y: y), size: size),
+                                    styleMask: [.borderless, .nonactivatingPanel],
+                                    backing: .buffered, defer: false)
+        picker.isOpaque = false
+        picker.backgroundColor = .clear
+        picker.hasShadow = false
+        picker.level = .popUpMenu
+        picker.ignoresMouseEvents = false
+        picker.hidesOnDeactivate = false
+        picker.becomesKeyOnlyIfNeeded = true
+        picker.animationBehavior = .none
+        picker.isMovable = false
+        picker.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+
+        let view = AppPagePicker(pages: pages, appName: apps.first?.name ?? "app",
+                                 onPick: { [weak self] pageID in
+                                     guard let self else { return }
+                                     let ids = apps.map { $0.id }
+                                     for id in ids { self.panels.place(id, in: pageID, at: Int.max) }
+                                     self.dismissAppPicker()
+                                     self.refreshPage()
+                                     self.playDropSound()
+                                     // 若加进的不是当前页，切过去让用户看到结果。
+                                     if let at = self.panels.panels.firstIndex(where: { $0.id == pageID }),
+                                        at != self.pageIndex {
+                                         self.pageIndex = at
+                                         self.refreshPage()
+                                     }
+                                 },
+                                 onCancel: { [weak self] in self?.dismissAppPicker() })
+        picker.contentView = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        picker.orderFrontRegardless()
+        appPicker = picker
+
+        // 下一帧装监视器，免得这次拖放的点立刻被判成「点外面」。
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.appPicker === picker else { return }
+            self.appPickerMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+                [weak self] _ in
+                guard let self, let open = self.appPicker else { return }
+                if !open.frame.contains(NSEvent.mouseLocation) { self.dismissAppPicker() }
+            }
+        }
+    }
+
+    /// 关掉选页窗口并恢复拨盘收起计时。
+    private func dismissAppPicker(rescheduleHide: Bool = true) {
+        if let monitor = appPickerMonitor {
+            NSEvent.removeMonitor(monitor)
+            appPickerMonitor = nil
+        }
+        appPicker = nil
+        pendingApp = nil
+        if rescheduleHide {
+            cancelHide()
+            scheduleHide()
+        }
+    }
+
     /// 关掉右键菜单并恢复拨盘正常的收起计时。hide() 里传 false，免得收起过程又排一次。
     private func dismissActionMenu(rescheduleHide: Bool = true) {
         if let monitor = actionMenuMonitor {
@@ -1297,6 +1414,16 @@ final class RingController {
         guard panels.panels.indices.contains(pageIndex) else { return }
         // 落地后一定退出「提示卡落点」状态，让内容药丸恢复显示。
         page.dropHovering = false
+        // .app 是 bundle（目录），要最先摘出来，否则会被当成普通文件夹收录。
+        // 拖进来不直接加：弹一个跟文件窗口同款的独立窗口列出所有可编辑 app 页，让用户选。
+        let apps = urls.filter { $0.pathExtension.lowercased() == "app" }
+        if !apps.isEmpty {
+            offerAppPages(apps, at: viewPoint)
+            // 同一批里若还混着别的文件/文件夹，也照旧处理。
+            let rest = urls.filter { $0.pathExtension.lowercased() != "app" }
+            if rest.isEmpty { return }
+            return dropFiles(rest, at: viewPoint, move: move)
+        }
         let current = panels.panels[pageIndex]
         let folders = urls.filter { urlIsDirectory($0) }
         let files = urls.filter { !urlIsDirectory($0) }
