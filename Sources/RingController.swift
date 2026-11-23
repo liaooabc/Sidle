@@ -70,6 +70,9 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     /// 拖放进入/离开时通知控制器冻结自动收起、给视觉反馈。
     var onDragEnter: (() -> Void)?
     var onDragExit: (() -> Void)?
+    /// 拖进窗口时把 draggingPasteboard 里的真实 URL 分类结果告诉控制器（true = 纯 .app）。
+    /// 这是判定「拖的是 app」最可靠的数据源：poll() 里读 .drag 剪贴板常在那帧读不到。
+    var onDragClassify: ((Bool) -> Void)?
     /// 按住某颗药丸拖出去：命中则给出要拖出的文件 / 文件夹 URL，没命中返回 nil。
     /// 只有真实存在的文件或文件夹药丸能拖出，app / 虚拟入口一律不响应。
     var dragOutURLAt: ((CGPoint) -> URL?)?
@@ -257,18 +260,27 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     }
 
     override func draggingEntered(_ draggingInfo: NSDraggingInfo) -> NSDragOperation {
-        let accept = !draggedURLs(from: draggingInfo).isEmpty
+        let urls = draggedURLs(from: draggingInfo)
+        let accept = !urls.isEmpty
         if accept, !dragHighlight {
             dragHighlight = true
             onDragEnter?()
         }
-        if accept { onDropHover?(viewPoint(of: draggingInfo)) }
+        if accept {
+            // 用可靠的 draggingPasteboard 判定纯 app，纠正 poll() 里可能读空的误判。
+            onDragClassify?(urls.allSatisfy { $0.pathExtension.lowercased() == "app" })
+            onDropHover?(viewPoint(of: draggingInfo))
+        }
         return accept ? .copy : []
     }
 
     override func draggingUpdated(_ draggingInfo: NSDraggingInfo) -> NSDragOperation {
-        let accept = !draggedURLs(from: draggingInfo).isEmpty
-        if accept { onDropHover?(viewPoint(of: draggingInfo)) }
+        let urls = draggedURLs(from: draggingInfo)
+        let accept = !urls.isEmpty
+        if accept {
+            onDragClassify?(urls.allSatisfy { $0.pathExtension.lowercased() == "app" })
+            onDropHover?(viewPoint(of: draggingInfo))
+        }
         return accept ? .copy : []
     }
 
@@ -543,24 +555,50 @@ final class RingController {
         let hasFiles = pb.types?.contains(.fileURL) ?? false
         let active = moved && rewritten && hasFiles
 
+        // .drag 剪贴板在拖拽翻转那一帧常还没写入 URL，会把 app 误判成普通文件。
+        // 拖拽期间每帧重判一次，一旦读到就纠正盘面（draggingEntered 那边还有可靠兜底）。
+        if active {
+            let urls = (pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]) ?? []
+            let appOnly = !urls.isEmpty && urls.allSatisfy {
+                $0.pathExtension.lowercased() == "app"
+            }
+            if appOnly != draggingAppOnly {
+                draggingAppOnly = appOnly
+                if appOnly {
+                    revealFolderOnShow = false
+                    hideDropGuide()
+                    page.dropHovering = false
+                    if panel != nil, !appPageDropMode { enterAppPageDropMode() }
+                } else if appPageDropMode {
+                    exitAppPageDropMode()
+                }
+            }
+        }
+
         guard active != fileDragActive else { return }
         fileDragActive = active
         if active {
-            // 纯 app 拖拽要从头跟普通文件分开：面板不切到文件收藏页，
-            // 而是摆出「各可编辑 app 页」的药丸，拖到哪页就加进哪页。混合拖拽仍按文件走。
-            let urls = (pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]) ?? []
-            draggingAppOnly = !urls.isEmpty && urls.allSatisfy {
-                $0.pathExtension.lowercased() == "app"
-            }
-            if draggingAppOnly {
-                enterAppPageDropMode()   // 面板已展开时才切；没展开留给 show() 处理
-            }
-            showDropGuide()
+            if !draggingAppOnly { showDropGuide() }
         } else {
             draggingAppOnly = false
             hideDropGuide()
             if appPageDropMode { exitAppPageDropMode() }
         }
+    }
+
+    /// 拖进面板窗口时，用 draggingInfo 的可靠 URL 二次判定 app，纠正 poll() 的误判。
+    /// poll() 读 .drag 剪贴板那帧常读不到 URL，会把 app 当文件、先切到文件页；
+    /// 真正拖进来后这里一旦发现全是 .app，就立刻把盘面换成「各页药丸」落点。
+    private func applyDragClassification(_ appOnly: Bool) {
+        guard appOnly, panel != nil else { return }
+        if !draggingAppOnly {
+            draggingAppOnly = true
+            revealFolderOnShow = false
+        }
+        page.dropHovering = false
+        // 面板已展开但被 poll 误切到别页/普通盘面：强制换成页药丸。
+        // enterAppPageDropMode 内部有 !appPageDropMode 守卫，重复调用安全。
+        if !appPageDropMode { enterAppPageDropMode() }
     }
 
     /// 拖 .app 时把盘面临时换成「可编辑 app 页」的一排药丸。
@@ -836,6 +874,11 @@ final class RingController {
         hosting.onDragEnter = { [weak self] in
             guard let self else { return }
             self.cancelHide()                  // 拖着东西进来别让面板收掉
+        }
+        // 拖进面板窗口时用可靠的 draggingPasteboard 二次判定 app：
+        // poll() 里读 .drag 剪贴板常在那帧读不到 URL，会把 app 误判成普通文件并切到文件页。
+        hosting.onDragClassify = { [weak self] appOnly in
+            self?.applyDragClassification(appOnly)
         }
         hosting.onDragExit = { [weak self] in
             self?.armHideAfterDragLeave()
@@ -1358,7 +1401,25 @@ final class RingController {
         playDropSound()
     }
 
+    /// 兜底：没进落点模式时把 app 静默加进第一个可编辑页，不弹任何窗口。
+    private func addAppsQuietly(_ urls: [URL], at viewPoint: CGPoint) {
+        let appInfos = appInfo(from: urls)
+        guard !appInfos.isEmpty else { return }
+        var target = panels.panels.first(where: { $0.appIDs != nil })
+        if target == nil, let id = panels.addPanel(named: "应用") {
+            target = panels.panels.first(where: { $0.id == id })
+        }
+        guard let target else { return }
+        for info in appInfos { panels.place(info.id, in: target.id, at: Int.max) }
+        if let at = panels.panels.firstIndex(where: { $0.id == target.id }) {
+            pageIndex = at
+            refreshPage()
+        }
+        playDropSound()
+    }
+
     /// 弹「加入哪一页」窗口。位置贴着鼠标落点，跟右键菜单同一套定位逻辑。
+    /// 现在仅保留作历史兜底，正常流程不再调用（弹窗曾导致面板卡住）。
     private func offerAppPages(_ urls: [URL], at viewPoint: CGPoint) {
         let apps = appInfo(from: urls)
         guard !apps.isEmpty, let host = panel else { return }
@@ -1549,8 +1610,9 @@ final class RingController {
             if appPageDropMode {
                 addAppsToDroppedPage(apps, at: viewPoint)
             } else {
-                // 兜底：没进落点模式（如纯拖拽没经过 hot zone）仍弹选页窗口。
-                offerAppPages(apps, at: viewPoint)
+                // 兜底：拖拽太快没经过 draggingEntered 的可靠判定时，也绝不弹选页窗
+                // （那个窗口卡住过）。静默把 app 加进第一个可编辑页，保证不丢、不卡。
+                addAppsQuietly(apps, at: viewPoint)
             }
             // 同一批里若还混着别的文件/文件夹，也照旧处理。
             let rest = urls.filter { $0.pathExtension.lowercased() != "app" }
