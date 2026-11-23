@@ -1,6 +1,13 @@
 import AppKit
 import SwiftUI
 
+/// 拖动换边时的视图状态：由控制器写入，视图据此把整盘内容换成单个提示药丸。
+final class DragState: ObservableObject {
+    @Published var dragging = false
+    /// 当前页名，拖动时显示在提示药丸上。
+    @Published var pageName = ""
+}
+
 /// 拨盘状态：`cur` 是指针当前对准的项（浮点，便于平滑滚动）。
 ///
 /// 输入只改 `target`，`cur` 由外部帧定时器每帧推进一次：触控板一次甩动后
@@ -314,6 +321,8 @@ private struct DialBackdrop: View, Equatable {
 struct RingView: View {
     /// 玻璃背景开关，由设置面板的「通用」页写入。
     @ObservedObject var dialAppearance: DialAppearance
+    /// 拖动换边状态：dragging 时把整盘内容换成单个页面提示药丸。
+    @ObservedObject var drag: DragState
     let items: [RingItem]
     /// 用户自定义的拨盘显示名（bundle id → 短名）。只影响拨盘，不动 app 真名。
     let customNames: [String: String]
@@ -371,17 +380,48 @@ struct RingView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            // 盘的内容单独一层：切页时整层淡出/位移，页点留在原地不动
-            // （它是位置指示，跟着一起滑走会看着像也换页了）。
-            content
-                .opacity(contentOpacity)
-                .offset(shiftSize)
-            pageDots
+            if drag.dragging {
+                // 拖动换边：刻度、药丸、滚动条、页点全部隐藏，只留一个页面提示药丸
+                // 钉在窗口中心，跟着整块窗口一起被拖走。松手落位后切回正常盘面。
+                dragHint
+            } else {
+                // 盘的内容单独一层：切页时整层淡出/位移，页点留在原地不动
+                // （它是位置指示，跟着一起滑走会看着像也换页了）。
+                content
+                    .opacity(contentOpacity)
+                    .offset(shiftSize)
+                pageDots
+            }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
         .opacity(appeared ? 1 : 0)
         .scaleEffect(appeared ? 1 : 0.94, anchor: .center)
         .animation(.easeOut(duration: 0.16), value: appeared)
+    }
+
+    /// 拖动换边时显示的页面提示药丸：跟普通药丸同一套玻璃底，居中标出当前页名。
+    private var dragHint: some View {
+        let name = drag.pageName.isEmpty ? "页面" : drag.pageName
+        return HStack(spacing: 9) {
+            Image(systemName: "square.grid.2x2")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(ink.opacity(0.85))
+            Text(name)
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(ink)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background { ChipBackdrop(radius: metrics.chipRadius) }
+        .overlay {
+            RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
+                .strokeBorder(ink.opacity(scheme == .dark ? 0.16 : 0.12), lineWidth: 0.8)
+        }
+        .shadow(color: .black.opacity(scheme == .dark ? 0.26 : 0.14), radius: 12, y: 4)
+        .position(x: layout.size.width / 2, y: layout.size.height / 2)
+        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+        .animation(.easeOut(duration: 0.13), value: drag.dragging)
     }
 
     private var content: some View {
@@ -739,14 +779,17 @@ struct RingView: View {
         let w = chipWidth(for: shownName)
         let h = metrics.chipHeight
 
-        // 药丸不旋转（视频里全是水平的），只是把贴弧的那条边对准弧线。
+        // 贴左/右边时药丸水平、整颗沿法线往屏幕内挪半个身位；
+        // 贴上/下边时弧点是沿水平方向以 chipPitch 排开的，药丸必须转 90° 竖起来，
+        // 否则 178pt 的横宽按 46pt 间距排会严重重叠。旋转后中心正好落在弧点。
         let pos: CGPoint
         switch layout.edge {
         case .left: pos = CGPoint(x: p.x + w / 2, y: p.y)
         case .right: pos = CGPoint(x: p.x - w / 2, y: p.y)
-        case .bottom: pos = CGPoint(x: p.x, y: p.y - h / 2)
-        case .top: pos = CGPoint(x: p.x, y: p.y + h / 2)
+        case .bottom, .top: pos = p
         }
+        let chipRotation: Angle = layout.edge == .top ? .degrees(90)
+                                : layout.edge == .bottom ? .degrees(-90) : .zero
 
         return ZStack {
             // 药丸这一段的隐形底衬（见 hitBand 注释）：比药丸略大，
@@ -788,6 +831,7 @@ struct RingView: View {
             .scaleEffect(isSelected ? 1.02 : 0.98)
             .opacity(vis)
         }
+        .rotationEffect(chipRotation)
         .position(pos)
         .zIndex(Double(100 - abs(rel) / max(metrics.chipSpan, 0.001) * 100))
     }

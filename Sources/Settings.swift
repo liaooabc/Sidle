@@ -6,6 +6,11 @@ import UniformTypeIdentifiers
 
 // MARK: - 偏好
 
+extension Notification.Name {
+    /// 拨盘被拖到新屏幕边时发出，object 是新的 Anchor。设置面板据此同步吸附点显示。
+    static let sidleAnchorChanged = Notification.Name("sidle.anchorChanged")
+}
+
 enum PrefKey {
     static let anchor = "orbit.anchor"
     static let size = "orbit.size"
@@ -77,9 +82,19 @@ final class SettingsStore: ObservableObject {
 
     private weak var controller: RingController?
     private var ready = false
+    private var observer: NSObjectProtocol?
 
     func bind(_ controller: RingController) {
         self.controller = controller
+        // 拖动换边后同步吸附点显示（只收一次，bind 可能被多次调用）。
+        if observer == nil {
+            observer = NotificationCenter.default.addObserver(
+                forName: .sidleAnchorChanged, object: nil, queue: .main
+            ) { [weak self] note in
+                guard let self, let newAnchor = note.object as? Anchor else { return }
+                self.anchor = newAnchor   // didSet → push：同值回写，controller 侧无副作用
+            }
+        }
         ready = false
         anchor = controller.anchor
         sizeName = controller.metrics.presetName

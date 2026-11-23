@@ -11,12 +11,21 @@ final class RingPanel: NativeGlassPanel {
 final class RingHostingView<Content: View>: NSHostingView<Content> {
     var onScroll: ((NSEvent) -> Void)?
     var onDrag: ((CGFloat) -> Void)?
+    /// 按住药丸拖到屏幕边换位的三段回调（屏幕坐标，AppKit y 向上）。
+    /// 拿起 → 跟随 → 落下。超过阈值才算拿起来，短按仍是点击启动 app。
+    var onPanBegin: ((NSPoint) -> Void)?
+    var onPanMove: ((NSPoint) -> Void)?
+    var onPanEnd: ((NSPoint) -> Void)?
 
     override var acceptsFirstResponder: Bool { true }
 
     /// SwiftUI 判空时的兜底命中区域（视图坐标，y 向下）。
     /// 只覆盖刻度带那一段弧；弧线以外的透明区仍然返回 nil，点击穿到桌面。
     var fallbackHitTest: ((CGPoint) -> Bool)?
+
+    /// 页面按钮（页码圆点条）在视图坐标（y 向下）里的命中矩形。
+    /// 只有 mouseDown 落在它上面才记录拖动起点；nil 表示当前没有页面按钮（单页），不许拖动换边。
+    var panGripRect: CGRect?
 
     /// 兜住「空白处收不到事件」的坑。
     ///
@@ -41,21 +50,53 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     }
 
     private var lastPoint: NSPoint?
+    /// 按住的屏幕起点，用来判断「这是要拖动换边，还是只是滚动 / 点击」。
+    private var panStart: NSPoint?
+    /// 已经进入拖动换边模式：这次松手不能当成点击启动 app。
+    private(set) var panning = false
+    /// 位移超过这个距离（pt）才算「拖动换边」，短距离仍按滚动 / 点击处理。
+    private let panThreshold: CGFloat = 18
 
     override func mouseDown(with event: NSEvent) {
         lastPoint = event.locationInWindow
+        // 只有按在「页面按钮」（页码圆点条）上才记录拖动起点；别处按下照旧是滚动 / 点击，
+        // 不会触发换边。locationInWindow 是窗口坐标，转成视图坐标（y 向下）再判命中。
+        let local = convert(event.locationInWindow, from: nil)
+        let viewPoint = CGPoint(x: local.x, y: isFlipped ? local.y : bounds.height - local.y)
+        panStart = (panGripRect?.contains(viewPoint) == true) ? NSEvent.mouseLocation : nil
+        panning = false
         super.mouseDown(with: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
+        // 拖动换边优先：位移过了阈值就进入拿起模式，之后跟随指针、不再滚 app。
+        if let start = panStart {
+            let now = NSEvent.mouseLocation
+            let moved = hypot(now.x - start.x, now.y - start.y)
+            if !panning, moved >= panThreshold {
+                panning = true
+                onPanBegin?(start)
+            }
+            if panning {
+                onPanMove?(now)
+                return
+            }
+        }
         guard let last = lastPoint else { return }
         onDrag?(event.locationInWindow.y - last.y)
         lastPoint = event.locationInWindow
     }
 
     override func mouseUp(with event: NSEvent) {
+        let wasPanning = panning
+        if panning {
+            onPanEnd?(NSEvent.mouseLocation)
+        }
+        panStart = nil
+        panning = false
         lastPoint = nil
-        super.mouseUp(with: event)
+        // 拖动过就不把 mouseUp 交给 SwiftUI，否则松手会误触发药丸的点击启动。
+        if !wasPanning { super.mouseUp(with: event) }
     }
 }
 
@@ -116,6 +157,16 @@ final class RingController {
     var soundVolume: Float = 0.5
     /// 拨盘外观（玻璃背景开关）。ObservableObject：设置面板直接改它，拨盘即时重绘。
     let dialAppearance = DialAppearance()
+    /// 拖动换边的视图状态，跟 RingView 共享同一个实例。
+    private let drag = DragState()
+    /// 拖动拿起那一刻的窗口原点与鼠标屏幕点，用来把窗口跟着指针挪。
+    private var panOrigin: NSPoint = .zero
+    private var panMouseStart: NSPoint = .zero
+    /// 是否正在拖动换边：poll 据此冻结自动收起。
+    private var isPanning = false
+    /// 一次拖动结束后，紧接着的那次 mouseUp 会被 SwiftUI 误判成点击启动；
+    /// 用时间戳压住一小段窗口内的 launch。
+    private var suppressLaunchUntil = Date.distantPast
     /// 系统音效，复用一个实例；播前 stop 才能连续触发。
     private lazy var tickSound: NSSound? = {
         NSSound(contentsOfFile: "/System/Library/Sounds/Pop.aiff", byReference: true)
@@ -168,7 +219,8 @@ final class RingController {
 
         if let panel {
             // 从设置面板点「预览」时，指针本来就是离开面板的，不能让它 0.26s 后收起来。
-            if previewUntil != nil || panel.frame.insetBy(dx: -24, dy: -24).contains(point) {
+            // 拖动换边期间也绝不能收——窗口正跟着指针走，任何一帧的滞后都会被误判成「离开了」。
+            if isPanning || previewUntil != nil || panel.frame.insetBy(dx: -24, dy: -24).contains(point) {
                 cancelHide()
             } else {
                 scheduleHide()
@@ -259,14 +311,20 @@ final class RingController {
         Debug.log("show pages=\(panels.panels.map { $0.name }) index=\(pageIndex) "
                   + "items=\(pageItems.count) first=\(pageItems.first?.name ?? "-")")
 
+        drag.dragging = false
         let hosting = RingHostingView(rootView: RingRoot(wheel: wheel,
                                                          page: page,
                                                          catalog: catalog,
                                                          dialAppearance: dialAppearance,
+                                                         drag: drag,
                                                          metrics: metrics,
                                                          layout: layout,
                                                          onLaunch: { [weak self] item in
-                                                             self?.launch(item)
+                                                             guard let self else { return }
+                                                             // 刚拖动换边落下时的那次误触发点击要吞掉，
+                                                             // 但正常的药丸点击照常启动。
+                                                             guard Date() > self.suppressLaunchUntil else { return }
+                                                             self.launch(item)
                                                          },
                                                          onPickPage: { [weak self] index in
                                                              self?.pickPage(index)
@@ -274,6 +332,10 @@ final class RingController {
                                                          onOpenSettings: { [weak self] in
                                                              self?.onOpenSettings?()
                                                          }))
+        // 只有按在「页面按钮」（页码圆点条）上才允许拖动换边；别处按下照旧是滚动/点击。
+        // 命中矩形按版面几何算，跟 RingView.dotsAnchor 一一对应（见 pageGripRect）。
+        hosting.panGripRect = Self.pageGripRect(layout: layout, metrics: metrics,
+                                                pageCount: panels.panels.count)
         // 兜底命中区对齐「整片面板背景」：半径从「刻度内侧」一直铺到「药丸末端」
         // （和 RingView.panelBackdrop 同范围），角度在可见扇区内。
         // 小夭要的是「刻度条往屏幕内到 app 那一整片都能滚」，不能只有药丸那一条
@@ -300,6 +362,27 @@ final class RingController {
             guard let self else { return }
             self.wheel.nudge(-delta / self.metrics.chipPitch, precise: true)
             self.markAppScroll()
+        }
+        // 按住药丸拖动换边：拿起 → 窗口跟指针走 → 松手吸附到最近的边。
+        hosting.onPanBegin = { [weak self] mouse in
+            guard let self, let panel = self.panel else { return }
+            self.panOrigin = panel.frame.origin
+            self.panMouseStart = mouse
+            self.isPanning = true
+            self.cancelHide()                 // 拖到一半别被自动收起
+            self.drag.pageName = self.currentPageName()
+            withAnimation(.easeOut(duration: 0.12)) { self.drag.dragging = true }
+            Debug.log("pan begin mouse=\(mouse)")
+        }
+        hosting.onPanMove = { [weak self] mouse in
+            guard let self, let panel = self.panel else { return }
+            var f = panel.frame
+            f.origin = NSPoint(x: self.panOrigin.x + (mouse.x - self.panMouseStart.x),
+                               y: self.panOrigin.y + (mouse.y - self.panMouseStart.y))
+            panel.setFrame(f, display: true)
+        }
+        hosting.onPanEnd = { [weak self] mouse in
+            self?.finishPan(at: mouse)
         }
 
         let panel = RingPanel(contentRect: frame,
@@ -370,6 +453,89 @@ final class RingController {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
                 self?.pickPage(value)
             }
+        }
+    }
+
+    // MARK: 拖动换边
+
+    /// 页面按钮（页码圆点条）的命中矩形，视图坐标 y 向下。几何必须与 RingView.dotsAnchor
+    /// 一致：贴左右时圆心在 `inset` 那条窄缝、沿边居中；贴上下时同理但横排。
+    /// 外扩 6pt 容错，鼠标不必压得分毫不差。单页时页码条不显示 → 返回 nil → 不许拖动。
+    private static func pageGripRect(layout: BandLayout, metrics: RingMetrics,
+                                     pageCount: Int) -> CGRect? {
+        guard pageCount > 1 else { return nil }
+        let inset = metrics.cardInset + 8
+        let vertical = layout.edge == .left || layout.edge == .right
+        // 圆心照抄 RingView.dotsAnchor。
+        let cx: CGFloat
+        let cy: CGFloat
+        switch layout.edge {
+        case .left:   cx = inset;                    cy = layout.size.height / 2
+        case .right:  cx = layout.size.width - inset; cy = layout.size.height / 2
+        case .bottom: cx = layout.size.width / 2;    cy = layout.size.height - inset
+        case .top:    cx = layout.size.width / 2;    cy = inset
+        }
+        // 尺寸照抄 RingView.pageDots：每颗圆点 10×15，>5 页换成 n/N 文字
+        // （竖排 22×34、横排 34×22）。再各边加 pageDots 的 padding。
+        let w: CGFloat
+        let h: CGFloat
+        if pageCount <= 5 {
+            w = vertical ? 10 + 12 : CGFloat(pageCount) * 10 + 8
+            h = vertical ? CGFloat(pageCount) * 15 + 8 : 15 + 12
+        } else {
+            w = vertical ? 22 + 12 : 34 + 8
+            h = vertical ? 34 + 8 : 22 + 12
+        }
+        let pad: CGFloat = 6
+        return CGRect(x: cx - w / 2 - pad, y: cy - h / 2 - pad,
+                      width: w + pad * 2, height: h + pad * 2)
+    }
+
+    /// 当前页的显示名，拖动提示药丸上用。
+    private func currentPageName() -> String {
+        guard panels.panels.indices.contains(pageIndex) else { return "页面" }
+        return panels.panels[pageIndex].name
+    }
+
+    /// 松手落位：按指针离哪条屏幕边最近，算出新的吸附点，写回偏好并原地重摆。
+    /// 用最近的边 + 沿边位置（三档）拼出 Anchor，跟设置里的点选一一对应。
+    private func finishPan(at mouse: NSPoint) {
+        defer {
+            // 落下后短暂压住点击：这次 mouseUp 的残影不该启动任何 app。
+            suppressLaunchUntil = Date().addingTimeInterval(0.25)
+        }
+        isPanning = false
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
+        guard let screen else {
+            drag.dragging = false
+            return
+        }
+        let f = screen.frame
+        // 只吸附左右两条边（上下不做）：按鼠标在屏幕左半 / 右半决定贴哪边。
+        // 沿边仍分三档：下 1/3、中 1/3、上 1/3。
+        let goLeft = mouse.x < f.midX
+        let frac = (mouse.y - f.minY) / f.height
+        let newAnchor: Anchor = goLeft
+            ? (frac < 1/3 ? .leftBottom : frac > 2/3 ? .leftTop : .leftCenter)
+            : (frac < 1/3 ? .rightBottom : frac > 2/3 ? .rightTop : .rightCenter)
+
+        Debug.log("pan end mouse=\(mouse) → \(newAnchor.rawValue) (was \(anchor.rawValue))")
+        drag.dragging = false
+
+        let changed = newAnchor != anchor
+        anchor = newAnchor
+        if changed {
+            // 写回偏好 + 通知设置面板同步吸附点显示（下次启动也认新位置）。
+            UserDefaults.standard.set(newAnchor.rawValue, forKey: PrefKey.anchor)
+            NotificationCenter.default.post(name: .sidleAnchorChanged, object: newAnchor)
+        }
+        armed = false                      // 指针还在新边上，别立刻又触发一次展开抖动
+        // 无论换没换边都收起重摆：窗口被拖到了指针处，必须归位到吸附点。
+        hide()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+            guard let self else { return }
+            // 用松手时那块屏幕重摆，多屏时也不会跑回主屏。
+            self.show(on: screen)
         }
     }
 
@@ -856,6 +1022,8 @@ private struct RingRoot: View {
     @ObservedObject var catalog: AppCatalog
     /// 观察玻璃背景开关：设置面板里关掉，拨盘立刻变透明。
     @ObservedObject var dialAppearance: DialAppearance
+    /// 观察拖动换边状态：拖动时整盘内容换成单个页面提示药丸。
+    @ObservedObject var drag: DragState
     let metrics: RingMetrics
     let layout: BandLayout
     let onLaunch: (RingItem) -> Void
@@ -864,6 +1032,7 @@ private struct RingRoot: View {
 
     var body: some View {
         RingView(dialAppearance: dialAppearance,
+                 drag: drag,
                  items: page.items,
                  customNames: catalog.customNames,
                  metrics: metrics,
