@@ -276,12 +276,28 @@ struct BandLayout: Equatable {
 // MARK: - 应用目录
 
 struct RingItem: Identifiable, Equatable {
+    /// 这一类条目是什么。默认 app，保证所有老代码构造点无需改动。
+    enum Kind: Equatable {
+        case app
+        /// 文件夹页里的文件：点击用系统默认程序打开。
+        case file
+        /// 文件夹页里的子文件夹：点击进入下一级（不新开访达窗口）。
+        case folder
+        /// 文件夹页里「返回上级」的虚拟项，只在子目录里出现。
+        case goUp
+    }
+
     let id: String
     let name: String
     let url: URL
     let hue: Double
-    /// 真实 app 图标。取不到时退回「彩色圆底 + 首字母」。
+    /// 真实 app / 文件图标。取不到时退回「彩色圆底 + 首字母」。
     let icon: NSImage?
+    /// 条目种类。默认 app——app 目录构造时不传即可。
+    var kind: Kind = .app
+    /// 属于哪个文件夹页（用页 id 认，click 时据此定位当前浏览目录）。
+    /// app 条目为 nil。
+    var folderPageID: String? = nil
 
     /// 图标是 NSImage，不能直接参与比较；列表本身只按 id 认身份。
     static func == (lhs: RingItem, rhs: RingItem) -> Bool { lhs.id == rhs.id }

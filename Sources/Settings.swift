@@ -204,6 +204,21 @@ struct SettingsView: View {
     /// 本机裸 swiftc 下 @Environment 可用（NativeGlass / RingView 已在用），只有 @State 不行。
     @Environment(\.colorScheme) private var colorScheme
 
+    /// 在设置里用文件夹选择器新建一页（等于是「从 Finder 拖进来」的替代入口）。
+    private func addFolderPage() {
+        let open = NSOpenPanel()
+        open.canChooseFiles = false
+        open.canChooseDirectories = true
+        open.allowsMultipleSelection = false
+        open.prompt = "选择文件夹"
+        open.message = "选一个文件夹，把里面的文件变成拨盘上的药丸"
+        guard open.runModal() == .OK, let url = open.url else { return }
+        if let id = panels.addFolderPanel(path: url.standardizedFileURL.path) {
+            editor.select(id)
+            onPagesChanged()
+        }
+    }
+
     /// Qark 式面板：顶部居中玻璃胶囊 + 居中大标题 + 内容区。
     /// 卡片底：深色比窗口底稍亮，像一块浮起来的板。
     private var cardFill: Color {
@@ -691,6 +706,13 @@ struct SettingsView: View {
                 .controlSize(.small)
                 .disabled(panels.panels.count >= PanelStore.maxPages)
             }
+            Button { addFolderPage() } label: {
+                Label("文件夹页", systemImage: "folder.badge.plus")
+                    .font(.system(size: 10.5))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(panels.panels.count >= PanelStore.maxPages)
             Button {
                 if let id = panels.addPanel() {
                     editor.select(id)
@@ -709,7 +731,7 @@ struct SettingsView: View {
                     .fill(hairline)
                     .frame(width: 0.5, height: 14)
                     .padding(.horizontal, 2)
-                if !panel.automatic {
+                if !panel.automatic && !panel.isFolder {
                     Button("清空") {
                         panels.clear(panel.id)
                         onPagesChanged()
@@ -732,7 +754,52 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var appsEditor: some View {
-        if let panel = currentPanel {
+        if let panel = currentPanel, panel.isFolder {
+            // 文件夹页：内容由文件夹实时决定，不显示 app 勾选双栏。
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Color.accentColor)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(panel.name)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(panel.folderPath ?? "")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .textSelection(.enabled)
+                    }
+                    Spacer()
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+
+                HStack(spacing: 8) {
+                    Button {
+                        if let path = panel.folderPath {
+                            NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true))
+                        }
+                    } label: {
+                        Label("在访达中显示", systemImage: "folder")
+                            .font(.system(size: 11))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Button {
+                        addFolderPage()
+                    } label: {
+                        Label("换个文件夹", systemImage: "arrow.triangle.swap")
+                            .font(.system(size: 11))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                captionText("这一页显示文件夹里的文件和子文件夹（不含隐藏文件）。点文件用默认程序打开，点文件夹进入下一级；拖文件夹到拨盘上也能直接建页。文件夹内容每次展开都会重新读取，不用手动刷新。")
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else if let panel = currentPanel {
             let editable = !panel.automatic
             let pageApps = catalog.items(for: panel,
                                          recentIDs: recents.orderedIDs,

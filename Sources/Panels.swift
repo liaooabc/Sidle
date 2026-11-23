@@ -10,8 +10,20 @@ struct OrbitPanel: Codable, Identifiable, Equatable {
     var id: String
     var name: String
     var appIDs: [String]?
+    /// 文件夹页的根路径。非 nil + appIDs == nil 表示这是一页文件夹。
+    /// 可选字段：旧存档没有这个 key，解码后为 nil，完全兼容。
+    var folderPath: String? = nil
 
-    var automatic: Bool { appIDs == nil }
+    /// 自动页 = 内容由系统决定、不可编辑的页。文件夹页虽然 appIDs 也是 nil，
+    /// 但它有路径、可改名，必须排除在外（否则设置里不让改名、逻辑全乱）。
+    var automatic: Bool { appIDs == nil && !isFolder }
+    /// 文件夹页：盯一个文件夹，内容是它的直接子项（文件 + 子文件夹）。
+    /// 用固定前缀 id 识别，跟自动页、自定义页区分开。
+    var isFolder: Bool { id.hasPrefix(Self.folderIDPrefix) }
+    static let folderIDPrefix = "orbit.panel.folder."
+    static func folder(id: String, name: String, path: String) -> OrbitPanel {
+        OrbitPanel(id: id, name: name, appIDs: nil, folderPath: path)
+    }
     /// 「最近使用」自动页：内容来自 RecentStore，按最近启动排序。
     /// 用固定 id 识别，老存档里没有这个字段也不需要迁移。
     var isRecent: Bool { id == Self.recentID }
@@ -118,6 +130,19 @@ final class PanelStore: ObservableObject {
         guard panels.count < Self.maxPages else { return nil }
         let name = uniqueName(raw ?? "面板 \(panels.count + 1)")
         let created = OrbitPanel(id: UUID().uuidString, name: name, appIDs: [])
+        panels.append(created)
+        save()
+        return created.id
+    }
+
+    /// 从 Finder 拖一个文件夹进来：新建一页文件夹页并选中它。
+    /// 同名文件夹允许重复（用户可能想用不同名字看同一目录），id 用 UUID 区分。
+    @discardableResult
+    func addFolderPanel(path: String, name: String? = nil) -> String? {
+        guard panels.count < Self.maxPages else { return nil }
+        let folderName = name ?? (path as NSString).lastPathComponent
+        let created = OrbitPanel.folder(id: OrbitPanel.folderIDPrefix + UUID().uuidString,
+                                        name: uniqueName(folderName), path: path)
         panels.append(created)
         save()
         return created.id
@@ -406,6 +431,41 @@ final class AppCatalog: ObservableObject {
     /// 一页真正要显示的 app。自定义页按用户勾选的顺序排；
     /// 「最近使用」按启动时间、「常用」按启动次数排；
     /// 已经卸载掉的 app 直接跳过，不占位也不报错。
+    /// 一页文件夹页在当前浏览目录下要显示的条目（直接子项：文件 + 子文件夹）。
+    /// `subPath` 是相对根路径的子目录；空串表示根目录。隐藏文件跳过。
+    /// 每项 id 用绝对路径 —— 天然唯一，切页判断只按 id 就够。
+    func folderItems(root: String, subPath: String = "") -> [RingItem] {
+        let rootURL = URL(fileURLWithPath: root, isDirectory: true)
+        let dir = subPath.isEmpty ? rootURL : rootURL.appendingPathComponent(subPath, isDirectory: true)
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return [] }
+        var items: [RingItem] = []
+        for name in names where !name.hasPrefix(".") {
+            let url = dir.appendingPathComponent(name)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            items.append(RingItem(id: url.standardizedFileURL.path,
+                                  name: name,
+                                  url: url.standardizedFileURL,
+                                  hue: Catalog.hue(for: url.path),
+                                  icon: icon,
+                                  kind: isDir.boolValue ? .folder : .file))
+        }
+        let sorted = items.sorted { lhs, rhs in
+            // 文件夹排前面，同类按名字。跟访达的默认观感一致。
+            if (lhs.kind == .folder) != (rhs.kind == .folder) { return lhs.kind == .folder }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+        // 在子目录里，最前面插一颗「返回上级」。用固定的特殊 id，不跟真实文件重名。
+        if !subPath.isEmpty {
+            let up = RingItem(id: "__folder_go_up__", name: "返回上级",
+                              url: rootURL, hue: 0.6, icon: nil, kind: .goUp)
+            return [up] + sorted
+        }
+        return sorted
+    }
+
     func items(for panel: OrbitPanel,
                recentIDs: [String] = [],
                frequentIDs: [String] = []) -> [RingItem] {
@@ -438,6 +498,11 @@ final class PageState: ObservableObject {
     @Published var isRecent = false
     /// 当前页是不是「常用」。
     @Published var isFrequent = false
+    /// 当前页是不是文件夹页。
+    @Published var isFolder = false
+    /// 文件夹页当前浏览的子目录名（相对根）；空串 = 根目录。
+    /// 非空时在拨盘上显示一颗「返回上级」药丸。
+    @Published var folderSubPath = ""
 }
 
 // MARK: - 设置面板的临时状态

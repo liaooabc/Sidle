@@ -345,6 +345,8 @@ struct RingView: View {
     let isRecentPage: Bool
     /// 当前页是「常用」时同理。
     let isFrequentPage: Bool
+    /// 当前页是文件夹页：空提示改成「文件夹是空的」，不给去设置按钮。
+    let isFolderPage: Bool
     /// 空状态下点「去设置添加」用——打开设置面板。
     let onOpenSettings: () -> Void
 
@@ -464,7 +466,11 @@ struct RingView: View {
             let cy: CGFloat = layout.edge == .bottom ? p.y - inset
                             : layout.edge == .top ? p.y + inset : p.y
             VStack(spacing: 8) {
-                if isRecentPage || isFrequentPage {
+                if isFolderPage {
+                    Text("这个文件夹是空的")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(ink.opacity(0.9))
+                } else if isRecentPage || isFrequentPage {
                     Text("还没有使用记录")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(ink.opacity(0.9))
@@ -716,7 +722,14 @@ struct RingView: View {
     @ViewBuilder
     private func chipIcon(_ item: RingItem, size: CGFloat, isSelected: Bool) -> some View {
         ZStack {
-            if let icon = item.icon {
+            if item.kind == .goUp {
+                // 返回上级：箭头符号，深灰圆底，跟真实文件图标区分开。
+                Circle()
+                    .fill(Color.secondary.opacity(0.22))
+                Image(systemName: "arrow.up")
+                    .font(.system(size: size * 0.5, weight: .semibold))
+                    .foregroundStyle(ink.opacity(0.9))
+            } else if let icon = item.icon {
                 Image(nsImage: icon)
                     .resizable()
                     .interpolation(.high)
