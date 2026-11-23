@@ -2083,15 +2083,20 @@ final class RingController {
         guard panels.panels.indices.contains(pageIndex) else { return }
         let current = panels.panels[pageIndex]
         let open = NSOpenPanel()
+        // 文件和文件夹处理方式一模一样：都能选、都真移动进这页的专属目录。
         open.canChooseFiles = true
-        open.canChooseDirectories = false
+        open.canChooseDirectories = true
         open.allowsMultipleSelection = true
-        open.prompt = "加入文件"
-        open.title = "选择要加入的文件"
+        open.prompt = "加入"
+        open.title = "选择要加入的文件或文件夹"
         open.runModal()
-        let urls = open.urls.filter { !urlIsDirectory($0) }
-        guard !urls.isEmpty else { return }
-        collectFiles(urls, into: current)
+        let picked = open.urls
+        guard !picked.isEmpty else { return }
+        let folders = picked.filter { urlIsDirectory($0) }
+        let files = picked.filter { !urlIsDirectory($0) }
+        if !folders.isEmpty { collectFolders(folders, into: current) }
+        if !files.isEmpty { collectFiles(files, into: current) }
+        playDropSound()
     }
 
     /// 混合页点「新建文件」：弹独立命名窗口，在专属目录建空文件并收成药丸。
