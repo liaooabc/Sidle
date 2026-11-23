@@ -1281,9 +1281,8 @@ final class RingController {
             // 混合收纳页：文件夹收录进这一页；文件真移动到这页专属目录，收成药丸。
             var landed = false
             if !folders.isEmpty {
-                for url in folders {
-                    _ = panels.addFolder(to: current.id, path: url.standardizedFileURL.path)
-                }
+                // 跟文件走同一条带刷新路径：收录后药丸立刻出现，不用关开面板。
+                addFoldersTo(panelID: current.id, urls: folders)
                 landed = true
             }
             if !files.isEmpty {
@@ -1736,11 +1735,13 @@ final class RingController {
     }
 
     /// 设置面板里改完页内容后回调：正在展示的那一页如果对不上了就重摆。
+    /// 注意：选择器 / 新建窗口是独立的，操作期间拨盘常常已经收起（panel == nil）。
+    /// 这时数据也必须同步进 pageItems/page，否则要等下次 show 才读得到——
+    /// 表现就是「加了文件夹要关一下面板再开才显示」。所以这里不再因 panel 为 nil 提前返回。
     func refreshPage() {
         pageIndex = min(pageIndex, max(panels.panels.count - 1, 0))
         page.total = panels.panels.count
         syncPageKind(pageIndex)
-        guard panel != nil else { return }
         let items = pageItemsFor(pageIndex)
         guard items.map({ $0.id }) != pageItems.map({ $0.id }) else { return }
         pageItems = items
