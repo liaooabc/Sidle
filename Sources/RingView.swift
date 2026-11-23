@@ -1093,6 +1093,63 @@ struct CardBackdrop: View {
     }
 }
 
+/// 文件夹页右键的小菜单：跟拨盘同一套玻璃材质、同一档字号。
+/// 不用 NSMenu —— 系统菜单又大又方，跟液态玻璃药丸不是一个视觉语言，
+/// 弹出来还会压住药丸。
+/// 悬停态用 ObservableObject 而不是 @State：本机裸 swiftc 编宏那套起不来。
+final class FolderActionMenuState: ObservableObject {
+    @Published var hovered = -1
+}
+
+struct FolderActionMenu: View {
+    let onShowInFinder: () -> Void
+    let onRemove: () -> Void
+    @ObservedObject var state = FolderActionMenuState()
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 1) {
+            row(0, icon: "folder", title: "在访达中显示", action: onShowInFinder)
+            row(1, icon: "folder.badge.minus", title: "移出收纳盘", action: onRemove)
+        }
+        .frame(width: 138)
+        .padding(5)
+        .background { ChipBackdrop(radius: 11, tintScale: 0.8) }
+        .overlay {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.12 : 0.10), lineWidth: 0.6)
+        }
+        .shadow(color: .black.opacity(scheme == .dark ? 0.30 : 0.18), radius: 10, y: 4)
+    }
+
+    @ViewBuilder
+    private func row(_ idx: Int, icon: String, title: String, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(0.78))
+                .frame(width: 15)
+            Text(title)
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(0.92))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(state.hovered == idx ? Color.accentColor.opacity(0.38) : Color.clear)
+        }
+        .contentShape(Rectangle())
+        .onHover { entering in
+            if entering { state.hovered = idx }
+            else if state.hovered == idx { state.hovered = -1 }
+        }
+        .onTapGesture { action() }
+    }
+}
+
 /// 药丸宽度只跟名字有关，量一次就够。滚动时每帧都要算 8 颗，
 /// 每次都走一遍 `NSFont.size(withAttributes:)` 是白扔的 CPU。
 final class ChipWidthCache {

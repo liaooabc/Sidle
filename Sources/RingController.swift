@@ -7,13 +7,6 @@ final class RingPanel: NativeGlassPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// NSMenuItem 的 target 必须是 NSObject；用它把菜单点击桥回闭包。
-private final class MenuAction: NSObject {
-    private let block: () -> Void
-    init(_ block: @escaping () -> Void) { self.block = block }
-    @objc func fire() { block() }
-}
-
 /// 拦截滚轮 / 拖动 / 按键的宿主视图。
 final class RingHostingView<Content: View>: NSHostingView<Content> {
     var onScroll: ((NSEvent) -> Void)?
@@ -214,6 +207,10 @@ final class RingController {
     private var dropGuide: NSPanel?
     /// guide 的位置/页数签名，没变就不重建窗口。
     private var dropGuideKey = ""
+    /// 文件夹页右键的自绘小菜单：跟拨盘同一套玻璃材质，贴着药丸弹、不遮挡。
+    private var actionMenu: NSPanel?
+    /// 点菜单外面就收起；菜单一关就摘掉监视器。
+    private var actionMenuMonitor: Any?
 
     /// 上次展开的位置：记页 id + 页内序号。用 id 不用序号——设置里能增删/重排页，
     /// 序号会错位；id 才认得出是哪一页。只存起来，读写靠 UserDefaults。
@@ -319,7 +316,9 @@ final class RingController {
         if let panel {
             // 从设置面板点「预览」时，指针本来就是离开面板的，不能让它 0.26s 后收起来。
             // 拖动换边期间也绝不能收——窗口正跟着指针走，任何一帧的滞后都会被误判成「离开了」。
-            if isPanning || previewUntil != nil || panel.frame.insetBy(dx: -24, dy: -24).contains(point) {
+            // 右键菜单开着时指针在菜单上（不在拨盘矩形里），也不能收。
+            if isPanning || previewUntil != nil || actionMenu != nil
+                || panel.frame.insetBy(dx: -24, dy: -24).contains(point) {
                 cancelHide()
             } else {
                 scheduleHide()
@@ -755,6 +754,7 @@ final class RingController {
     }
 
     func hide() {
+        dismissActionMenu(rescheduleHide: false)
         hideWork?.cancel()
         hideWork = nil
         guard let panel else { return }
@@ -842,31 +842,80 @@ final class RingController {
         let path = item.url.standardizedFileURL.path
         let panelID = panels.panels[pageIndex].id
 
-        let menu = NSMenu()
-        let show = NSMenuItem(title: "在访达中显示", action: #selector(MenuAction.fire), keyEquivalent: "")
-        let showAction = MenuAction { [weak self] in
-            guard let self else { return }
-            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-            self.hide()
-        }
-        show.target = showAction
-        show.representedObject = showAction   // NSMenuItem.target 是 weak，用 representedObject 强持有保活
-        menu.addItem(show)
-        menu.addItem(NSMenuItem.separator())
-        let remove = NSMenuItem(title: "移出收纳盘", action: #selector(MenuAction.fire), keyEquivalent: "")
-        let removeAction = MenuAction { [weak self] in
-            guard let self else { return }
-            self.panels.removeFolder(from: panelID, path: path)
-            self.cancelHide()
-            self.refreshPage()
-        }
-        remove.target = removeAction
-        remove.representedObject = removeAction
-        menu.addItem(remove)
+        guard let host = panel else { return }
+        dismissActionMenu(rescheduleHide: false)
 
-        // 菜单锚在药丸附近；popUpMenu 位置用屏幕坐标。
-        let screenPoint = NSEvent.mouseLocation
-        menu.popUp(positioning: nil, at: screenPoint, in: nil)
+        // 贴着药丸屏幕内的那一侧弹，不压住药丸；右边空间不够就翻到左侧。
+        let chip = dropChipCenter(idx, layout: layout)
+        let pill = NSPoint(x: host.frame.minX + chip.x, y: host.frame.maxY - chip.y)
+        let half = chipWidthForDisplay(item.name) / 2
+        let visible = host.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? host.frame
+        let menuSize = CGSize(width: 170, height: 92)   // 内容 148×68 + 12 的阴影余量
+        let gap: CGFloat = 8
+        var x = pill.x + half + gap
+        if x + menuSize.width > visible.maxX - 8 { x = pill.x - half - gap - menuSize.width }
+        x = min(max(x, visible.minX + 8), visible.maxX - menuSize.width - 8)
+        let y = min(max(pill.y - menuSize.height / 2, visible.minY + 8),
+                    visible.maxY - menuSize.height - 8)
+        let origin = NSPoint(x: x, y: y)
+
+        let menu = NSPanel(contentRect: NSRect(origin: origin, size: menuSize),
+                           styleMask: [.borderless, .nonactivatingPanel],
+                           backing: .buffered, defer: false)
+        menu.isOpaque = false
+        menu.backgroundColor = .clear
+        menu.hasShadow = false
+        menu.level = .popUpMenu
+        menu.ignoresMouseEvents = false
+        menu.hidesOnDeactivate = false
+        menu.becomesKeyOnlyIfNeeded = true
+        menu.animationBehavior = .none
+        menu.isMovable = false
+        menu.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        menu.contentView = NSHostingView(rootView: FolderActionMenu(
+            onShowInFinder: { [weak self] in
+                guard let self else { return }
+                self.dismissActionMenu()
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                self.hide()
+            },
+            onRemove: { [weak self] in
+                guard let self else { return }
+                self.dismissActionMenu()
+                self.panels.removeFolder(from: panelID, path: path)
+                self.cancelHide()
+                self.refreshPage()
+            }
+        ).frame(width: menuSize.width, height: menuSize.height))
+        menu.orderFrontRegardless()
+        actionMenu = menu
+        cancelHide()
+
+        // 下一帧再装监视器，免得「打开菜单」那次右键立刻被判成点外面。
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.actionMenu === menu else { return }
+            self.actionMenuMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+                [weak self] _ in
+                guard let self, let open = self.actionMenu else { return }
+                if !open.frame.contains(NSEvent.mouseLocation) { self.dismissActionMenu() }
+            }
+        }
+    }
+
+    /// 关掉右键菜单并恢复拨盘正常的收起计时。hide() 里传 false，免得收起过程又排一次。
+    private func dismissActionMenu(rescheduleHide: Bool = true) {
+        if let monitor = actionMenuMonitor {
+            NSEvent.removeMonitor(monitor)
+            actionMenuMonitor = nil
+        }
+        guard let menu = actionMenu else { return }
+        actionMenu = nil
+        menu.orderOut(nil)
+        menu.contentView = nil
+        if rescheduleHide {
+            cancelHide()
+            scheduleHide()
+        }
     }
 
     // MARK: 文件拖放 → 存进文件夹
