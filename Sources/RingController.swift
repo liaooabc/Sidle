@@ -1294,14 +1294,19 @@ final class RingController {
     /// 文件落到面板上：判断目标文件夹，把文件复制（或 Option 移动）进去。
     private func dropFiles(_ urls: [URL], at viewPoint: CGPoint, move: Bool) {
         guard panels.panels.indices.contains(pageIndex) else { return }
+        // 落地后一定退出「提示卡落点」状态，让内容药丸恢复显示。
+        page.dropHovering = false
         let current = panels.panels[pageIndex]
         let folders = urls.filter { urlIsDirectory($0) }
         let files = urls.filter { !urlIsDirectory($0) }
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         let idx = dropIndex(at: viewPoint, layout: layout)
         // 落点命中文件夹药丸 → 用户明确要存进那个文件夹，优先照办。
+        // 但混合页顶层是「提示卡落点」模式：盘上根本没显示药丸，不能按看不见的槽位
+        // 把文件塞进某个文件夹——文件一律收成顶层药丸，文件夹上、文件下。
+        let atMixedTop = current.isFilePage && folderBrowseRoot == nil
         var hitFolder: URL?
-        if let idx, pageItems.indices.contains(idx),
+        if !atMixedTop, let idx, pageItems.indices.contains(idx),
            pageItems[idx].kind == .folder || pageItems[idx].kind == .goUp {
             hitFolder = pageItems[idx].url
         }
@@ -1340,9 +1345,10 @@ final class RingController {
             }
             if !files.isEmpty {
                 if let dir = hitFolder, urlIsDirectory(dir) {
-                    // 落在某个收录文件夹上 → 直接存进那个文件夹。
+                    // 仅在进了某个文件夹内部时：落在子文件夹上 → 存进那个文件夹。
                     _ = importFiles(files, into: dir, move: true)
                 } else {
+                    // 顶层提示卡落点：收成顶层文件药丸，跟文件夹一起自动排列。
                     collectFiles(files, into: current)
                 }
                 landed = true
