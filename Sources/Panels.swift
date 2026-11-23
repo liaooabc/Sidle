@@ -10,19 +10,31 @@ struct OrbitPanel: Codable, Identifiable, Equatable {
     var id: String
     var name: String
     var appIDs: [String]?
-    /// 文件夹页的根路径。非 nil + appIDs == nil 表示这是一页文件夹。
-    /// 可选字段：旧存档没有这个 key，解码后为 nil，完全兼容。
+    /// 文件夹页的根路径（旧版单文件夹字段）。新页不再用它，仅用于兼容旧存档。
     var folderPath: String? = nil
+    /// 文件夹页收录的多个根文件夹（收纳盘）。可选字段，旧存档解码为 nil。
+    var folderPaths: [String]? = nil
+
+    /// 这一页实际要显示的根文件夹。优先新字段；旧存档只有 folderPath 时退回单元素。
+    var effectivePaths: [String] {
+        if let paths = folderPaths, !paths.isEmpty { return paths }
+        if let one = folderPath { return [one] }
+        return []
+    }
 
     /// 自动页 = 内容由系统决定、不可编辑的页。文件夹页虽然 appIDs 也是 nil，
     /// 但它有路径、可改名，必须排除在外（否则设置里不让改名、逻辑全乱）。
     var automatic: Bool { appIDs == nil && !isFolder }
-    /// 文件夹页：盯一个文件夹，内容是它的直接子项（文件 + 子文件夹）。
+    /// 文件夹页：收纳盘，收录若干文件夹，顶层是这些文件夹的入口。
     /// 用固定前缀 id 识别，跟自动页、自定义页区分开。
     var isFolder: Bool { id.hasPrefix(Self.folderIDPrefix) }
     static let folderIDPrefix = "orbit.panel.folder."
+    static func folder(id: String, name: String, paths: [String]) -> OrbitPanel {
+        OrbitPanel(id: id, name: name, appIDs: nil, folderPaths: paths)
+    }
+    /// 旧版兼容工厂：单文件夹建页。
     static func folder(id: String, name: String, path: String) -> OrbitPanel {
-        OrbitPanel(id: id, name: name, appIDs: nil, folderPath: path)
+        folder(id: id, name: name, paths: [path])
     }
     /// 「最近使用」自动页：内容来自 RecentStore，按最近启动排序。
     /// 用固定 id 识别，老存档里没有这个字段也不需要迁移。
@@ -140,12 +152,38 @@ final class PanelStore: ObservableObject {
     @discardableResult
     func addFolderPanel(path: String, name: String? = nil) -> String? {
         guard panels.count < Self.maxPages else { return nil }
-        let folderName = name ?? (path as NSString).lastPathComponent
+        let derived = (path as NSString).lastPathComponent
+        let folderName = name ?? (derived.isEmpty ? "文件夹" : derived)
+        let paths = path.isEmpty ? [] : [path]
         let created = OrbitPanel.folder(id: OrbitPanel.folderIDPrefix + UUID().uuidString,
-                                        name: uniqueName(folderName), path: path)
+                                        name: uniqueName(folderName), paths: paths)
         panels.append(created)
         save()
         return created.id
+    }
+
+    /// 往一个文件夹页（收纳盘）里加根文件夹。已存在的不重复加。
+    @discardableResult
+    func addFolder(to panelID: String, path: String) -> Bool {
+        guard let at = panels.firstIndex(where: { $0.id == panelID }) else { return false }
+        let std = (path as NSString).standardizingPath
+        var paths = panels[at].effectivePaths
+        guard !paths.contains(std) else { return false }
+        paths.append(std)
+        panels[at].folderPaths = paths
+        panels[at].folderPath = nil      // 迁移到新字段，旧字段留着只会让 effectivePaths 混乱
+        save()
+        return true
+    }
+
+    /// 从收纳盘里移除一个根文件夹（只移除这一项，不碰磁盘文件）。
+    func removeFolder(from panelID: String, path: String) {
+        guard let at = panels.firstIndex(where: { $0.id == panelID }) else { return }
+        var paths = panels[at].effectivePaths
+        paths.removeAll { $0 == (path as NSString).standardizingPath }
+        panels[at].folderPaths = paths
+        panels[at].folderPath = nil
+        save()
     }
 
     /// 用户删掉「最近使用」后，从设置里手动加回来。
@@ -431,9 +469,31 @@ final class AppCatalog: ObservableObject {
     /// 一页真正要显示的 app。自定义页按用户勾选的顺序排；
     /// 「最近使用」按启动时间、「常用」按启动次数排；
     /// 已经卸载掉的 app 直接跳过，不占位也不报错。
+    /// 收纳盘顶层：显示已收录的根文件夹 + 一颗「添加文件夹」。
+    /// `browsing` 表示当前是否正处在某个文件夹内部（顶层时才有添加入口）。
+    func folderTopItems(paths: [String], browsing: Bool) -> [RingItem] {
+        let fm = FileManager.default
+        var items: [RingItem] = []
+        for path in paths {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { continue }
+            let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+            items.append(RingItem(id: url.path, name: url.lastPathComponent,
+                                  url: url, hue: Catalog.hue(for: url.path),
+                                  icon: nil, kind: .folder))
+        }
+        items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        if !browsing {
+            // 顶层才有「添加文件夹」入口；收起时靠它把更多文件夹加进来。
+            items.append(RingItem(id: "__folder_add__", name: "添加文件夹",
+                                  url: URL(fileURLWithPath: NSHomeDirectory()),
+                                  hue: 0.55, icon: nil, kind: .addFolder))
+        }
+        return items
+    }
+
     /// 一页文件夹页在当前浏览目录下要显示的条目（直接子项：文件 + 子文件夹）。
-    /// `subPath` 是相对根路径的子目录；空串表示根目录。隐藏文件跳过。
-    /// 每项 id 用绝对路径 —— 天然唯一，切页判断只按 id 就够。
+    /// 隐藏文件跳过；每项 id 用绝对路径 —— 天然唯一，切页判断只按 id 就够。
     func folderItems(root: String, subPath: String = "") -> [RingItem] {
         let rootURL = URL(fileURLWithPath: root, isDirectory: true)
         let dir = subPath.isEmpty ? rootURL : rootURL.appendingPathComponent(subPath, isDirectory: true)
@@ -459,7 +519,7 @@ final class AppCatalog: ObservableObject {
             if (lhs.kind == .folder) != (rhs.kind == .folder) { return lhs.kind == .folder }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
-        // 在子目录里，最前面插一颗「返回上级」。用固定的特殊 id，不跟真实文件重名。
+        // 浏览子目录时最前面插「返回上级」；根目录时由 pageItemsFor 补一颗回收纳盘的。
         if !subPath.isEmpty {
             let up = RingItem(id: "__folder_go_up__", name: "返回上级",
                               url: rootURL, hue: 0.6, icon: nil, kind: .goUp)
@@ -505,6 +565,10 @@ final class PageState: ObservableObject {
     /// 文件夹页当前浏览的子目录名（相对根）；空串 = 根目录。
     /// 非空时在拨盘上显示一颗「返回上级」药丸。
     @Published var folderSubPath = ""
+    /// 文件夹页当前是否处在「收纳盘顶层」（显示各文件夹入口），而非某个文件夹内部。
+    @Published var folderAtTop = true
+    /// 文件拖放悬停命中的药丸序号，高亮落点目标。
+    @Published var dropTargetIndex: Int? = nil
 }
 
 // MARK: - 设置面板的临时状态

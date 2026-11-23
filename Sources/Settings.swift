@@ -219,6 +219,22 @@ struct SettingsView: View {
         }
     }
 
+    /// 往当前文件夹页（收纳盘）里加一或多个文件夹。
+    private func addFoldersToCurrentPage() {
+        guard let panel = currentPanel, panel.isFolder else { return }
+        let open = NSOpenPanel()
+        open.canChooseFiles = false
+        open.canChooseDirectories = true
+        open.allowsMultipleSelection = true
+        open.prompt = "添加文件夹"
+        open.message = "选一个或多个文件夹加入这个收纳盘"
+        guard open.runModal() == .OK else { return }
+        for url in open.urls {
+            _ = panels.addFolder(to: panel.id, path: url.standardizedFileURL.path)
+        }
+        onPagesChanged()
+    }
+
     /// Qark 式面板：顶部居中玻璃胶囊 + 居中大标题 + 内容区。
     /// 卡片底：深色比窗口底稍亮，像一块浮起来的板。
     private var cardFill: Color {
@@ -755,47 +771,77 @@ struct SettingsView: View {
     @ViewBuilder
     private var appsEditor: some View {
         if let panel = currentPanel, panel.isFolder {
-            // 文件夹页：内容由文件夹实时决定，不显示 app 勾选双栏。
-            VStack(alignment: .leading, spacing: 12) {
+            // 文件夹页（收纳盘）：可收录多个文件夹，内容实时读取，不显示 app 勾选双栏。
+            let paths = panel.effectivePaths
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Image(systemName: "folder.fill")
                         .font(.system(size: 16))
                         .foregroundStyle(Color.accentColor)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(panel.name)
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(panel.folderPath ?? "")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .textSelection(.enabled)
-                    }
+                    Text(panel.name)
+                        .font(.system(size: 13, weight: .semibold))
                     Spacer()
+                    Text("\(paths.count) 个文件夹")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
                 }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+                .padding(.bottom, 2)
 
-                HStack(spacing: 8) {
-                    Button {
-                        if let path = panel.folderPath {
-                            NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true))
+                if paths.isEmpty {
+                    Text("还没有添加文件夹。点下面按钮，或把文件夹拖到拨盘上。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(paths, id: \.self) { path in
+                        HStack(spacing: 8) {
+                            Image(systemName: "folder")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text((path as NSString).lastPathComponent)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                Text(path)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            Spacer()
+                            Button {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true))
+                            } label: {
+                                Image(systemName: "arrow.up.forward.app")
+                                    .font(.system(size: 11))
+                            }
+                            .buttonStyle(.plain)
+                            .help("在访达中显示")
+                            Button {
+                                panels.removeFolder(from: panel.id, path: path)
+                                onPagesChanged()
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("从这个列表移除")
                         }
-                    } label: {
-                        Label("在访达中显示", systemImage: "folder")
-                            .font(.system(size: 11))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    Button {
-                        addFolderPage()
-                    } label: {
-                        Label("换个文件夹", systemImage: "arrow.triangle.swap")
-                            .font(.system(size: 11))
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                 }
-                captionText("这一页显示文件夹里的文件和子文件夹（不含隐藏文件）。点文件用默认程序打开，点文件夹进入下一级；拖文件夹到拨盘上也能直接建页。文件夹内容每次展开都会重新读取，不用手动刷新。")
+
+                Button {
+                    addFoldersToCurrentPage()
+                } label: {
+                    Label("添加文件夹", systemImage: "plus")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                captionText("这一页是一个收纳盘：顶层列出你添加的文件夹，点一个进入浏览它的文件和子文件夹。把文件拖到拨盘上会自动弹出这页，松在某个文件夹上就把文件存进去（按住 Option 为移动）。文件夹内容每次展开都会重新读取。")
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

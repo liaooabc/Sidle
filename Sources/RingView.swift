@@ -347,6 +347,10 @@ struct RingView: View {
     let isFrequentPage: Bool
     /// 当前页是文件夹页：空提示改成「文件夹是空的」，不给去设置按钮。
     let isFolderPage: Bool
+    /// 文件夹页正停在收纳盘顶层（而非某个文件夹内部）。
+    let folderAtTop: Bool
+    /// 文件拖放悬停时命中的药丸序号，高亮成落点目标；nil = 没有。
+    let dropTargetIndex: Int?
     /// 空状态下点「去设置添加」用——打开设置面板。
     let onOpenSettings: () -> Void
 
@@ -467,9 +471,15 @@ struct RingView: View {
                             : layout.edge == .top ? p.y + inset : p.y
             VStack(spacing: 8) {
                 if isFolderPage {
-                    Text("这个文件夹是空的")
+                    Text(folderAtTop ? "还没有添加文件夹" : "这个文件夹是空的")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(ink.opacity(0.9))
+                    if folderAtTop {
+                        Text("拖文件夹到拨盘上，或点下面的按钮")
+                            .font(.system(size: 11.5, weight: .regular))
+                            .foregroundStyle(ink.opacity(0.62))
+                            .multilineTextAlignment(.center)
+                    }
                 } else if isRecentPage || isFrequentPage {
                     Text("还没有使用记录")
                         .font(.system(size: 14, weight: .medium))
@@ -672,7 +682,8 @@ struct RingView: View {
                         // 滚到端头时选中那颗正好落在淡出区里，会淡成一块灰片。
                         // 它是当前要启动的那一颗，永远不许淡。
                         let vis = selected ? 1 : (ratio <= fade ? 1 : pow(1 - tail, 1.6))
-                        chip(item: items[idx], rel: rel, vis: vis, isSelected: selected)
+                        chip(item: items[idx], rel: rel, vis: vis,
+                             isSelected: selected, isDropTarget: dropTargetIndex == idx)
                     }
                 }
             }
@@ -729,6 +740,14 @@ struct RingView: View {
                 Image(systemName: "arrow.up")
                     .font(.system(size: size * 0.5, weight: .semibold))
                     .foregroundStyle(ink.opacity(0.9))
+            case .addFolder:
+                Circle()
+                    .fill(LinearGradient(colors: itemIconColors(item),
+                                         startPoint: .topLeading,
+                                         endPoint: .bottomTrailing))
+                Image(systemName: "plus")
+                    .font(.system(size: size * 0.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.97))
             case .folder, .file:
                 Circle()
                     .fill(LinearGradient(colors: itemIconColors(item),
@@ -794,7 +813,8 @@ struct RingView: View {
         }
     }
 
-    private func chip(item: RingItem, rel: CGFloat, vis: CGFloat, isSelected: Bool) -> some View {
+    private func chip(item: RingItem, rel: CGFloat, vis: CGFloat, isSelected: Bool,
+                      isDropTarget: Bool = false) -> some View {
         let a = angle + rel
         let p = arcPoint(a)
         // 用拨盘显示名（有短名就用短名）算宽度，药丸才会跟着变短。
@@ -842,7 +862,13 @@ struct RingView: View {
                 // 所以不受 dialAppearance.backdrop 控制；开关只管整盘那圈磨砂。
                 .background { ChipBackdrop(radius: metrics.chipRadius) }
                 .overlay {
-                    if isSelected {
+                    if isDropTarget {
+                        // 文件正悬停在这一颗上：蓝色实环 + 淡蓝底，明确「松手存进这里」。
+                        RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.28))
+                        RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
+                            .strokeBorder(Color.accentColor, lineWidth: 2.6)
+                    } else if isSelected {
                         RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
                             .strokeBorder(ink.opacity(scheme == .dark ? 0.16 : 0.12), lineWidth: 0.8)
                     }

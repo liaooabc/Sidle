@@ -281,10 +281,12 @@ struct RingItem: Identifiable, Equatable {
         case app
         /// 文件夹页里的文件：点击用系统默认程序打开。
         case file
-        /// 文件夹页里的子文件夹：点击进入下一级（不新开访达窗口）。
+        /// 文件夹页里的子文件夹 / 收纳盘顶层收录的文件夹：点击进入浏览。
         case folder
         /// 文件夹页里「返回上级」的虚拟项，只在子目录里出现。
         case goUp
+        /// 收纳盘顶层的「添加文件夹」按钮：点它弹选择器收录新文件夹。
+        case addFolder
     }
 
     let id: String

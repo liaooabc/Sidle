@@ -27,8 +27,11 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     /// 只有 mouseDown 落在它上面才记录拖动起点；nil 表示当前没有页面按钮（单页），不许拖动换边。
     var panGripRect: CGRect?
 
-    /// 从 Finder 拖文件夹到拨盘上时回调（文件夹 URL 列表）。
-    var onDropFolders: (([URL]) -> Void)?
+    /// 从 Finder / 桌面拖文件到拨盘上时回调（URL 列表 + 落点的视图坐标 + Option 键）。
+    /// 控制器据此判断存进哪个文件夹（Option = 移动，否则复制）。
+    var onDropFiles: (([URL], CGPoint, Bool) -> Void)?
+    /// 拖动悬停时回调落点视图坐标，用于高亮目标药丸。nil = 离开。
+    var onDropHover: ((CGPoint?) -> Void)?
     /// 拖放进入/离开时通知控制器冻结自动收起、给视觉反馈。
     var onDragEnter: (() -> Void)?
     var onDragExit: (() -> Void)?
@@ -114,43 +117,49 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     // MARK: Finder 文件拖放 —— 把文件夹拖到拨盘上生成一页。
     // NSHostingView 已继承 NSDraggingDestination，这里只覆写方法。
     // 必须写在类主体里：泛型类的 extension 不能放 @objc 成员。
-    /// pasteboard 里只认文件夹 URL；有目录就接受这次拖动。
-    private func folderURLs(from draggingInfo: NSDraggingInfo) -> [URL] {
+    /// pasteboard 里的文件 / 文件夹 URL（拖什么都是文件 URL）。
+    private func draggedURLs(from draggingInfo: NSDraggingInfo) -> [URL] {
         let pb = draggingInfo.draggingPasteboard
-        guard let urls = pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]
-        else { return [] }
-        var isDir: ObjCBool = false
-        return urls.filter {
-            FileManager.default.fileExists(atPath: $0.path, isDirectory: &isDir) && isDir.boolValue
-        }
+        return (pb.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]) ?? []
+    }
+
+    /// 把窗口坐标的落点转成视图坐标（y 向下，跟 SwiftUI 布局一致）。
+    private func viewPoint(of draggingInfo: NSDraggingInfo) -> CGPoint {
+        convert(draggingInfo.draggingLocation, from: nil)
     }
 
     override func draggingEntered(_ draggingInfo: NSDraggingInfo) -> NSDragOperation {
-        let accept = !folderURLs(from: draggingInfo).isEmpty
+        let accept = !draggedURLs(from: draggingInfo).isEmpty
         if accept, !dragHighlight {
             dragHighlight = true
             onDragEnter?()
         }
+        if accept { onDropHover?(viewPoint(of: draggingInfo)) }
         return accept ? .copy : []
     }
 
     override func draggingUpdated(_ draggingInfo: NSDraggingInfo) -> NSDragOperation {
-        folderURLs(from: draggingInfo).isEmpty ? [] : .copy
+        let accept = !draggedURLs(from: draggingInfo).isEmpty
+        if accept { onDropHover?(viewPoint(of: draggingInfo)) }
+        return accept ? .copy : []
     }
 
     override func draggingExited(_ draggingInfo: NSDraggingInfo?) {
         if dragHighlight {
             dragHighlight = false
+            onDropHover?(nil)
             onDragExit?()
         }
     }
 
     override func performDragOperation(_ draggingInfo: NSDraggingInfo) -> Bool {
-        let folders = folderURLs(from: draggingInfo)
+        let urls = draggedURLs(from: draggingInfo)
         dragHighlight = false
+        onDropHover?(nil)
         onDragExit?()
-        guard !folders.isEmpty else { return false }
-        onDropFolders?(folders)
+        guard !urls.isEmpty else { return false }
+        let optionHeld = NSEvent.modifierFlags.contains(.option)
+        onDropFiles?(urls, viewPoint(of: draggingInfo), optionHeld)
         return true
     }
 }
@@ -177,6 +186,14 @@ final class RingController {
     private var pageIndex = 0
     /// 文件夹页当前浏览的子目录（相对根路径）；切页 / 重新展开时清成根目录。
     private var folderSubPath = ""
+    /// 收纳盘当前打开的是哪个根文件夹（绝对路径）。nil = 停在收纳盘顶层（列文件夹）。
+    private var folderBrowseRoot: String?
+    /// 正在从桌面/访达拖动文件：poll 里靠 dragPboard 判定，用来让面板自动弹出。
+    private var fileDragActive = false
+    /// dragPboard 上次的内容版本，避免每次轮询都重读整份 pasteboard。
+    private var lastDragPasteboardCount = -1
+    /// 下一次 show 时强制切到文件夹页（拖文件靠近屏幕边时置位）。
+    private var revealFolderOnShow = false
 
     /// 上次展开的位置：记页 id + 页内序号。用 id 不用序号——设置里能增删/重排页，
     /// 序号会错位；id 才认得出是哪一页。只存起来，读写靠 UserDefaults。
@@ -272,6 +289,7 @@ final class RingController {
         let point = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
         else { return }
+        updateFileDragState()
         // 触发区 = 面板展开后占据的整块矩形：鼠标进到面板范围就能唤出。
         // 旧版四个角只有 26×26 的角块，得把鼠标怼到屏幕角尖才弹，面板本体却沿边铺了
         // 好几百 pt——既难触发，弹出来后也不好接着滚。改成面板 frame 后，触发范围
@@ -300,6 +318,15 @@ final class RingController {
             return
         }
 
+        // 正从桌面拖文件时：免掉停留延时，立刻弹出到文件夹页，
+        // 好让用户把文件一路拖进来松手。没有文件夹页就临时建一个空的收纳盘。
+        if fileDragActive {
+            candidate = nil
+            revealFolderOnShow = true
+            show(on: screen)
+            return
+        }
+
         if let current = candidate, current.0 == anchor {
             if Date().timeIntervalSince(current.1) >= dwell {
                 candidate = nil
@@ -307,6 +334,19 @@ final class RingController {
             }
         } else {
             candidate = (anchor, Date())
+        }
+    }
+
+    /// 读拖动剪贴板判断「用户正在拖文件」。dragPboard 在拖动中带 fileURL 类型；
+    /// 只在内容版本变化时重读，30Hz 轮询也不费。鼠标键松开即视为拖动结束。
+    private func updateFileDragState() {
+        let pb = NSPasteboard(name: .drag)
+        if pb.changeCount != lastDragPasteboardCount {
+            lastDragPasteboardCount = pb.changeCount
+            let hasFiles = pb.types?.contains(.fileURL) ?? false
+            fileDragActive = hasFiles && (NSEvent.pressedMouseButtons & 1) != 0
+        } else if fileDragActive, (NSEvent.pressedMouseButtons & 1) == 0 {
+            fileDragActive = false
         }
     }
 
@@ -339,8 +379,18 @@ final class RingController {
         let savedCursor = defaults.integer(forKey: LastSpot.cursor)
         let savedIndex = savedID.flatMap { id in panels.panels.firstIndex(where: { $0.id == id }) }
         pageIndex = min(max(savedIndex ?? 0, 0), max(panels.panels.count - 1, 0))
-        // 每次展开文件夹页都从根目录开始，不记住上次翻到哪层。
+        // 拖文件靠近屏幕边：切到一个文件夹页；一个都没有就建一个空收纳盘页。
+        if revealFolderOnShow {
+            revealFolderOnShow = false
+            if let at = panels.panels.firstIndex(where: { $0.isFolder }) {
+                pageIndex = at
+            } else if let id = panels.addFolderPanel(path: "") {
+                pageIndex = panels.panels.firstIndex(where: { $0.id == id }) ?? pageIndex
+            }
+        }
+        // 每次展开文件夹页都回到收纳盘顶层，不记住上次进了哪个文件夹。
         folderSubPath = ""
+        folderBrowseRoot = nil
         pageItems = pageItemsFor(pageIndex)
         wheel.reset(count: pageItems.count)
         if !pageItems.isEmpty {
@@ -396,10 +446,13 @@ final class RingController {
         // 命中矩形按版面几何算，跟 RingView.dotsAnchor 一一对应（见 pageGripRect）。
         hosting.panGripRect = Self.pageGripRect(layout: layout, metrics: metrics,
                                                 pageCount: panels.panels.count)
-        // 从 Finder 拖文件夹到拨盘上：每个文件夹生成一页，并切到第一页。
+        // 从 Finder / 桌面拖文件到拨盘上：存进目标文件夹。
         hosting.registerFolderDrop()
-        hosting.onDropFolders = { [weak self] urls in
-            self?.addFolderPages(urls)
+        hosting.onDropFiles = { [weak self] urls, viewPoint, optionHeld in
+            self?.dropFiles(urls, at: viewPoint, move: optionHeld)
+        }
+        hosting.onDropHover = { [weak self] point in
+            self?.hoverDrop(at: point)
         }
         hosting.onDragEnter = { [weak self] in
             guard let self else { return }
@@ -660,6 +713,7 @@ final class RingController {
         // 直接切过去展示：拖进来就能看到结果，不用再去翻页。
         pageIndex = target
         folderSubPath = ""
+        folderBrowseRoot = nil
         refreshPage()
         let defaults = UserDefaults.standard
         defaults.set(panels.panels[target].id, forKey: LastSpot.panelID)
@@ -667,6 +721,138 @@ final class RingController {
         // 拖放结束后指针多半还在面板上，别立刻收起。
         cancelHide()
         scheduleHide()
+    }
+
+    // MARK: 文件拖放 → 存进文件夹
+
+    /// 当前聚焦位置（跟 RingView.focusPosition 同一套公式），用于把落点换算成药丸序号。
+    private var dropFocus: CGFloat {
+        let last = CGFloat(pageItems.count - 1)
+        guard last > metrics.edgePad * 2 else { return wheel.cur + wheel.rubber }
+        return min(max(wheel.cur, metrics.edgePad), last - metrics.edgePad) + wheel.rubber
+    }
+
+    /// 某颗药丸中心的视图坐标（跟 RingView.chip 的定位同一套几何）。
+    private func dropChipCenter(_ idx: Int, layout: BandLayout) -> CGPoint {
+        let rel = (CGFloat(idx) - dropFocus) * metrics.chipStep
+        let a = layout.angle + rel
+        let p = CGPoint(x: layout.center.x + cos(a) * metrics.arcRadius,
+                        y: layout.center.y + sin(a) * metrics.arcRadius)
+        // 贴左/右时药丸整体往屏幕内挪半个身位；贴上下时不挪。
+        let half = chipWidthForDisplay(pageItems[idx].name) / 2
+        switch layout.edge {
+        case .left:  return CGPoint(x: p.x + half, y: p.y)
+        case .right: return CGPoint(x: p.x - half, y: p.y)
+        case .top, .bottom: return p
+        }
+    }
+
+    /// 药丸显示宽度。名字宽度缓存由 RingView 持有时，这里用一个近似值即可——
+    /// 落点判断只需要区分「哪一颗」，半颗宽度的误差不影响结论。
+    private func chipWidthForDisplay(_ name: String) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 14.5, weight: .medium)
+        let textW = (name as NSString).size(withAttributes: [.font: font]).width
+        return min(max(textW + 3.5 + metrics.chipHeight - 7 + 10 + 10 + 12 + 2,
+                       metrics.chipMinWidth), metrics.chipWidth)
+    }
+
+    /// 落点视图坐标 → 最近药丸序号；超出可点范围返回 nil。
+    private func dropIndex(at viewPoint: CGPoint, layout: BandLayout) -> Int? {
+        guard !pageItems.isEmpty else { return nil }
+        var best: Int?
+        var bestDist: CGFloat = .greatestFiniteMagnitude
+        let reach = Int(ceil(metrics.chipSpan / metrics.chipStep)) + 1
+        let lo = max(0, Int(floor(dropFocus)) - reach)
+        let hi = min(pageItems.count - 1, Int(ceil(dropFocus)) + reach)
+        for idx in lo...hi {
+            let c = dropChipCenter(idx, layout: layout)
+            let d = hypot(viewPoint.x - c.x, viewPoint.y - c.y)
+            if d < bestDist { bestDist = d; best = idx }
+        }
+        // 太远（落在刻度带外侧空白）就不认定任何药丸。
+        return bestDist <= metrics.chipPitch * 1.6 ? best : nil
+    }
+
+    /// 拖动悬停：把命中药丸记下来，交给视图高亮。
+    private func hoverDrop(at viewPoint: CGPoint?) {
+        guard let viewPoint, panel != nil else {
+            page.dropTargetIndex = nil
+            return
+        }
+        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
+        page.dropTargetIndex = dropIndex(at: viewPoint, layout: layout)
+    }
+
+    /// 文件落到面板上：判断目标文件夹，把文件复制（或 Option 移动）进去。
+    private func dropFiles(_ urls: [URL], at viewPoint: CGPoint, move: Bool) {
+        guard panels.panels.indices.contains(pageIndex),
+              panels.panels[pageIndex].isFolder else {
+            // 落在非文件夹页：若拖的全是文件夹，退回旧行为——建文件夹页。
+            let folders = urls.filter { urlIsDirectory($0) }
+            if !folders.isEmpty { addFolderPages(folders) }
+            return
+        }
+        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
+        let idx = dropIndex(at: viewPoint, layout: layout)
+
+        // 落在一颗「文件夹」药丸上 → 存进那个文件夹；否则存进当前浏览目录。
+        var targetDir: URL?
+        if let idx, pageItems.indices.contains(idx) {
+            let item = pageItems[idx]
+            if item.kind == .folder || item.kind == .goUp {
+                targetDir = item.url
+            }
+        }
+        if targetDir == nil {
+            if let root = folderBrowseRoot {
+                let dir = URL(fileURLWithPath: root, isDirectory: true)
+                    .appendingPathComponent(folderSubPath, isDirectory: true)
+                targetDir = dir
+            } else if let first = panels.panels[pageIndex].effectivePaths.first {
+                targetDir = URL(fileURLWithPath: first, isDirectory: true)
+            }
+        }
+        guard let dir = targetDir, urlIsDirectory(dir) else { return }
+        importFiles(urls, into: dir, move: move)
+    }
+
+    private func urlIsDirectory(_ url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    /// 把文件复制/移动进目标目录，同名自动加序号，不覆盖已有文件。
+    private func importFiles(_ urls: [URL], into dir: URL, move: Bool) {
+        let fm = FileManager.default
+        for url in urls {
+            let name = url.lastPathComponent
+            var dest = dir.appendingPathComponent(name)
+            if fm.fileExists(atPath: dest.path) {
+                let base = (name as NSString).deletingPathExtension
+                let ext = (name as NSString).pathExtension
+                var n = 2
+                while true {
+                    let candidate = ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)"
+                    let path = dir.appendingPathComponent(candidate).path
+                    if !fm.fileExists(atPath: path) {
+                        dest = dir.appendingPathComponent(candidate)
+                        break
+                    }
+                    n += 1
+                }
+            }
+            do {
+                if move {
+                    try fm.moveItem(at: url, to: dest)
+                } else {
+                    try fm.copyItem(at: url, to: dest)
+                }
+            } catch {
+                Debug.log("import failed \(name): \(error.localizedDescription)")
+            }
+        }
+        // 导入后重扫当前目录，让新文件立刻出现在拨盘上。
+        refreshPage()
     }
 
     // MARK: 设置面板用的小接口
@@ -913,8 +1099,9 @@ final class RingController {
     /// 点页点 / 手势共用：跳到指定页。空页也能停：要能看到空页提示、从那里再翻走。
     func pickPage(_ index: Int) {
         guard panels.panels.indices.contains(index), index != pageIndex else { return }
-        // 切页：文件夹深度归零，从根算起。
+        // 切页：文件夹页回到收纳盘顶层。
         folderSubPath = ""
+        folderBrowseRoot = nil
         transition(to: pageItemsFor(index, subPath: ""), index: index,
                    direction: index > pageIndex ? 1 : -1)
     }
@@ -944,6 +1131,7 @@ final class RingController {
         guard next != pageIndex else { return }
         lastFlip = Date()
         folderSubPath = ""
+        folderBrowseRoot = nil
         transition(to: pageItemsFor(next, subPath: ""), index: next, direction: delta, fromEdge: fromEdge)
     }
 
@@ -1011,8 +1199,19 @@ final class RingController {
         guard panels.panels.indices.contains(index) else { return [] }
         let panel = panels.panels[index]
         if panel.isFolder {
-            guard let root = panel.folderPath else { return [] }
-            return catalog.folderItems(root: root, subPath: subPath)
+            // 收纳盘顶层：列各根文件夹 + 添加按钮。没进任何文件夹时是这个形态。
+            guard let root = folderBrowseRoot else {
+                return catalog.folderTopItems(paths: panel.effectivePaths, browsing: false)
+            }
+            // 已进入某根文件夹：列它的直接子项。
+            var items = catalog.folderItems(root: root, subPath: subPath)
+            // 在该文件夹的根（没有 goUp）时补一颗「返回收纳盘」，否则只能滚出去回头。
+            if subPath.isEmpty {
+                items.insert(RingItem(id: "__folder_back_to_top__", name: "返回文件夹列表",
+                                      url: URL(fileURLWithPath: root), hue: 0.6,
+                                      icon: nil, kind: .goUp), at: 0)
+            }
+            return items
         }
         return catalog.items(for: panel,
                              recentIDs: recents.orderedIDs,
@@ -1026,6 +1225,7 @@ final class RingController {
         page.isFrequent = p?.isFrequent ?? false
         page.isFolder = p?.isFolder ?? false
         page.folderSubPath = p?.isFolder == true ? folderSubPath : ""
+        page.folderAtTop = p?.isFolder == true && folderBrowseRoot == nil
     }
 
     /// 设置面板里改完页内容后回调：正在展示的那一页如果对不上了就重摆。
@@ -1131,50 +1331,84 @@ final class RingController {
             NSWorkspace.shared.open(item.url)
             hide()
         case .folder:
-            // 子文件夹：进入下一级，不新开访达窗口。留在拨盘上继续浏览。
+            // 文件夹：顶层时进入这个根文件夹；内部时进入子目录。
             enterFolder(item)
         case .goUp:
             folderGoUp()
+        case .addFolder:
+            addFolderViaPicker()
         }
     }
 
-    /// 点开子文件夹：把该项的相对路径接在当前浏览路径后面，重扫这一页。
-    private func enterFolder(_ item: RingItem) {
-        guard panels.panels.indices.contains(pageIndex),
-              let root = panels.panels[pageIndex].folderPath else { return }
-        let rootURL = URL(fileURLWithPath: root, isDirectory: true)
-        let itemPath = item.url.standardizedFileURL.path
-        // 从绝对路径里剥掉根路径前缀，得到相对子目录。
-        let rel = (itemPath.hasPrefix(rootURL.path + "/"))
-            ? String(itemPath.dropFirst(rootURL.path.count + 1)) : ""
-        folderSubPath = rel
-        let items = pageItemsFor(pageIndex, subPath: rel)
+    /// 通用「换一屏内容」：收起面板时只做一次浅提亮，交代内容换过了。
+    private func showFolderItems(_ items: [RingItem]) {
         pageItems = items
         page.items = items
         syncPageKind(pageIndex)
         wheel.reset(count: items.count)
         wheel.seed(0)
         resyncTick()
-        // 用很浅的一次提亮交代「内容换过了」，不收起拨盘。
         var snap = Transaction()
         snap.disablesAnimations = true
         withTransaction(snap) { page.opacity = 0.82 }
         withAnimation(.easeOut(duration: 0.14)) { page.opacity = 1 }
+        cancelHide()
+        scheduleHide()
     }
 
-    /// 文件夹页里点「返回上级」：退一层（到根则不动）。
+    /// 点开文件夹：顶层时设它为当前根；内部时按绝对路径算相对子目录。
+    private func enterFolder(_ item: RingItem) {
+        guard panels.panels.indices.contains(pageIndex) else { return }
+        let itemPath = item.url.standardizedFileURL.path
+        if folderBrowseRoot == nil {
+            // 从收纳盘顶层进入某个根文件夹。
+            folderBrowseRoot = itemPath
+            folderSubPath = ""
+        } else if let root = folderBrowseRoot {
+            // 内部子文件夹：从绝对路径剥掉根前缀得到相对路径。
+            let rel = (itemPath.hasPrefix(root + "/"))
+                ? String(itemPath.dropFirst(root.count + 1)) : ""
+            folderSubPath = rel
+        }
+        showFolderItems(pageItemsFor(pageIndex, subPath: folderSubPath))
+    }
+
+    /// 「返回上级」：子目录退一层；到了文件夹根就回收纳盘顶层。
     func folderGoUp() {
         guard page.isFolder else { return }
-        if folderSubPath.isEmpty { return }
-        let parts = folderSubPath.split(separator: "/", omittingEmptySubsequences: true)
-        folderSubPath = parts.count <= 1 ? "" : parts.dropLast().joined(separator: "/")
-        let items = pageItemsFor(pageIndex, subPath: folderSubPath)
-        pageItems = items
-        page.items = items
-        syncPageKind(pageIndex)
-        wheel.reset(count: items.count)
-        wheel.seed(0)
-        resyncTick()
+        if !folderSubPath.isEmpty {
+            let parts = folderSubPath.split(separator: "/", omittingEmptySubsequences: true)
+            folderSubPath = parts.count <= 1 ? "" : parts.dropLast().joined(separator: "/")
+        } else {
+            // 已在文件夹根：退回收纳盘，列所有文件夹。
+            folderBrowseRoot = nil
+        }
+        showFolderItems(pageItemsFor(pageIndex, subPath: folderSubPath))
+    }
+
+    /// 收纳盘顶层点「添加文件夹」：弹 NSOpenPanel 选目录，加入当前文件夹页。
+    private func addFolderViaPicker() {
+        guard panels.panels.indices.contains(pageIndex) else { return }
+        let panelID = panels.panels[pageIndex].id
+        let open = NSOpenPanel()
+        open.canChooseFiles = false
+        open.canChooseDirectories = true
+        open.allowsMultipleSelection = true
+        open.prompt = "加入文件夹"
+        open.title = "选择要加入的文件夹"
+        guard let host = self.panel ?? NSApp.keyWindow else {
+            open.runModal()
+            if open.urls.count > 0 {
+                for url in open.urls where self.panels.addFolder(to: panelID, path: url.path) {}
+                self.refreshPage()
+            }
+            return
+        }
+        open.beginSheetModal(for: host) { [weak self] result in
+            guard let self, result == .OK else { return }
+            for url in open.urls where self.panels.addFolder(to: panelID, path: url.path) {}
+            self.refreshPage()
+        }
     }
 }
 
@@ -1215,6 +1449,8 @@ private struct RingRoot: View {
                  isRecentPage: page.isRecent,
                  isFrequentPage: page.isFrequent,
                  isFolderPage: page.isFolder,
+                 folderAtTop: page.folderAtTop,
+                 dropTargetIndex: page.dropTargetIndex,
                  onOpenSettings: onOpenSettings)
     }
 }
