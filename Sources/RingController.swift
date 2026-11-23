@@ -69,12 +69,15 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     var onDragOutEnd: ((NSDragOperation) -> Void)?
     private var dragHighlight = false
 
-    /// 按住文件药丸准备拖出的屏幕起点与 URL。nil = 这次按下不是可拖出的文件。
+    /// 按住文件 / 文件夹药丸准备拖出的屏幕起点与 URL。nil = 这次按下不是可拖出的项。
     private var dragOutStart: NSPoint?
     private var dragOutFile: URL?
+    /// 这次按下的是文件夹：点击要能钻进去，拖出阈值比文件高一截，防误触。
+    private var dragOutIsFolder = false
     /// 已经进入拖出模式：这次 mouseUp 不能当点击启动文件。
     private(set) var draggingOut = false
     private let dragOutThreshold: CGFloat = 10
+    private let folderDragThreshold: CGFloat = 24
 
     /// 注册文件 URL 拖放。在 show() 里创建 hosting 后调用一次即可。
     func registerFolderDrop() {
@@ -129,14 +132,20 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
             panStart = NSEvent.mouseLocation
             dragOutStart = nil
             dragOutFile = nil
+            dragOutIsFolder = false
         } else if let url = dragOutURLAt?(viewPoint) {
             dragOutStart = NSEvent.mouseLocation
             dragOutFile = url
+            // 文件夹点一下要钻进去，拖出得是「明确在拖」：阈值比文件大一截。
+            var isDir: ObjCBool = false
+            dragOutIsFolder = FileManager.default.fileExists(atPath: url.path,
+                                                             isDirectory: &isDir) && isDir.boolValue
             panStart = nil
         } else {
             panStart = nil
             dragOutStart = nil
             dragOutFile = nil
+            dragOutIsFolder = false
         }
         panning = false
         draggingOut = false
@@ -161,7 +170,8 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
         // 之后的鼠标事件交给 AppKit 的拖拽会话，不再滚 app。
         if let start = dragOutStart, let file = dragOutFile {
             let now = NSEvent.mouseLocation
-            if !draggingOut, hypot(now.x - start.x, now.y - start.y) >= dragOutThreshold {
+            let threshold = dragOutIsFolder ? folderDragThreshold : dragOutThreshold
+            if !draggingOut, hypot(now.x - start.x, now.y - start.y) >= threshold {
                 draggingOut = true
                 onDragOutBegin?()
                 let item = NSDraggingItem(pasteboardWriter: file as NSURL)
@@ -174,6 +184,7 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
                     guard let self else { return }
                     self.dragOutStart = nil
                     self.dragOutFile = nil
+                    self.dragOutIsFolder = false
                     self.draggingOut = false
                     self.onDragOutEnd?(operation)
                 }
@@ -197,6 +208,7 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
         panning = false
         dragOutStart = nil
         dragOutFile = nil
+        dragOutIsFolder = false
         draggingOut = false
         lastPoint = nil
         // 换边 / 拖出过就不把 mouseUp 交给 SwiftUI，否则松手会误触发药丸的点击启动。
@@ -708,8 +720,9 @@ final class RingController {
             // 钻进某个文件夹后看到的子项只是磁盘内容，拖出去是副本，不该取消收录。
             if self.panels.panels.indices.contains(self.pageIndex) {
                 let panel = self.panels.panels[self.pageIndex]
-                self.dragOutFromShelf = panel.isFilePage
-                    || (panel.isFolder && self.folderBrowseRoot == nil)
+                // 钻进文件夹后看到的是磁盘内容，拖出来只是副本，不算取消收录。
+                self.dragOutFromShelf = (panel.isFilePage || panel.isFolder)
+                    && self.folderBrowseRoot == nil
             } else {
                 self.dragOutFromShelf = false
             }
@@ -1065,7 +1078,8 @@ final class RingController {
               panels.panels.indices.contains(pageIndex) else { return }
         let current = panels.panels[pageIndex]
         let isFolderTop = current.isFolder && folderBrowseRoot == nil
-        let mixedTop = current.isFilePage
+        // 混合页钻进子目录后也是磁盘内容，右键不再弹「移出收藏」。
+        let mixedTop = current.isFilePage && folderBrowseRoot == nil
         guard isFolderTop || mixedTop else { return }
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         guard let idx = dropIndex(at: viewPoint, layout: layout),
@@ -1676,22 +1690,25 @@ final class RingController {
     private func pageItemsFor(_ index: Int, subPath: String) -> [RingItem] {
         guard panels.panels.indices.contains(index) else { return [] }
         let panel = panels.panels[index]
-        if panel.isFilePage {
-            // 混合收纳页：收录的文件夹 + 文件一起列，按名字排。
-            return catalog.folderTopItems(paths: panel.effectivePaths,
-                                          browsing: false,
-                                          filePaths: panel.filePaths ?? [])
-        }
-        if panel.isFolder {
-            // 收纳盘顶层：列各根文件夹 + 添加按钮。没进任何文件夹时是这个形态。
+        // 混合页和文件夹页一样能「点文件夹钻进去」——之前只有文件夹页认 folderBrowseRoot，
+        // 混合页点文件夹看似没反应（列表还是顶层），小夭说的「打不开」就是这个。
+        if panel.isFilePage || panel.isFolder {
             guard let root = folderBrowseRoot else {
+                if panel.isFilePage {
+                    // 混合页顶层：文件夹在上、两颗入口在中、文件在下。
+                    return catalog.folderTopItems(paths: panel.effectivePaths,
+                                                  browsing: false,
+                                                  filePaths: panel.filePaths ?? [])
+                }
+                // 收纳盘顶层：列各根文件夹 + 两颗入口。
                 return catalog.folderTopItems(paths: panel.effectivePaths, browsing: false)
             }
             // 已进入某根文件夹：列它的直接子项。
             var items = catalog.folderItems(root: root, subPath: subPath)
-            // 在该文件夹的根（没有 goUp）时补一颗「返回收纳盘」，否则只能滚出去回头。
+            // 在该文件夹的根（没有 goUp）时补一颗「返回」，否则只能滚出去回头。
             if subPath.isEmpty {
-                items.insert(RingItem(id: "__folder_back_to_top__", name: "返回文件夹列表",
+                items.insert(RingItem(id: "__folder_back_to_top__",
+                                      name: panel.isFilePage ? "返回收藏页" : "返回文件夹列表",
                                       url: URL(fileURLWithPath: root), hue: 0.6,
                                       icon: nil, kind: .goUp), at: 0)
             }
@@ -1709,8 +1726,9 @@ final class RingController {
         page.isFrequent = p?.isFrequent ?? false
         page.isFolder = p?.isFolder ?? false
         page.isFilePage = p?.isFilePage ?? false
-        page.folderSubPath = p?.isFolder == true ? folderSubPath : ""
-        page.folderAtTop = p?.isFolder == true && folderBrowseRoot == nil
+        let browsable = page.isFolder || page.isFilePage
+        page.folderSubPath = browsable ? folderSubPath : ""
+        page.folderAtTop = browsable && folderBrowseRoot == nil
     }
 
     /// 设置面板里改完页内容后回调：正在展示的那一页如果对不上了就重摆。
@@ -1866,7 +1884,7 @@ final class RingController {
 
     /// 「返回上级」：子目录退一层；到了文件夹根就回收纳盘顶层。
     func folderGoUp() {
-        guard page.isFolder else { return }
+        guard page.isFolder || page.isFilePage else { return }
         if !folderSubPath.isEmpty {
             let parts = folderSubPath.split(separator: "/", omittingEmptySubsequences: true)
             folderSubPath = parts.count <= 1 ? "" : parts.dropLast().joined(separator: "/")
