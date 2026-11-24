@@ -20,6 +20,8 @@ enum PrefKey {
     static let soundVolume = "orbit.soundVolume"
     /// 拨盘玻璃背景开关。缺省=开；只有显式关掉才写 false。
     static let dialBackdrop = "orbit.dialBackdrop"
+    /// 刻度弧底下的玻璃底开关。缺省=关（新功能，默认不垫）。
+    static let dialTickGlass = "orbit.dialTickGlass"
 }
 
 /// Orbit 的外观模式：跟随系统 / 浅色 / 深色。
@@ -79,6 +81,13 @@ final class SettingsStore: ObservableObject {
             controller?.dialAppearance.backdrop = dialBackdrop
         }
     }
+    /// 刻度玻璃底：默认关，读写同一个 DialAppearance（它自己落盘）。
+    @Published var dialTickGlass: Bool = false {
+        didSet {
+            guard ready else { return }
+            controller?.dialAppearance.tickGlass = dialTickGlass
+        }
+    }
 
     private weak var controller: RingController?
     private var ready = false
@@ -105,6 +114,7 @@ final class SettingsStore: ObservableObject {
         soundVolume = controller.soundVolume
         // 玻璃背景：DialAppearance 自己从 UserDefaults 读过，这里取真值回填。
         dialBackdrop = controller.dialAppearance.backdrop
+        dialTickGlass = controller.dialAppearance.tickGlass
         // 外观在 bind 时应用一次（无动画、无需等设置面板打开）。
         let raw = UserDefaults.standard.string(forKey: PrefKey.appearance) ?? ""
         appearance = AppearanceMode(rawValue: raw) ?? .system
@@ -487,6 +497,13 @@ struct SettingsView: View {
                     }
                     captionText("关掉后去掉整盘那圈磨砂，背景变透明；每个 app 图标自己的玻璃底始终保留。只作用于 Sidle，不改变系统外观。")
                     rowDivider
+                    settingRow("刻度玻璃底") {
+                        Toggle("刻度玻璃底", isOn: $store.dialTickGlass)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                    captionText("给刻度那圈单独垫一块同款液态玻璃，深浅混搭的壁纸上刻度更清楚。默认关闭；开启后会跟整盘磨砂叠在一起。")
                     settingRow("开机启动") {
                         Toggle("开机启动", isOn: $store.launchAtLogin)
                             .labelsHidden()

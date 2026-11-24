@@ -216,11 +216,19 @@ final class DialAppearance: ObservableObject {
     @Published var backdrop: Bool {
         didSet { UserDefaults.standard.set(backdrop, forKey: PrefKey.dialBackdrop) }
     }
+    /// 刻度弧底下的那块液态玻璃（0.11.4 新加）。默认关：只在用户主动开时才垫，
+    /// 避免跟整盘磨砂叠成两层；开了就跟药丸同款材质托住刻度。
+    @Published var tickGlass: Bool {
+        didSet { UserDefaults.standard.set(tickGlass, forKey: PrefKey.dialTickGlass) }
+    }
     init() {
         let defaults = UserDefaults.standard
         // 没存过 = 默认开；只有显式关掉才写 false。
         let has = defaults.object(forKey: PrefKey.dialBackdrop) != nil
         backdrop = has ? defaults.bool(forKey: PrefKey.dialBackdrop) : true
+        // 刻度玻璃底：没存过 = 默认关（新功能，不动老用户的既有观感）。
+        let hasTick = defaults.object(forKey: PrefKey.dialTickGlass) != nil
+        tickGlass = hasTick ? defaults.bool(forKey: PrefKey.dialTickGlass) : false
     }
 }
 
@@ -238,6 +246,7 @@ private struct DialBackdrop: View, Equatable {
     let metrics: RingMetrics
     let layout: BandLayout
     let showBackdrop: Bool
+    let showTickGlass: Bool
     let scheme: ColorScheme
 
     private var center: CGPoint { layout.center }
@@ -247,10 +256,9 @@ private struct DialBackdrop: View, Equatable {
         ZStack(alignment: .topLeading) {
             hitBand
             if showBackdrop { panelBackdrop }
-            // 刻度带的弧形玻璃底：跟药丸 ChipBackdrop 同款材质，始终保留
-            // （跟页码条一样属于刻度自身的一部分，不受整盘背景开关影响）。
-            // 静态层、两端渐隐，不随滚动重建。
-            tickGlassBand
+            // 刻度带的弧形玻璃底：跟药丸 ChipBackdrop 同款材质，由「刻度玻璃底」
+            // 开关控制（默认关）。静态层、两端渐隐，不随滚动重建。
+            if showTickGlass { tickGlassBand }
         }
     }
 
@@ -475,6 +483,7 @@ struct RingView: View {
             DialBackdrop(metrics: metrics,
                          layout: layout,
                          showBackdrop: dialAppearance.backdrop,
+                         showTickGlass: dialAppearance.tickGlass,
                          scheme: scheme)
                 .equatable()
             // 滚动条压在窗口最边上，得先画，否则会盖住药丸。
