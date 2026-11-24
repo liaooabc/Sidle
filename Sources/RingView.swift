@@ -382,9 +382,11 @@ struct RingView: View {
     @Environment(\.colorScheme) private var scheme
 
     /// 跟着系统外观走的墨色：深色模式白、浅色模式黑。
-    /// 刻度和滚动条直接用它画，不再叠反色光晕——那层边会随深浅模式黑白翻转，
-    /// 看着像多了一圈奇怪的光影。
     private var ink: Color { scheme == .dark ? .white : .black }
+
+    /// 反色描边：墨色融进背景时（黑刻度压在深色湖水上、白刻度压在浅色雪地上）
+    /// 这圈淡边把轮廓勾出来。深浅各取反色，两端都保证看得清。
+    private var edge: Color { scheme == .dark ? .black : .white }
 
     /// 刻度和滚动条共用的一根线的规格，保证两者长度、粗细完全一致。
     /// 刻度自身只有「每 3 根的长刻度」会额外粗到 3.9，那是刻度的强调，不参与对齐。
@@ -671,9 +673,16 @@ struct RingView: View {
                     // 长刻度 3.9 只是刻度自身的强调；原来 16×2.4 在 Retina 上偏细碎。
                     let w = tickLineLength * (0.88 + 0.12 * dim)
                     let h = abs(i) % 3 == 0 ? 3.9 : tickLineWeight
-                    // 就一根纯墨色刻度，不叠反色细边、不加光晕。
+                    // 墨色刻度 + 一圈很淡的反色描边：浅雪山/深湖水这种混搭壁纸上，
+                    // 纯黑刻度在深色区域会融进去，白边把轮廓勾出来（深色模式反过来）。
+                    // 描边透明度乘 vis，跟刻度一起在两端渐隐，不会突然冒出一圈边。
+                    let bodyAlpha = (base + gain * dim) * vis
                     Capsule()
-                        .fill(ink.opacity((base + gain * dim) * vis))
+                        .fill(ink.opacity(bodyAlpha))
+                        .overlay(
+                            Capsule()
+                                .stroke(edge.opacity(bodyAlpha * 0.55), lineWidth: 0.9)
+                        )
                         .frame(width: w, height: h)
                         .rotationEffect(.radians(a))
                         .position(x: center.x + cos(a) * rt, y: center.y + sin(a) * rt)
@@ -684,6 +693,10 @@ struct RingView: View {
             // 不会像两根错位的线。比普通刻度长、用长刻度的粗细，作稳定的中心标记。
             Capsule()
                 .fill(ink.opacity(scheme == .dark ? 0.9 : 1.0))
+                .overlay(
+                    Capsule()
+                        .stroke(edge.opacity(scheme == .dark ? 0.5 : 0.55), lineWidth: 0.9)
+                )
                 .frame(width: tickLineLength * 1.7, height: 3.9)
                 .rotationEffect(.radians(angle))
                 .position(x: center.x + cos(angle) * rt, y: center.y + sin(angle) * rt)
@@ -976,7 +989,8 @@ struct RingView: View {
         let barArcLength = max(barLength - lw, 1)
         let frac = min(1, barArcLength / max(rBar * 2 * tSpan, 1))
         let from = progress * (1 - frac)
-        // 颜色跟刻度、页点统一用墨色（深色白、浅色黑），不叠光晕或反色描边。
+        // 颜色跟刻度、页点统一用墨色（深色白、浅色黑）；同样加一圈淡反色描边，
+        // 免得它压在深色背景上时整条融进去，跟旁边的刻度看着不一致。
 
         // 自己采样画弧：addArc 的 clockwise 在 SwiftUI 坐标系里容易搞反方向，
         // 采样能保证起点一定在弧的上端（progress = 0）。
@@ -992,10 +1006,15 @@ struct RingView: View {
             p.addLines(points)
         }
 
-        // 整条一次 stroke，圆头收尾就够了：不做首尾逐段虚化，也不叠反色细边。
+        // 整条一次 stroke，圆头收尾：底下垫一条略粗的淡反色线当描边，
+        // 再压墨色主线，深色背景上也有轮廓。
         let seg = arc.trim(from: from, to: min(from + frac, 1))
         let style = StrokeStyle(lineWidth: lw, lineCap: .round)
-        return seg.stroke(ink.opacity(0.9), style: style)
+        let edgeStyle = StrokeStyle(lineWidth: lw + 1.8, lineCap: .round)
+        return ZStack {
+            seg.stroke(edge.opacity(0.5), style: edgeStyle)
+            seg.stroke(ink.opacity(0.9), style: style)
+        }
             .opacity(barVisible ? 1 : 0)
             .animation(.easeInOut(duration: 0.15), value: barVisible)
             .allowsHitTesting(false)
