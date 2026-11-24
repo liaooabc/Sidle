@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = SettingsStore()
     private lazy var settingsWindow = SettingsWindowController(store: store, controller: controller)
     private var statusItem: NSStatusItem?
+    private var statusMenu: NSMenu?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -107,29 +108,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let button = item.button {
             button.image = makeMenuBarIcon(anchor: controller.anchor)
             button.setAccessibilityLabel("Sidle")
+            // 左右键都走 button 的 action，自己在 statusItemClicked 里分流：
+            // 左键 toggle 面板，右键弹菜单。不能给 item.menu 赋值——那会让左键被系统拿去弹菜单。
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.target = self
+            button.action = #selector(statusItemClicked(_:))
         }
 
         let menu = NSMenu()
-        let settings = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
-        settings.target = self
-        menu.addItem(settings)
-
-        let preview = NSMenuItem(title: "预览一次", action: #selector(preview), keyEquivalent: "")
-        preview.target = self
-        menu.addItem(preview)
-
-        let rescan = NSMenuItem(title: "重新扫描应用", action: #selector(rescan), keyEquivalent: "")
-        rescan.target = self
-        menu.addItem(rescan)
-
+        menu.addItem(menuItem("关于 Sidle", symbol: "info.circle",
+                              action: #selector(showAbout)))
+        menu.addItem(menuItem("设置 Sidle", symbol: "gearshape",
+                              action: #selector(openSettings), key: ","))
+        menu.addItem(menuItem("重新扫描", symbol: "arrow.triangle.2.circlepath",
+                              action: #selector(rescan)))
+        menu.addItem(menuItem("检测更新", symbol: "square.and.arrow.down",
+                              action: #selector(checkForUpdates)))
         menu.addItem(.separator())
+        menu.addItem(menuItem("退出 Sidle", symbol: "power",
+                              action: #selector(quit), key: "q"))
 
-        let quit = NSMenuItem(title: "退出 Sidle", action: #selector(quit), keyEquivalent: "q")
-        quit.target = self
-        menu.addItem(quit)
-
-        item.menu = menu
+        statusMenu = menu
         statusItem = item
+    }
+
+    /// 带 SF Symbols 前缀的菜单项，图标按菜单主题自动染色。
+    private func menuItem(_ title: String, symbol: String,
+                          action: Selector, key: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = self
+        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+            image.isTemplate = true
+            item.image = image
+        }
+        return item
+    }
+
+    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+        let isRight = (NSApp.currentEvent?.type == .rightMouseUp
+                       || NSApp.currentEvent?.type == .rightMouseDown)
+        if isRight {
+            if let item = statusItem, let menu = statusMenu {
+                item.popUpMenu(menu)
+            }
+        } else {
+            controller.toggleFromMenuBar()
+        }
     }
 
     /// 菜单栏图标的简化版：屏幕边缘竖线 + 三颗药丸，中间那颗更靠右。
@@ -263,6 +287,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func rescan() {
         controller.reloadApps(force: true)
         store.refreshCount()
+    }
+
+    @objc private func showAbout() {
+        NSApp.orderFrontStandardAboutPanel(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// 打开 GitHub 上最新 release 的 API，取 tag_name 跟本机版本比。
+    /// 有新版就弹窗给「去看看」按钮打开 releases 页；没新版 / 网络失败也给明确反馈。
+    @objc private func checkForUpdates() {
+        let local = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let releasesPage = "https://github.com/liaooabc/Sidle/releases"
+        guard let url = URL(string: "https://api.github.com/repos/liaooabc/Sidle/releases/latest") else {
+            NSWorkspace.shared.open(URL(string: releasesPage)!)
+            return
+        }
+        URLSession.shared.dataTask(with: url) { data, response, error in
+            DispatchQueue.main.async {
+                let alert = NSAlert()
+                alert.messageText = "检测更新"
+                var remote: String?
+                if let data,
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let tag = json["tag_name"] as? String {
+                    remote = tag.trimmingCharacters(in: CharacterSet(charactersIn: "v"))
+                }
+                if let remote, remote.compare(local, options: .numeric) == .orderedDescending {
+                    alert.informativeText = "发现新版本 \(remote)，当前是 \(local)。是否打开发布页下载？"
+                    alert.addButton(withTitle: "去看看")
+                    alert.addButton(withTitle: "稍后")
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        NSWorkspace.shared.open(URL(string: releasesPage)!)
+                    }
+                } else if remote != nil {
+                    alert.informativeText = "当前已是最新版本 \(local)。"
+                    alert.addButton(withTitle: "好")
+                    alert.runModal()
+                } else {
+                    // 没网 / API 限流 / 还没发过 release：直接给个入口，别让用户以为没反应。
+                    alert.informativeText = "当前版本 \(local)。暂时没能读到最新版本信息，要打开发布页看看吗？"
+                    alert.addButton(withTitle: "打开发布页")
+                    alert.addButton(withTitle: "稍后")
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        NSWorkspace.shared.open(URL(string: releasesPage)!)
+                    }
+                }
+            }
+        }.resume()
     }
 
     @objc private func quit() {

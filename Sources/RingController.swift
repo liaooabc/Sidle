@@ -400,6 +400,8 @@ final class RingController {
     private var lastMonitored: NSEvent?
     private var candidate: (Anchor, Date)?
     private var armed = true
+    /// 菜单栏点出面板后临时钉住，指针移到面板上就解除（见 toggleFromMenuBar / poll）。
+    private var menuBarPin = false
     private var hideWork: DispatchWorkItem?
     private var lastScan = Date.distantPast
     /// 最近一次「竖向滚 app」的时刻：滚动条停手 0.8 秒后淡出。
@@ -539,9 +541,12 @@ final class RingController {
             // 从设置面板点「预览」时，指针本来就是离开面板的，不能让它 0.26s 后收起来。
             // 拖动换边期间也绝不能收——窗口正跟着指针走，任何一帧的滞后都会被误判成「离开了」。
             // 右键菜单 / app 选页窗口开着时指针在弹窗上（不在拨盘矩形里），也不能收。
-            if isPanning || isDraggingOut || previewUntil != nil || actionMenu != nil
-                || appPicker != nil
-                || panel.frame.insetBy(dx: -24, dy: -24).contains(point) {
+            // 菜单栏点出的面板先钉住；指针一进面板（含 24pt 容差）就解钉，
+            // 之后交给正常判定：停在面板上不收、离开就收。
+            let inPanel = panel.frame.insetBy(dx: -24, dy: -24).contains(point)
+            if menuBarPin && inPanel { menuBarPin = false }
+            if menuBarPin || isPanning || isDraggingOut || previewUntil != nil || actionMenu != nil
+                || appPicker != nil || inPanel {
                 cancelHide()
             } else {
                 scheduleHide()
@@ -1294,7 +1299,21 @@ final class RingController {
         }
     }
 
+    /// 菜单栏左键专用：面板开着就收，没开就弹。
+    /// 从菜单栏点出时指针还停在屏幕顶上、离面板很远，正常轮询 0.26s 就会收掉；
+    /// 所以先把面板钉住，等指针走到面板上再交还常规判定（指针一进面板就解钉）。
+    func toggleFromMenuBar() {
+        if panel != nil {
+            hide()
+        } else {
+            guard let screen = NSScreen.main else { return }
+            menuBarPin = true
+            show(on: screen)
+        }
+    }
+
     func hide() {
+        menuBarPin = false
         dismissActionMenu(rescheduleHide: false)
         hideWork?.cancel()
         hideWork = nil
