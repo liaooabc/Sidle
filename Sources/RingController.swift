@@ -475,17 +475,33 @@ final class RingController {
 
     // MARK: 指针轮询
 
+    /// 从面板外框裁出「贴屏幕边」的触发区。
+    /// - depth 传具体值：沿边长度保持面板全长，只把朝屏幕内那一维收到 depth pt。
+    /// - depth 传 nil：原样返回整块面板外框（拖文件时用，落点提示尽早出现）。
+    private func triggerZone(from full: CGRect, edge: Edge, depth: CGFloat?) -> CGRect {
+        guard let depth else { return full }
+        switch edge {
+        case .left:   return CGRect(x: full.minX, y: full.minY, width: depth, height: full.height)
+        case .right:  return CGRect(x: full.maxX - depth, y: full.minY, width: depth, height: full.height)
+        case .bottom: return CGRect(x: full.minX, y: full.minY, width: full.width, height: depth)
+        case .top:    return CGRect(x: full.minX, y: full.maxY - depth, width: full.width, height: depth)
+        }
+    }
+
     private func poll() {
         if previewMode { return }
         let point = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
         else { return }
         updateFileDragState()
-        // 触发区 = 面板展开后占据的整块矩形：鼠标进到面板范围就能唤出。
-        // 旧版四个角只有 26×26 的角块，得把鼠标怼到屏幕角尖才弹，面板本体却沿边铺了
-        // 好几百 pt——既难触发，弹出来后也不好接着滚。改成面板 frame 后，触发范围
-        // 和面板本体一致，四个角也一样宽松。
-        let zone = BandLayout(edge: anchor.edge, metrics: metrics).frame(on: screen.frame, anchor: anchor)
+        // 触发区 = 贴屏幕边的一条窄带（沿边长度仍等于面板全长，进深只留边沿 40pt）。
+        // 历史：最早四角 26×26 太难触发 → 改成整块面板 frame 又太宽松（鼠标往屏幕边
+        // 稍微一靠就弹）。现在折中：沿边照旧宽松、进深收紧，必须真的贴到边才唤出。
+        // 注意「不收起」判定用的是整块 panel.frame（下面 +24 那支），跟触发区无关，
+        // 所以弹出后鼠标往里走到药丸上照样不收、能接着滚。
+        // 拖文件时用完整面板范围（depth=nil），让落点提示一进边就出现、不必贴到 40pt。
+        let fullZone = BandLayout(edge: anchor.edge, metrics: metrics).frame(on: screen.frame, anchor: anchor)
+        let zone = triggerZone(from: fullZone, edge: anchor.edge, depth: fileDragActive ? nil : 40)
 
         if let panel {
             // 从设置面板点「预览」时，指针本来就是离开面板的，不能让它 0.26s 后收起来。
