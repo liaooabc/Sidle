@@ -366,21 +366,40 @@ enum Catalog {
         var items: [RingItem] = []
         let selfPath = Bundle.main.bundleURL.standardizedFileURL.path
 
+        /// 收一个 .app：路径去重、拿 bundle 真名，加进列表。
+        func collect(_ url: URL) {
+            let path = url.standardizedFileURL.path
+            if path == selfPath { return }
+            guard seen.insert(path).inserted else { return }
+            guard let bundle = Bundle(url: url) else { return }
+            let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? url.deletingPathExtension().lastPathComponent
+            let id = bundle.bundleIdentifier ?? path
+            items.append(RingItem(id: id, name: name, url: url,
+                                  hue: hue(for: id), icon: icon(for: url, path: path)))
+        }
+
         for root in roots {
             let urls = (try? fm.contentsOfDirectory(at: URL(fileURLWithPath: root),
-                                                    includingPropertiesForKeys: nil,
+                                                    includingPropertiesForKeys: [.isDirectoryKey],
                                                     options: [.skipsHiddenFiles])) ?? []
-            for url in urls where url.pathExtension == "app" {
-                let path = url.standardizedFileURL.path
-                if path == selfPath { continue }
-                guard seen.insert(path).inserted else { continue }
-                guard let bundle = Bundle(url: url) else { continue }
-                let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-                    ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
-                    ?? url.deletingPathExtension().lastPathComponent
-                let id = bundle.bundleIdentifier ?? path
-                items.append(RingItem(id: id, name: name, url: url,
-                                      hue: hue(for: id), icon: icon(for: url, path: path)))
+            for url in urls {
+                if url.pathExtension == "app" {
+                    // 顶层就是 app（绝大多数软件）。
+                    collect(url)
+                } else if let isDir = try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory,
+                          isDir {
+                    // Adobe 这类软件装在同名子文件夹里（/Applications/Adobe Photoshop 2027/
+                    // → Adobe Photoshop .app），再往下一层才拿得到。只下一层、且只认 .app：
+                    // 不递归进 .app 包内部（里面是数不清的嵌套 framework/helper）。
+                    let sub = (try? fm.contentsOfDirectory(at: url,
+                                                           includingPropertiesForKeys: nil,
+                                                           options: [.skipsHiddenFiles])) ?? []
+                    for child in sub where child.pathExtension == "app" {
+                        collect(child)
+                    }
+                }
             }
         }
         items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
