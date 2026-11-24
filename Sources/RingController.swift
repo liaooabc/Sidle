@@ -430,6 +430,9 @@ final class RingController {
     private var appPageDropMode = false
     private var appPageDropSavedItems: [RingItem] = []
     private var appPageDropSavedCursor: CGFloat = 0
+    /// 拖 app 悬停时最后高亮的那颗药丸序号。松手时优先认它，保证「看着哪颗就进哪页」；
+    /// 只有它失效（盘面变了 / 从没悬停过）才退回按落点坐标重算。
+    private var dragHoverTargetIndex: Int?
     /// 盘面正处于「文件拖入落点」状态（pageItems 是一颗「添加文件」药丸）。
     /// 跟 app 落点对称：拖进来时显示，松手/取消后恢复原盘面。
     private var fileDropMode = false
@@ -703,25 +706,34 @@ final class RingController {
         // 拖拽期间每帧重判一次，一旦读到就纠正盘面（draggingEntered 那边还有可靠兜底）。
         if active {
             let urls = sidleDragURLs(from: pb)
-            let appOnly = !urls.isEmpty && urls.allSatisfy {
-                $0.pathExtension.lowercased() == "app"
-            }
-            if appOnly != draggingAppOnly {
-                draggingAppOnly = appOnly
-                if appOnly {
-                    revealFolderOnShow = false
-                    page.dropHovering = false
-                    if fileDropMode { exitFileDropMode() }
-                    if panel != nil, !appPageDropMode { enterAppPageDropMode() }
-                } else {
-                    if appPageDropMode { exitAppPageDropMode() }
-                    let onFileTop = panels.panels.indices.contains(pageIndex)
-                        && panels.panels[pageIndex].isFilePage && folderBrowseRoot == nil
-                    if onFileTop, panel != nil { enterFileDropMode() }
+            // 读不到 URL 是「这一帧没证据」，不是「证据表明拖的不是 app」。
+            // 旧写法 `!urls.isEmpty && allSatisfy` 在读空时会得到 false，把已经确立的
+            // app 判定翻回普通文件 → exitAppPageDropMode（wheel 回 savedCursor），
+            // 下一帧 draggingUpdated 从可靠的 draggingPasteboard 又判回 app → enter
+            // （wheel.seed(0)）。两条路径反复打架，盘面药丸列表和焦点来回横跳，
+            // 同一个落点就被判到不同的页——这就是「乱跑的页」的根因。
+            // 读空时保持原判定，等有数据的帧或可靠的 draggingInfo 回调来定夺。
+            if !urls.isEmpty {
+                let appOnly = urls.allSatisfy {
+                    $0.pathExtension.lowercased() == "app"
                 }
-                // 判定翻转：提示条要从「页码圆点」换成「页药丸」（或反过来）。
-                // 面板已展开时 showDropGuide 会自己 early return，不干扰盘面。
-                if fileDragActive { showDropGuide() }
+                if appOnly != draggingAppOnly {
+                    draggingAppOnly = appOnly
+                    if appOnly {
+                        revealFolderOnShow = false
+                        page.dropHovering = false
+                        if fileDropMode { exitFileDropMode() }
+                        if panel != nil, !appPageDropMode { enterAppPageDropMode() }
+                    } else {
+                        if appPageDropMode { exitAppPageDropMode() }
+                        let onFileTop = panels.panels.indices.contains(pageIndex)
+                            && panels.panels[pageIndex].isFilePage && folderBrowseRoot == nil
+                        if onFileTop, panel != nil { enterFileDropMode() }
+                    }
+                    // 判定翻转：提示条要从「页码圆点」换成「页药丸」（或反过来）。
+                    // 面板已展开时 showDropGuide 会自己 early return，不干扰盘面。
+                    if fileDragActive { showDropGuide() }
+                }
             }
         }
 
@@ -792,6 +804,7 @@ final class RingController {
     private func exitAppPageDropMode() {
         guard appPageDropMode else { return }
         appPageDropMode = false
+        dragHoverTargetIndex = nil
         pageItems = appPageDropSavedItems
         page.items = pageItems
         page.dropTargetIndex = nil
@@ -1664,11 +1677,19 @@ final class RingController {
         let appInfos = appInfo(from: urls)
         guard !appInfos.isEmpty else { exitAppPageDropMode(); return }
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
-        var idx = dropIndex(at: viewPoint, layout: layout)
+        // 优先认松手前最后高亮的那颗：所见即所得，不受松手瞬间坐标细微抖动影响。
+        // 它失效（没悬停过 / 盘面换过）才按落点重算。用完全部清掉，避免污染下一次拖拽。
+        var idx = dragHoverTargetIndex
+        dragHoverTargetIndex = nil
+        if let i = idx, (!pageItems.indices.contains(i) || pageItems[i].kind != .appPage) {
+            idx = nil
+        }
+        if idx == nil { idx = dropIndex(at: viewPoint, layout: layout) }
         if idx == nil {
-            // 没压在任何药丸上：取离弧顶最近的一颗当落点。
-            let near = Int(min(max(wheel.cur.rounded(), CGFloat(0)), CGFloat(pageItems.count - 1)))
-            if pageItems.indices.contains(near), pageItems[near].kind == .appPage { idx = near }
+            // 还没压在任何药丸上：离落点最近的那颗 app 页药丸当落点，
+            // 而不是无条件回 wheel.cur——拖拽中焦点可能被重置到第一页，
+            // 那样会把 app 塞进错误的第一页，正是「乱跑的页」的另一来源。
+            idx = nearestAppPageIndex(at: viewPoint, layout: layout)
         }
         guard let idx, pageItems.indices.contains(idx),
               pageItems[idx].kind == .appPage else { exitAppPageDropMode(); return }
@@ -1863,16 +1884,36 @@ final class RingController {
         return bestDist <= metrics.chipPitch * 1.6 ? best : nil
     }
 
+    /// 不限距离，取离落点最近的一颗 app 页药丸。只在 app 落点松手时兜底用：
+    /// 宁可进到最靠近的那页，也不要因为落点偏了就丢回第一页。
+    private func nearestAppPageIndex(at viewPoint: CGPoint, layout: BandLayout) -> Int? {
+        var best: Int?
+        var bestDist: CGFloat = .greatestFiniteMagnitude
+        for idx in pageItems.indices where pageItems[idx].kind == .appPage {
+            let c = dropChipCenter(idx, layout: layout)
+            let d = hypot(viewPoint.x - c.x, viewPoint.y - c.y)
+            if d < bestDist { bestDist = d; best = idx }
+        }
+        return best
+    }
+
     /// 拖动悬停：把命中药丸记下来，交给视图高亮。
     /// 混合页顶层有东西拖进来时，开启「只显示添加文件提示卡」状态。
     private func hoverDrop(at viewPoint: CGPoint?) {
         guard let viewPoint, panel != nil else {
             page.dropTargetIndex = nil
+            // 这里不清 dragHoverTargetIndex：performDragOperation 松手时会先发
+            // onDropHover(nil) 再发落点，清早了就丢失用户亲眼看到的目标。
+            // 它的清理交给 exitAppPageDropMode / addAppsToDroppedPage。
             page.dropHovering = false
             return
         }
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
-        page.dropTargetIndex = dropIndex(at: viewPoint, layout: layout)
+        let hit = dropIndex(at: viewPoint, layout: layout)
+        page.dropTargetIndex = hit
+        // 只在 app 页落点模式下记：这颗高亮是用户松手前亲眼看到的目标，
+        // 松手时优先认它，避免边界抖动导致「看的是 A 页、进的是 B 页」。
+        if appPageDropMode { dragHoverTargetIndex = hit }
         // 落点药丸（app 页药丸 / 文件「添加文件」药丸）靠 dropTargetIndex 高亮即可。
         // 玻璃提示卡彻底不用了，任何拖拽都不再开 dropHovering。
         page.dropHovering = false
