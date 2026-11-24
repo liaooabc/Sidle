@@ -25,15 +25,32 @@ private final class AppPickerPanel: NativeGlassPanel {
 private final class DragOutSource: NSObject, NSDraggingSource {
     /// 拖放结束时把系统判定的操作带回来：[] = 取消/落空，其余 = 成功落地。
     var onEnd: ((NSDragOperation) -> Void)?
+    /// app 拖出移除专用：只关心松手的屏幕位置（在面板外 = 取消收录）。
+    /// app 的 pasteboard 是自定义类型，Finder 不接受，operation 恒为 []，不能靠它判定。
+    var onEndAt: ((NSPoint) -> Void)?
     func draggingSession(_ session: NSDraggingSession,
                          sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         // 真移动：Finder 收到 .move 会把原件从磁盘上挪到落点（不是留一份副本）。
         // 文件和文件夹一视同仁，系统自己播拖放音效，这里不重复播。
+        // app 那条 pasteboard 是自定义类型，Finder 不认，这个 mask 不影响它。
         .move
     }
     func draggingSession(_ session: NSDraggingSession,
                          endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         onEnd?(operation)
+        onEndAt?(screenPoint)
+    }
+}
+
+/// app 药丸拖出移除用的 pasteboard item：只写一个自定义 UTI，
+/// 绝不放 .fileURL —— 否则 Finder 会把 /Applications 里的 app 真的移走，破坏系统。
+private final class AppRemovePasteboardItem: NSObject, NSPasteboardWriting {
+    let appID: String
+    init(_ id: String) { appID = id }
+    static let type = NSPasteboard.PasteboardType("com.sidle.app-remove")
+    func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] { [Self.type] }
+    func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+        type == Self.type ? appID : nil
     }
 }
 
@@ -89,10 +106,15 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     /// 按住某颗药丸拖出去：命中则给出要拖出的文件 / 文件夹 URL，没命中返回 nil。
     /// 只有真实存在的文件或文件夹药丸能拖出，app / 虚拟入口一律不响应。
     var dragOutURLAt: ((CGPoint) -> URL?)?
+    /// 按住 app 药丸拖出移除：命中可编辑页的 app 时给出它的 id 和图标（做拖影）。
+    /// 自动页 / 虚拟入口不响应。app 本体不动，落地只是从本页取消收录。
+    var dragOutAppAt: ((CGPoint) -> (id: String, icon: NSImage?)?)?
     /// 拖出真正开始（超过阈值）时通知控制器冻结收起、抑制接下来的误点击。
     var onDragOutBegin: (() -> Void)?
     /// 拖到桌面松手后通知控制器恢复自动收起；operation 为 [] 表示取消，药丸要回来。
     var onDragOutEnd: ((NSDragOperation) -> Void)?
+    /// app 拖出结束：传 app id 和松手的屏幕位置，控制器据此判断在面板外 = 取消收录、面板内 = 放回。
+    var onAppDragOutEnd: ((String, NSPoint) -> Void)?
     private var dragHighlight = false
     /// 双击第二击：mouseDown 已交控制器改名，紧随的 mouseUp 不能再发 Button action。
     private var skipNextMouseUp = false
@@ -100,6 +122,10 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     /// 按住文件 / 文件夹药丸准备拖出的屏幕起点与 URL。nil = 这次按下不是可拖出的项。
     private var dragOutStart: NSPoint?
     private var dragOutFile: URL?
+    /// 按住 app 药丸准备拖出移除的屏幕起点与 id / 图标。nil = 这次按下不是可移除的 app。
+    private var appDragStart: NSPoint?
+    private var appDragID: String?
+    private var appDragIcon: NSImage?
     /// 这次按下的是文件夹：点击要能钻进去，拖出阈值比文件高一截，防误触。
     private var dragOutIsFolder = false
     /// 已经进入拖出模式：这次 mouseUp 不能当点击启动文件。
@@ -169,19 +195,34 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
             panStart = NSEvent.mouseLocation
             dragOutStart = nil
             dragOutFile = nil
+            appDragStart = nil
+            appDragID = nil
             dragOutIsFolder = false
         } else if let url = dragOutURLAt?(viewPoint) {
             dragOutStart = NSEvent.mouseLocation
             dragOutFile = url
+            appDragStart = nil
+            appDragID = nil
             // 文件夹点一下要钻进去，拖出得是「明确在拖」：阈值比文件大一截。
             var isDir: ObjCBool = false
             dragOutIsFolder = FileManager.default.fileExists(atPath: url.path,
                                                              isDirectory: &isDir) && isDir.boolValue
             panStart = nil
+        } else if let app = dragOutAppAt?(viewPoint) {
+            // app 药丸：按住拖动是从本页移除（app 本体不动），短按仍是点击启动。
+            appDragStart = NSEvent.mouseLocation
+            appDragID = app.id
+            appDragIcon = app.icon
+            panStart = nil
+            dragOutStart = nil
+            dragOutFile = nil
+            dragOutIsFolder = false
         } else {
             panStart = nil
             dragOutStart = nil
             dragOutFile = nil
+            appDragStart = nil
+            appDragID = nil
             dragOutIsFolder = false
         }
         panning = false
@@ -230,6 +271,30 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
             }
             if draggingOut { return }
         }
+        // app 药丸拖出移除：过了阈值就启动拖拽会话。pasteboard 只写自定义类型，
+        // 绝不写 .fileURL——否则 Finder 会把 /Applications 里的 app 真的移走。
+        if let start = appDragStart, let appID = appDragID {
+            let now = NSEvent.mouseLocation
+            if hypot(now.x - start.x, now.y - start.y) >= dragOutThreshold {
+                appDragStart = nil
+                onDragOutBegin?()
+                let item = NSDraggingItem(pasteboardWriter: AppRemovePasteboardItem(appID))
+                let local = convert(event.locationInWindow, from: nil)
+                // 拖影用 app 自己的图标；取不到图标时给个空白拖影（系统仍会跟手）。
+                item.setDraggingFrame(NSRect(x: local.x - 14, y: local.y - 14,
+                                             width: 28, height: 28), contents: appDragIcon)
+                let source = DragOutSource()
+                source.onEndAt = { [weak self] point in
+                    guard let self, let id = self.appDragID else { return }
+                    self.appDragID = nil
+                    self.appDragIcon = nil
+                    self.draggingOut = false
+                    self.onAppDragOutEnd?(id, point)
+                }
+                beginDraggingSession(with: [item], event: event, source: source)
+                return
+            }
+        }
         guard let last = lastPoint else { return }
         onDrag?(event.locationInWindow.y - last.y)
         lastPoint = event.locationInWindow
@@ -244,6 +309,7 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
         }
         let wasPanning = panning
         let wasDraggingOut = draggingOut
+        let wasAppDragging = appDragStart != nil
         if panning {
             onPanEnd?(NSEvent.mouseLocation)
         }
@@ -251,11 +317,14 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
         panning = false
         dragOutStart = nil
         dragOutFile = nil
+        appDragStart = nil
+        appDragID = nil
+        appDragIcon = nil
         dragOutIsFolder = false
         draggingOut = false
         lastPoint = nil
         // 换边 / 拖出过就不把 mouseUp 交给 SwiftUI，否则松手会误触发药丸的点击启动。
-        if !wasPanning && !wasDraggingOut { super.mouseUp(with: event) }
+        if !wasPanning && !wasDraggingOut && !wasAppDragging { super.mouseUp(with: event) }
     }
 
     // MARK: Finder 文件拖放 —— 把文件夹拖到拨盘上生成一页。
@@ -1031,6 +1100,20 @@ final class RingController {
         hosting.onDoubleClick = { [weak self] point in
             self?.handleDoubleClick(at: point)
         }
+        // 按住 app 药丸拖出移除：只对可编辑 app 页（appIDs != nil）生效。
+        // 自动页（全部/最近/常用）是扫描生成的，移除后下次扫描还会回来，不给拖。
+        // 落点药丸（.appPage）和虚拟入口也不响应。
+        hosting.dragOutAppAt = { [weak self] point in
+            guard let self,
+                  self.panels.panels.indices.contains(self.pageIndex),
+                  self.panels.panels[self.pageIndex].appIDs != nil else { return nil }
+            let layout = BandLayout(edge: self.anchor.edge, metrics: self.metrics)
+            guard let idx = self.dropIndex(at: point, layout: layout),
+                  self.pageItems.indices.contains(idx) else { return nil }
+            let item = self.pageItems[idx]
+            guard item.kind == .app else { return nil }
+            return (id: item.id, icon: item.icon)
+        }
         // 按住文件 / 文件夹药丸拖出到桌面：命中真实存在的项目才给 URL，app / 虚拟入口不拖出。
         hosting.dragOutURLAt = { [weak self] point in
             guard let self else { return nil }
@@ -1114,6 +1197,24 @@ final class RingController {
                 self.wheel.seed(CGFloat(min(self.dragOutIndex, max(items.count - 1, 0))))
             }
             self.dragOutFromShelf = false
+        }
+        // app 拖出移除：松手在面板外 = 从本页取消收录（app 本体不动）；
+        // 面板内 / 面板已不在 = 什么都不做（药丸本来就没摘掉，短按同款留在盘上）。
+        // 用屏幕坐标判定，给面板矩形留 12pt 容差，免得贴着边松手就误移除。
+        hosting.onAppDragOutEnd = { [weak self] appID, screenPoint in
+            guard let self else { return }
+            self.isDraggingOut = false
+            defer { self.armHideAfterDragLeave() }
+            if let frame = self.panel?.frame,
+               frame.insetBy(dx: -12, dy: -12).contains(screenPoint) { return }
+            guard self.panels.panels.indices.contains(self.pageIndex),
+                  self.panels.panels[self.pageIndex].appIDs != nil else { return }
+            let panelID = self.panels.panels[self.pageIndex].id
+            // 再确认一次：这几帧里页可能已经变了，app 得还在这页上才移除。
+            guard self.panels.contains(appID, in: panelID) else { return }
+            self.panels.remove(appID, from: panelID)
+            NSSound(named: .init("Pop"))?.play()
+            self.refreshPage()
         }
         // 兜底命中区对齐「整片面板背景」：半径从「刻度内侧」一直铺到「药丸末端」
         // （和 RingView.panelBackdrop 同范围），角度在可见扇区内。
