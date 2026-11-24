@@ -120,7 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 「设置」系统会自动配齿轮图标，这里不需要再加文本符号，也别清掉系统 image。
         menu.addItem(menuItem("设置 Sidle", prefix: nil, action: #selector(openSettings), key: ","))
         menu.addItem(menuItem("重新扫描", prefix: "↻", action: #selector(rescan)))
-        menu.addItem(menuItem("检测更新", prefix: "⦽", action: #selector(checkForUpdates)))
+        menu.addItem(menuItem("检测更新", prefix: "🔔", action: #selector(checkForUpdates)))
         menu.addItem(.separator())
         menu.addItem(menuItem("退出 Sidle", prefix: "⏻", action: #selector(quit), key: "q"))
 
