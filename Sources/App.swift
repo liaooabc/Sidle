@@ -117,9 +117,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let menu = NSMenu()
         menu.addItem(menuItem("关于 Sidle", prefix: "ⓘ", action: #selector(showAbout)))
-        menu.addItem(menuItem("设置 Sidle", prefix: "⚙", action: #selector(openSettings), key: ","))
+        menu.addItem(menuItem("设置 Sidle", prefix: "⚙︎", action: #selector(openSettings), key: ","))
         menu.addItem(menuItem("重新扫描", prefix: "↻", action: #selector(rescan)))
-        menu.addItem(menuItem("检测更新", prefix: "⇩", action: #selector(checkForUpdates)))
+        menu.addItem(menuItem("检测更新", prefix: "⧭", action: #selector(checkForUpdates)))
         menu.addItem(.separator())
         menu.addItem(menuItem("退出 Sidle", prefix: "⏻", action: #selector(quit), key: "q"))
 
@@ -134,6 +134,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           action: Selector, key: String = "") -> NSMenuItem {
         let item = NSMenuItem(title: prefix + "  " + title, action: action, keyEquivalent: key)
         item.target = self
+        // 系统会给某些标题自动配 image（「设置」就是一个齿轮），叠上文本前缀会变成两个齿轮。
+        // 强制清掉，只留我们在标题里写的那一个符号。
+        item.image = nil
         return item
     }
 
