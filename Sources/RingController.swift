@@ -476,9 +476,16 @@ final class RingController {
     // MARK: 指针轮询
 
     /// 从面板外框裁出「贴屏幕边」的触发区。
-    /// - depth 传具体值：沿边长度保持面板全长，只把朝屏幕内那一维收到 depth pt。
-    /// - depth 传 nil：原样返回整块面板外框（拖文件时用，落点提示尽早出现）。
-    private func triggerZone(from full: CGRect, edge: Edge, depth: CGFloat?) -> CGRect {
+    /// - sideDepth：贴左右边时朝屏幕内留的进深；capDepth：贴上下边时留的进深。
+    ///   上下那边顶部有菜单栏、底部有 Dock，误触代价更高，所以比左右再收一档。
+    /// - 传 nil：原样返回整块面板外框（拖文件时用，落点提示尽早出现）。
+    private func triggerZone(from full: CGRect, edge: Edge,
+                             sideDepth: CGFloat?, capDepth: CGFloat?) -> CGRect {
+        let depth: CGFloat?
+        switch edge {
+        case .left, .right: depth = sideDepth
+        case .top, .bottom: depth = capDepth
+        }
         guard let depth else { return full }
         switch edge {
         case .left:   return CGRect(x: full.minX, y: full.minY, width: depth, height: full.height)
@@ -499,9 +506,12 @@ final class RingController {
         // 稍微一靠就弹）。现在折中：沿边照旧宽松、进深收紧，必须真的贴到边才唤出。
         // 注意「不收起」判定用的是整块 panel.frame（下面 +24 那支），跟触发区无关，
         // 所以弹出后鼠标往里走到药丸上照样不收、能接着滚。
-        // 拖文件时用完整面板范围（depth=nil），让落点提示一进边就出现、不必贴到 40pt。
+        // 左右进深 40pt（实测合适）；上下再收一档到 28pt，顶部菜单栏 / 底部 Dock 少误触。
+        // 拖文件时用完整面板范围（传 nil），让落点提示一进边就出现、不必贴到窄条。
         let fullZone = BandLayout(edge: anchor.edge, metrics: metrics).frame(on: screen.frame, anchor: anchor)
-        let zone = triggerZone(from: fullZone, edge: anchor.edge, depth: fileDragActive ? nil : 40)
+        let zone = triggerZone(from: fullZone, edge: anchor.edge,
+                               sideDepth: fileDragActive ? nil : 40,
+                               capDepth: fileDragActive ? nil : 28)
 
         if let panel {
             // 从设置面板点「预览」时，指针本来就是离开面板的，不能让它 0.26s 后收起来。
