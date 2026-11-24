@@ -115,6 +115,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.action = #selector(statusItemClicked(_:))
         }
 
+        statusMenu = makeStatusMenu()
+        statusItem = item
+    }
+
+    /// 每次弹菜单都重建一次：图标按当前外观染色，深浅模式切换后立即跟上。
+    private func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(menuItem("关于 Sidle", symbol: "info.circle", action: #selector(showAbout)))
         // 「设置」系统会自动配齿轮图标，不用再加，交给系统。
@@ -123,14 +129,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(menuItem("检测更新", symbol: "bell", action: #selector(checkForUpdates)))
         menu.addItem(.separator())
         menu.addItem(menuItem("退出 Sidle", symbol: "power", action: #selector(quit), key: "q"))
-
-        statusMenu = menu
-        statusItem = item
+        return menu
     }
 
-    /// 菜单项前面放一个黑白 SF Symbol。关键：不走 NSMenuItem.image（这个 popUpMenu 不渲染它），
+    /// 菜单项前面放一个 SF Symbol。关键：不走 NSMenuItem.image（这个 popUpMenu 不渲染它），
     /// 而是把栅格化的符号塞进标题的 NSTextAttachment——走文本渲染，必定显示。
     /// 全部符号统一 16pt 见方、同一基线，大小自然一致。symbol 传 nil 交给系统自配（「设置」齿轮）。
+    ///
+    /// 颜色必须跟菜单文字一致（深色白、浅色黑）：以前设 isTemplate=true 指望菜单染色，
+    /// 但 attributedTitle 里的附件不吃这套，画出来永远是黑的——深色菜单上几乎看不见。
+    /// 现在按当前外观取 .labelColor，栅格化时直接染成那个色；每次弹菜单都重建，
+    /// 所以系统深浅色切换后立刻跟上，跟系统自配的「设置」齿轮同色。
     private func menuItem(_ title: String, symbol: String?,
                           action: Selector, key: String = "") -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
@@ -140,12 +149,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         else { return item }
 
         let side: CGFloat = 16
-        let raster = NSImage(size: NSSize(width: side, height: side))
-        raster.lockFocus()
+        // SF Symbol 在 lockFocus 里画出来恒为黑色（setFill / template 染色都不吃），
+        // 所以先画一张黑白图当 alpha 遮罩，再用 CGContext 按文字色填充它的形状。
+        let mask = NSImage(size: NSSize(width: side, height: side))
+        mask.lockFocus()
         let w = sf.size.width, h = sf.size.height
         sf.draw(in: NSRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
-        raster.unlockFocus()
-        raster.isTemplate = true
+        mask.unlockFocus()
+        guard let maskCG = mask.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return item }
+
+        // 不用 labelColor.usingColorSpace：动态色经 deviceRGB 静态转换会丢掉外观，
+        // 深色下仍返回黑色。effectiveAppearance 能正确识别，直接按它选黑白。
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let tint = (dark ? NSColor.white : NSColor.black).cgColor
+        let px = Int(side)
+        guard let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return item }
+        ctx.clip(to: CGRect(x: 0, y: 0, width: px, height: px), mask: maskCG)
+        ctx.setFillColor(tint)
+        ctx.fill(CGRect(x: 0, y: 0, width: px, height: px))
+        guard let tintedCG = ctx.makeImage() else { return item }
+        let raster = NSImage(cgImage: tintedCG, size: NSSize(width: side, height: side))
+        // 已按文字色画好，不能再让系统当 template 二次染色。
+        raster.isTemplate = false
 
         let attachment = NSTextAttachment()
         attachment.image = raster
@@ -160,7 +188,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let isRight = (NSApp.currentEvent?.type == .rightMouseUp
                        || NSApp.currentEvent?.type == .rightMouseDown)
         if isRight {
-            if let item = statusItem, let menu = statusMenu {
+            if let item = statusItem {
+                // 每次重建：图标按当前外观染色，深浅模式切换后立刻跟文字同色。
+                let menu = makeStatusMenu()
+                statusMenu = menu
                 item.popUpMenu(menu)
             }
         } else {
