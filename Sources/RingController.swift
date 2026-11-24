@@ -2220,9 +2220,10 @@ final class RingController {
 
     /// 这一条事件是切页还是翻 app？
     ///
-    /// 判据：横向位移压过纵向。触控板横扫时手指总带点上下偏，门槛定太高
-    /// （原来 1.4 倍）会让整段手势被判成「竖向滚动」——于是滑半天页不动、
-    /// 只有 app 列表在跳。放宽到 1.05，只要横向占优就当切页。
+    /// 判据：横向位移明显压过纵向。历史上放宽到「横向略占优（1.05 倍）、超过 1pt」，
+    /// 结果纵向滚 app 时手指那点横向抖动（dx 常只有 1~3pt）也混进来累积，滚着滚着
+    /// 突然翻页。收紧成：横向至少 4pt、且是纵向的 1.5 倍才算切页——明确横扫
+    /// （dx 通常 20+pt）照旧灵敏，细碎漂移挡在外面。
     /// ⌥ 按住时整条当切页（鼠标滚轮没有横轴）。
     private func handlePageScroll(_ event: NSEvent) -> Bool {
         guard panels.panels.count > 1 else { return false }
@@ -2236,7 +2237,7 @@ final class RingController {
         } else {
             let dx = event.scrollingDeltaX
             let dy = event.scrollingDeltaY
-            guard abs(dx) > 1.0, abs(dx) > abs(dy) * 1.05 else { return false }
+            guard abs(dx) > 4.0, abs(dx) > abs(dy) * 1.5 else { return false }
             axis = dx
         }
 
