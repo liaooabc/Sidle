@@ -247,6 +247,10 @@ private struct DialBackdrop: View, Equatable {
         ZStack(alignment: .topLeading) {
             hitBand
             if showBackdrop { panelBackdrop }
+            // 刻度带的弧形玻璃底：跟药丸 ChipBackdrop 同款材质，始终保留
+            // （跟页码条一样属于刻度自身的一部分，不受整盘背景开关影响）。
+            // 静态层、两端渐隐，不随滚动重建。
+            tickGlassBand
         }
     }
 
@@ -309,6 +313,50 @@ private struct DialBackdrop: View, Equatable {
                 band.fill(.ultraThinMaterial)
                     .overlay(band.fill(scheme == .dark ? Color.black.opacity(0.06)
                                                        : Color.white.opacity(0.09)))
+            }
+        }
+        .mask(band.fill(fade))
+        .allowsHitTesting(false)
+    }
+
+    /// 刻度带的弧形液态玻璃底：跟药丸 ChipBackdrop 用同一档玻璃 + 同一档 tint，
+    /// 让刻度像刻在一条玻璃尺上——雪山/湖水那种混搭壁纸上，深色那段也有底色托住。
+    /// 宽度刚好包住最长的中心刻度（tickLineLength * 1.7）再留一点边；
+    /// 两端用跟整盘背景一样的渐隐，跟刻度自身的淡出对齐，不会出现一条硬边的玻璃条。
+    private var tickGlassBand: some View {
+        // 中心刻度最长，半宽按它算；+4pt 留边，普通刻度就落在玻璃带正中。
+        let rHalf = metrics.tickLength * 1.32 * 1.7 / 2 + 4
+        let band = ArcBandShape(center: center, angle: angle,
+                                rIn: metrics.tickRadius - rHalf,
+                                rOut: metrics.tickRadius + rHalf,
+                                span: metrics.tickSpan)
+        let fade = LinearGradient(
+            gradient: Gradient(stops: [
+                .init(color: .clear, location: 0),
+                .init(color: .white, location: 0.30),
+                .init(color: .white, location: 0.70),
+                .init(color: .clear, location: 1),
+            ]),
+            startPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 0),
+                                  y: angle == 0 ? 0 : (angle == .pi ? 1 : 0.5)),
+            endPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 1),
+                                y: angle == 0 ? 1 : (angle == .pi ? 0 : 0.5))
+        )
+        return Group {
+            if #available(macOS 26.0, *) {
+                // tints 同药丸：深色黑 0.38 / 浅色白 0.24，把玻璃压成托得住刻度的底色。
+                band.fill(.clear)
+                    .glassEffect(.regular
+                                    .tint(scheme == .dark ? Color.black.opacity(0.38)
+                                                          : Color.white.opacity(0.24))
+                                    .interactive(false),
+                                 in: band)
+                    .materialActiveAppearance(.active)
+                    .environment(\.appearsActive, true)
+            } else {
+                band.fill(.ultraThinMaterial)
+                    .overlay(band.fill(scheme == .dark ? Color.black.opacity(0.42)
+                                                       : Color.white.opacity(0.55)))
             }
         }
         .mask(band.fill(fade))
