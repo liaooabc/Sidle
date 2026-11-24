@@ -341,12 +341,21 @@ private struct DialBackdrop: View, Equatable {
                                 rIn: metrics.tickRadius - rHalf,
                                 rOut: metrics.tickRadius + rHalf,
                                 span: span)
-        // 两端渐隐，跟刻度自身的淡出对齐；不用 blur 糊，避免边缘发雾跟药丸不搭。
+        // 渐变的坐标系是「整个视图」，而弧带收短后只占中间一段（span < tickSpan）。
+        // 若还用 0→0.30 的老 stops，弧带端点会停在约 35% 不透明上，看着就是硬切。
+        // 按药丸的淡出方式重排：沿边方向中间 60% 全实、外侧 40% 淡到 0，端点真正消失。
+        let alongView: CGFloat = abs(cos(angle)) > 0.5 ? layout.size.height : layout.size.width
+        let bandAlong = 2 * metrics.tickRadius * sin(span)
+        let edge = min(0.35, max(0.005, (alongView - bandAlong) / 2 / alongView))
+        let bandFrac = max(0, 1 - 2 * edge)
+        let fadeIn = 0.4 * bandFrac
         let fade = LinearGradient(
             gradient: Gradient(stops: [
                 .init(color: .clear, location: 0),
-                .init(color: .white, location: 0.30),
-                .init(color: .white, location: 0.70),
+                .init(color: .clear, location: edge),
+                .init(color: .white, location: edge + fadeIn),
+                .init(color: .white, location: 1 - edge - fadeIn),
+                .init(color: .clear, location: 1 - edge),
                 .init(color: .clear, location: 1),
             ]),
             startPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 0),
