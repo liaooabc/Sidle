@@ -895,6 +895,9 @@ final class RingController {
         guard searchActive else { return }
         searchActive = false
         removeSearchKeyboard()
+        // Esc / 点外面退出也要归还 key 行为，不能只在 hide() 里恢复：
+        // 否则面板会一直当强制 key window，把后续按键吞掉，除非用户手动点回原 app。
+        restorePanelKeyBehavior()
         page.searchActive = false
         page.searchText = ""
         pageItems = searchSavedItems
@@ -1348,9 +1351,11 @@ final class RingController {
                 }
                 // 兜底：只在原件仍留在「本页中转目录」里时才补删（说明落点只接受了复制，
                 // 系统没帮我们移走）。已被系统 move 走、或路径不在中转目录的，一律不碰。
-                // 这样既完成「移动」语义，又绝不误伤用户磁盘上别处的同名项。
-                let shelf = sidleShelfDirectory(for: panelID).standardizedFileURL.path
-                let stillInShelf = url.path.hasPrefix(shelf + "/")
+                // 两边都先解析符号链接再比边界：收藏目录里若有指向外部的软链，
+                // 不解析的话 hasPrefix 会误判「还在中转目录」，补删就伤到目录外的文件。
+                let shelf = sidleShelfDirectory(for: panelID).resolvingSymlinksInPath().standardizedFileURL.path
+                let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
+                let stillInShelf = resolved.hasPrefix(shelf + "/")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                     if stillInShelf, FileManager.default.fileExists(atPath: url.path) {
                         try? FileManager.default.removeItem(at: url)

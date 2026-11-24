@@ -70,6 +70,27 @@ func sidleShelfDirectory(for panelID: String) -> URL {
     return dir
 }
 
+/// 整个「容器」级目录不能作为导入源：真移动会把系统或整个用户目录搬走。
+/// 同时挡住源/目标互为祖先的情况（把收藏目录套进自己，移动必然半途损坏）。
+private func sidleUnsafeImportSource(_ url: URL, into dir: URL) -> Bool {
+    let fm = FileManager.default
+    let src = url.resolvingSymlinksInPath().standardizedFileURL.path
+    let dst = dir.resolvingSymlinksInPath().standardizedFileURL.path
+    let home = fm.homeDirectoryForCurrentUser.resolvingSymlinksInPath().standardizedFileURL.path
+    // 只精确拒绝这些根容器本身，不拒绝它们的普通子目录
+    // （比如 /Applications 里的某个 app 子目录仍是合法来源）。
+    let roots = ["/", "/System", "/Applications", "/Library", "/Users",
+                 "/Volumes", "/private", "/usr", "/bin", "/sbin", "/etc", "/var", "/opt", home]
+    if roots.contains(where: { src == $0 }) { return true }
+    // 源就是目标本身：把收藏目录整个搬进自己。
+    if src == dst { return true }
+    // 目标在源里面：把父目录搬进自己的子目录。
+    if dst.hasPrefix(src + "/") { return true }
+    // 源在目标里面：把中转目录里的东西再搬回中转目录，纯套娃。
+    if src.hasPrefix(dst + "/") { return true }
+    return false
+}
+
 /// 把文件移动/复制进目标目录，同名自动加序号，不覆盖已有文件。
 /// 返回实际落地的 URL（同名加过序号后路径会变），供调用方记录新路径。
 /// 拨盘和设置面板共用：拖进来的文件一律真移动，不靠路径引用。
@@ -77,6 +98,10 @@ func sidleImportFiles(_ urls: [URL], into dir: URL, move: Bool) -> [URL] {
     let fm = FileManager.default
     var landed: [URL] = []
     for url in urls {
+        guard !sidleUnsafeImportSource(url, into: dir) else {
+            Debug.log("import skipped unsafe source: \(url.path)")
+            continue
+        }
         let name = url.lastPathComponent
         var dest = dir.appendingPathComponent(name)
         if fm.fileExists(atPath: dest.path) {
