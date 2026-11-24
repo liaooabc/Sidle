@@ -117,9 +117,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let menu = NSMenu()
         menu.addItem(menuItem("关于 Sidle", prefix: "ⓘ", action: #selector(showAbout)))
-        menu.addItem(menuItem("设置 Sidle", prefix: "⚙︎", action: #selector(openSettings), key: ","))
+        // 「设置」系统会自动配齿轮图标，这里不需要再加文本符号，也别清掉系统 image。
+        menu.addItem(menuItem("设置 Sidle", prefix: nil, action: #selector(openSettings), key: ","))
         menu.addItem(menuItem("重新扫描", prefix: "↻", action: #selector(rescan)))
-        menu.addItem(menuItem("检测更新", prefix: "⧭", action: #selector(checkForUpdates)))
+        menu.addItem(menuItem("检测更新", prefix: "⦽", action: #selector(checkForUpdates)))
         menu.addItem(.separator())
         menu.addItem(menuItem("退出 Sidle", prefix: "⏻", action: #selector(quit), key: "q"))
 
@@ -127,16 +128,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = item
     }
 
-    /// 菜单项前面加一个文字符号（ⓘ ⚙ ↻ ⇩ ⏻），走的是标题文本渲染，必定显示。
+    /// 菜单项前面加一个文字符号（ⓘ ↻ ⦽ ⏻），走标题文本渲染，必定显示。
+    /// prefix 传 nil 表示不自己加符号、也不清系统 image——「设置」走这条：系统自动配齿轮。
     /// 之前试过 SF Symbol 图片 + 栅格化，popUpMenu 弹出的菜单就是不渲染 NSMenuItem.image
     /// （诊断确认图片本身有 73 个不透明像素，是菜单渲染那层不吃），所以改用纯文字符号。
-    private func menuItem(_ title: String, prefix: String,
+    private func menuItem(_ title: String, prefix: String?,
                           action: Selector, key: String = "") -> NSMenuItem {
-        let item = NSMenuItem(title: prefix + "  " + title, action: action, keyEquivalent: key)
+        let item = NSMenuItem(title: prefix.map { $0 + "  " + title } ?? title,
+                              action: action, keyEquivalent: key)
         item.target = self
-        // 系统会给某些标题自动配 image（「设置」就是一个齿轮），叠上文本前缀会变成两个齿轮。
-        // 强制清掉，只留我们在标题里写的那一个符号。
-        item.image = nil
+        if prefix != nil { item.image = nil }
         return item
     }
 
