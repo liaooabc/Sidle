@@ -328,10 +328,10 @@ private struct DialBackdrop: View, Equatable {
     }
 
     /// 刻度带的弧形液态玻璃底：跟药丸 ChipBackdrop 同款玻璃。
-    /// 0.11.6：小夭反馈原来那条黑弧从顶贯到底、比药丸组长一大截且太实——
+    /// 小夭反馈：原来那条弧从顶贯到底、比药丸组长且太实；加了 blur 后边缘发雾、
+    /// 跟边缘清晰的药丸不搭。现在——
     ///   1) 沿边跨度收到跟药丸可见组一致（chipSpan），高度齐平；
-    ///   2) tint 压淡 + 整体 blur，做成朦胧的一层，不再是一条清晰实心黑弧；
-    ///   刻度线本身不加模糊，保持清晰可读。
+    ///   2) tint 压淡，靠玻璃自身的磨砂质感托底，不加 blur（边缘必须跟药丸一样干净）。
     private var tickGlassBand: some View {
         // 中心刻度最长，半宽按它算；+4pt 留边，普通刻度就落在玻璃带正中。
         let rHalf = metrics.tickLength * 1.32 * 1.7 / 2 + 4
@@ -341,12 +341,12 @@ private struct DialBackdrop: View, Equatable {
                                 rIn: metrics.tickRadius - rHalf,
                                 rOut: metrics.tickRadius + rHalf,
                                 span: span)
-        // 两端渐隐拉得更开，避免收短后露出硬边。
+        // 两端渐隐，跟刻度自身的淡出对齐；不用 blur 糊，避免边缘发雾跟药丸不搭。
         let fade = LinearGradient(
             gradient: Gradient(stops: [
                 .init(color: .clear, location: 0),
-                .init(color: .white, location: 0.20),
-                .init(color: .white, location: 0.80),
+                .init(color: .white, location: 0.30),
+                .init(color: .white, location: 0.70),
                 .init(color: .clear, location: 1),
             ]),
             startPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 0),
@@ -372,8 +372,6 @@ private struct DialBackdrop: View, Equatable {
             }
         }
         .mask(band.fill(fade))
-        // 虚化：整条带子糊成朦胧一层，跟药丸的磨砂感一致；刻度线在别的层，不受影响。
-        .blur(radius: 5)
         .allowsHitTesting(false)
     }
 }
