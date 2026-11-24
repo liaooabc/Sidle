@@ -133,13 +133,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 带 SF Symbols 前缀的菜单项，图标按菜单主题自动染色。
+    /// SF Symbol 本身是 NSSymbolImageRep（矢量），直接塞进 NSMenuItem 不会渲染，
+    /// 要先栅格化成位图——这是菜单栏/右键菜单图标能显示出来的关键。
     private func menuItem(_ title: String, symbol: String,
                           action: Selector, key: String = "") -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = self
-        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
-            image.isTemplate = true
-            item.image = image
+        if let symbol = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+            let side: CGFloat = 18
+            let bitmap = NSImage(size: NSSize(width: side, height: side))
+            bitmap.lockFocus()
+            let w = symbol.size.width, h = symbol.size.height
+            symbol.draw(in: NSRect(x: (side - w) / 2, y: (side - h) / 2,
+                                   width: w, height: h))
+            bitmap.unlockFocus()
+            bitmap.isTemplate = true
+            item.image = bitmap
         }
         return item
     }
