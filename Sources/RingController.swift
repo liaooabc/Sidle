@@ -475,24 +475,37 @@ final class RingController {
 
     // MARK: 指针轮询
 
-    /// 从面板外框裁出「贴屏幕边」的触发区。
-    /// - sideDepth：贴左右边时朝屏幕内留的进深；capDepth：贴上下边时留的进深。
-    ///   上下那边顶部有菜单栏、底部有 Dock，误触代价更高，所以比左右再收一档。
-    /// - 传 nil：原样返回整块面板外框（拖文件时用，落点提示尽早出现）。
+    /// 从面板外框裁出「贴屏幕边」的触发区，两个维度独立控制：
+    /// - depth：朝屏幕内的进深（贴边多近才算），四条边统一。
+    /// - alongLength：沿边方向的长度，取面板中段这么长的一段（面板全长约 500pt）。
+    ///
+    /// 两个维度都传 nil 时原样返回整块面板外框——拖文件时用，落点提示尽早出现。
     private func triggerZone(from full: CGRect, edge: Edge,
-                             sideDepth: CGFloat?, capDepth: CGFloat?) -> CGRect {
-        let depth: CGFloat?
-        switch edge {
-        case .left, .right: depth = sideDepth
-        case .top, .bottom: depth = capDepth
-        }
+                             depth: CGFloat?, alongLength: CGFloat?) -> CGRect {
         guard let depth else { return full }
+        let vertical = edge == .left || edge == .right
+        var strip: CGRect
         switch edge {
-        case .left:   return CGRect(x: full.minX, y: full.minY, width: depth, height: full.height)
-        case .right:  return CGRect(x: full.maxX - depth, y: full.minY, width: depth, height: full.height)
-        case .bottom: return CGRect(x: full.minX, y: full.minY, width: full.width, height: depth)
-        case .top:    return CGRect(x: full.minX, y: full.maxY - depth, width: full.width, height: depth)
+        case .left:   strip = CGRect(x: full.minX, y: full.minY, width: depth, height: full.height)
+        case .right:  strip = CGRect(x: full.maxX - depth, y: full.minY, width: depth, height: full.height)
+        case .bottom: strip = CGRect(x: full.minX, y: full.minY, width: full.width, height: depth)
+        case .top:    strip = CGRect(x: full.minX, y: full.maxY - depth, width: full.width, height: depth)
         }
+        // 沿边只留居中一段：鼠标贴着边上下滑时，必须滑到面板正中那一小段才唤出，
+        // 不再一进入整条刻度尺的范围就弹。以面板自身中心为准，贴角锚点也正确。
+        if let along = alongLength {
+            let span = vertical ? strip.height : strip.width
+            if along < span {
+                if vertical {
+                    strip = CGRect(x: strip.minX, y: strip.midY - along / 2,
+                                   width: strip.width, height: along)
+                } else {
+                    strip = CGRect(x: strip.midX - along / 2, y: strip.minY,
+                                   width: along, height: strip.height)
+                }
+            }
+        }
+        return strip
     }
 
     private func poll() {
@@ -501,17 +514,17 @@ final class RingController {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
         else { return }
         updateFileDragState()
-        // 触发区 = 贴屏幕边的一条窄带（沿边长度仍等于面板全长，进深只留边沿 40pt）。
-        // 历史：最早四角 26×26 太难触发 → 改成整块面板 frame 又太宽松（鼠标往屏幕边
-        // 稍微一靠就弹）。现在折中：沿边照旧宽松、进深收紧，必须真的贴到边才唤出。
+        // 触发区 = 贴屏幕边 + 沿边居中一段：进深 40pt，沿边只留中段 200pt。
+        // 用户说的「上下」指沿边滑动那段长度（不是贴屏幕上下边）：旧版沿边铺满
+        // 整块面板 500pt，鼠标贴着边上下一滑、刚进刻度尺范围就弹，太容易了。
+        // 现在沿边收成中间一小段，要滑到面板正中才唤出；进深四条边统一 40pt。
         // 注意「不收起」判定用的是整块 panel.frame（下面 +24 那支），跟触发区无关，
-        // 所以弹出后鼠标往里走到药丸上照样不收、能接着滚。
-        // 左右进深 40pt（实测合适）；上下再收一档到 28pt，顶部菜单栏 / 底部 Dock 少误触。
-        // 拖文件时用完整面板范围（传 nil），让落点提示一进边就出现、不必贴到窄条。
+        // 所以弹出后鼠标往里走 / 沿边滑到药丸上照样不收、能接着滚。
+        // 拖文件时两个维度都传 nil 走完整面板范围，落点提示一进边就出现。
         let fullZone = BandLayout(edge: anchor.edge, metrics: metrics).frame(on: screen.frame, anchor: anchor)
         let zone = triggerZone(from: fullZone, edge: anchor.edge,
-                               sideDepth: fileDragActive ? nil : 40,
-                               capDepth: fileDragActive ? nil : 28)
+                               depth: fileDragActive ? nil : 40,
+                               alongLength: fileDragActive ? nil : 200)
 
         if let panel {
             // 从设置面板点「预览」时，指针本来就是离开面板的，不能让它 0.26s 后收起来。
