@@ -291,7 +291,11 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
                     self.draggingOut = false
                     self.onAppDragOutEnd?(id, point)
                 }
-                beginDraggingSession(with: [item], event: event, source: source)
+                let session = beginDraggingSession(with: [item], event: event, source: source)
+                // app 的 pasteboard 是自定义类型，Finder 不接受 → 系统判定拖拽失败，
+                // 默认会把拖拽图像动画飞回起点（面板里的药丸位置）。移除本就是成功操作，
+                // 不要这个"图标回去"的回弹，让它在松手处直接消失。
+                session.animatesToStartingPositionsOnCancelOrFail = false
                 return
             }
         }
