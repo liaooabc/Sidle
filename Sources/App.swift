@@ -116,40 +116,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let menu = NSMenu()
-        menu.addItem(menuItem("关于 Sidle", symbol: "info.circle",
-                              action: #selector(showAbout)))
-        menu.addItem(menuItem("设置 Sidle", symbol: "gearshape",
-                              action: #selector(openSettings), key: ","))
-        menu.addItem(menuItem("重新扫描", symbol: "arrow.triangle.2.circlepath",
-                              action: #selector(rescan)))
-        menu.addItem(menuItem("检测更新", symbol: "square.and.arrow.down",
-                              action: #selector(checkForUpdates)))
+        menu.addItem(menuItem("关于 Sidle", prefix: "ⓘ", action: #selector(showAbout)))
+        menu.addItem(menuItem("设置 Sidle", prefix: "⚙", action: #selector(openSettings), key: ","))
+        menu.addItem(menuItem("重新扫描", prefix: "↻", action: #selector(rescan)))
+        menu.addItem(menuItem("检测更新", prefix: "⇩", action: #selector(checkForUpdates)))
         menu.addItem(.separator())
-        menu.addItem(menuItem("退出 Sidle", symbol: "power",
-                              action: #selector(quit), key: "q"))
+        menu.addItem(menuItem("退出 Sidle", prefix: "⏻", action: #selector(quit), key: "q"))
 
         statusMenu = menu
         statusItem = item
     }
 
-    /// 带 SF Symbols 前缀的菜单项，图标按菜单主题自动染色。
-    /// SF Symbol 本身是 NSSymbolImageRep（矢量），直接塞进 NSMenuItem 不会渲染，
-    /// 要先栅格化成位图——这是菜单栏/右键菜单图标能显示出来的关键。
-    private func menuItem(_ title: String, symbol: String,
+    /// 菜单项前面加一个文字符号（ⓘ ⚙ ↻ ⇩ ⏻），走的是标题文本渲染，必定显示。
+    /// 之前试过 SF Symbol 图片 + 栅格化，popUpMenu 弹出的菜单就是不渲染 NSMenuItem.image
+    /// （诊断确认图片本身有 73 个不透明像素，是菜单渲染那层不吃），所以改用纯文字符号。
+    private func menuItem(_ title: String, prefix: String,
                           action: Selector, key: String = "") -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        let item = NSMenuItem(title: prefix + "  " + title, action: action, keyEquivalent: key)
         item.target = self
-        if let symbol = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
-            let side: CGFloat = 18
-            let bitmap = NSImage(size: NSSize(width: side, height: side))
-            bitmap.lockFocus()
-            let w = symbol.size.width, h = symbol.size.height
-            symbol.draw(in: NSRect(x: (side - w) / 2, y: (side - h) / 2,
-                                   width: w, height: h))
-            bitmap.unlockFocus()
-            bitmap.isTemplate = true
-            item.image = bitmap
-        }
         return item
     }
 
