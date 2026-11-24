@@ -116,28 +116,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let menu = NSMenu()
-        menu.addItem(menuItem("关于 Sidle", prefix: "ⓘ", action: #selector(showAbout)))
-        // 「设置」系统会自动配齿轮图标，这里不需要再加文本符号，也别清掉系统 image。
-        menu.addItem(menuItem("设置 Sidle", prefix: nil, action: #selector(openSettings), key: ","))
-        menu.addItem(menuItem("重新扫描", prefix: "↻", action: #selector(rescan)))
-        menu.addItem(menuItem("检测更新", prefix: "🔔", action: #selector(checkForUpdates)))
+        menu.addItem(menuItem("关于 Sidle", symbol: "info.circle", action: #selector(showAbout)))
+        // 「设置」系统会自动配齿轮图标，不用再加，交给系统。
+        menu.addItem(menuItem("设置 Sidle", symbol: nil, action: #selector(openSettings), key: ","))
+        menu.addItem(menuItem("重新扫描", symbol: "arrow.triangle.2.circlepath", action: #selector(rescan)))
+        menu.addItem(menuItem("检测更新", symbol: "bell", action: #selector(checkForUpdates)))
         menu.addItem(.separator())
-        menu.addItem(menuItem("退出 Sidle", prefix: "⏻", action: #selector(quit), key: "q"))
+        menu.addItem(menuItem("退出 Sidle", symbol: "power", action: #selector(quit), key: "q"))
 
         statusMenu = menu
         statusItem = item
     }
 
-    /// 菜单项前面加一个文字符号（ⓘ ↻ ⦽ ⏻），走标题文本渲染，必定显示。
-    /// prefix 传 nil 表示不自己加符号、也不清系统 image——「设置」走这条：系统自动配齿轮。
-    /// 之前试过 SF Symbol 图片 + 栅格化，popUpMenu 弹出的菜单就是不渲染 NSMenuItem.image
-    /// （诊断确认图片本身有 73 个不透明像素，是菜单渲染那层不吃），所以改用纯文字符号。
-    private func menuItem(_ title: String, prefix: String?,
+    /// 菜单项前面放一个黑白 SF Symbol。关键：不走 NSMenuItem.image（这个 popUpMenu 不渲染它），
+    /// 而是把栅格化的符号塞进标题的 NSTextAttachment——走文本渲染，必定显示。
+    /// 全部符号统一 16pt 见方、同一基线，大小自然一致。symbol 传 nil 交给系统自配（「设置」齿轮）。
+    private func menuItem(_ title: String, symbol: String?,
                           action: Selector, key: String = "") -> NSMenuItem {
-        let item = NSMenuItem(title: prefix.map { $0 + "  " + title } ?? title,
-                              action: action, keyEquivalent: key)
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = self
-        if prefix != nil { item.image = nil }
+        guard let symbol,
+              let sf = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        else { return item }
+
+        let side: CGFloat = 16
+        let raster = NSImage(size: NSSize(width: side, height: side))
+        raster.lockFocus()
+        let w = sf.size.width, h = sf.size.height
+        sf.draw(in: NSRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
+        raster.unlockFocus()
+        raster.isTemplate = true
+
+        let attachment = NSTextAttachment()
+        attachment.image = raster
+        attachment.bounds = NSRect(x: 0, y: -3, width: side, height: side)
+        let attributed = NSMutableAttributedString(attachment: attachment)
+        attributed.append(NSAttributedString(string: "  " + title))
+        item.attributedTitle = attributed
         return item
     }
 
