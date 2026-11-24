@@ -775,10 +775,11 @@ struct RingView: View {
         }
     }
 
-    /// 文件夹页自绘图标的渐变色。比 app 兜底略深，白色符号才压得住。
+    /// 文件夹页自绘图标的渐变色：跟 app 兜底图标共用 Apple 强调色板，
+    /// 颜色鲜明、相邻条目也容易区分（见 AccentPalette）。
     private func itemIconColors(_ item: RingItem) -> [Color] {
-        [Color(hue: item.hue, saturation: 0.58, brightness: 0.78),
-         Color(hue: item.hue, saturation: 0.76, brightness: 0.52)]
+        let pair = AccentPalette.pair(for: item.hue)
+        return [pair.0, pair.1]
     }
 
     /// 文件按扩展名选一个贴切的符号；纯文本 / 未知类型用 doc.fill。

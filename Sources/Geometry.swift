@@ -315,8 +315,39 @@ struct RingItem: Identifiable, Equatable {
 
     var glyph: String { String(name.prefix(1)).uppercased() }
 
-    var color: Color { Color(hue: hue, saturation: 0.60, brightness: 0.88) }
-    var deepColor: Color { Color(hue: hue, saturation: 0.72, brightness: 0.62) }
+    /// app 兜底圆底用 Apple 强调色，文件夹/文件图标走同一套（见 AccentPalette）。
+    var color: Color { AccentPalette.pair(for: hue).0 }
+    var deepColor: Color { AccentPalette.pair(for: hue).1 }
+}
+
+/// Apple 系统强调色板，给文件/文件夹/app 兜底圆底用。
+///
+/// 每项是 [亮, 暗] 两档：渐变从亮到暗，白色符号才压得住。颜色取 Apple HIG
+/// 浅色模式标准 system color（不随深浅模式变，玻璃上两档都稳）。
+/// 之前用连续 hue + 固定饱和度/亮度，拍出来全是相近的灰绿/黄褐，分辨不出；
+/// 换成离散的强调色后，相邻条目也能跳到明显不同的色系。
+enum AccentPalette {
+    private static let pairs: [(Color, Color)] = [
+        (Color(red: 1.00, green: 0.23, blue: 0.19), Color(red: 0.72, green: 0.11, blue: 0.09)), // systemRed
+        (Color(red: 1.00, green: 0.58, blue: 0.00), Color(red: 0.72, green: 0.38, blue: 0.00)), // systemOrange
+        (Color(red: 1.00, green: 0.80, blue: 0.00), Color(red: 0.72, green: 0.56, blue: 0.00)), // systemYellow
+        (Color(red: 0.20, green: 0.78, blue: 0.35), Color(red: 0.09, green: 0.55, blue: 0.23)), // systemGreen
+        (Color(red: 0.00, green: 0.78, blue: 0.75), Color(red: 0.00, green: 0.54, blue: 0.52)), // systemMint
+        (Color(red: 0.19, green: 0.69, blue: 0.78), Color(red: 0.08, green: 0.47, blue: 0.55)), // systemTeal
+        (Color(red: 0.20, green: 0.68, blue: 0.90), Color(red: 0.08, green: 0.45, blue: 0.66)), // systemCyan
+        (Color(red: 0.00, green: 0.48, blue: 1.00), Color(red: 0.00, green: 0.31, blue: 0.70)), // systemBlue
+        (Color(red: 0.35, green: 0.34, blue: 0.84), Color(red: 0.22, green: 0.21, blue: 0.60)), // systemIndigo
+        (Color(red: 0.69, green: 0.32, blue: 0.87), Color(red: 0.48, green: 0.19, blue: 0.63)), // systemPurple
+        (Color(red: 1.00, green: 0.18, blue: 0.33), Color(red: 0.72, green: 0.09, blue: 0.21)), // systemPink
+        (Color(red: 0.64, green: 0.52, blue: 0.37), Color(red: 0.44, green: 0.34, blue: 0.23)), // systemBrown
+    ]
+
+    /// hue（0..1，来自路径 hash）映射到一组强调色。用低位索引，
+    /// 相近文件名也能分散到不同色系（配合 hue(for:) 的雪崩混合）。
+    static func pair(for hue: Double) -> (Color, Color) {
+        let raw = Int((hue * 1_000_000).rounded())
+        return pairs[raw % pairs.count]
+    }
 }
 
 enum Catalog {
@@ -367,9 +398,15 @@ enum Catalog {
         return image
     }
 
-    static func hue(for seed: String) -> Double {        var hash: UInt64 = 5381
-        for byte in seed.utf8 { hash = (hash &* 33) &+ UInt64(byte) }
-        return Double(hash % 360) / 360.0
+    static func hue(for seed: String) -> Double {
+        var hash: UInt64 = 14695981039346656037 // FNV-1a offset basis
+        for byte in seed.utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
+        // murmur3 finalizer：让「截屏 2026-11-24 11.00.01.png」这种只差几个字符的
+        // 文件名也落到完全不同的色系，不再挤在同一段绿黄褐里。
+        hash ^= hash >> 33
+        hash = hash &* 0xff51afd7ed558ccd
+        hash ^= hash >> 33
+        return Double(hash % 1_000_000) / 1_000_000
     }
 }
 
