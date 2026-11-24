@@ -991,23 +991,17 @@ struct PageDotsView: View {
         // 圆圈 + tap 手势，尺寸完全由 frame 决定。
         // 点本身 7pt，外面 10×15 的点击区：横向只留 10（条就那么宽），
         // 纵向 15 让三颗排开后有 8pt 的视觉间隙。
-        // 全部用刻度同色的墨点，不上彩色：当前页实心放大，其余淡一点。
-        // 拨盘里的当前页点跟着药丸一起缩放呼吸（2.4 秒周期、同一时间基准），
-        // 药丸提亮时放大、压暗时缩小；其余圆点静态。
-        // 但拖动提前提示条里（breatheGuideDot）圆点保持静态——呼吸交给整块背板，
-        // 不再让某颗小点独自闪动，否则用户会以为「动的是点、不是板」。
-        return TimelineView(.animation) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let delta = sin(t * 2 * .pi / 2.4)          // 跟药丸同一条曲线，-1↔1
-            let scale: CGFloat = active ? (breatheGuideDot ? 1.14 : 1.14 + 0.14 * delta) : 1
-            return Circle()
-                .fill(ink.opacity(active ? 0.9 : 0.42))
-                .frame(width: 7, height: 7)
-                .scaleEffect(scale)
-                .frame(width: 10, height: 15)
-                .contentShape(Rectangle())
-                .onTapGesture { onPick?(index) }
-        }
+        // 全部用刻度同色的墨点，不上彩色：当前页实心稍大、其余淡一点。
+        // 小点保持静态——不再做缩放呼吸（用户不要忽大忽小的效果）。
+        // 拖动提前提示条里的呼吸交给整块背板（breatheGuideDot + ChipBreathModifier），
+        // 跟这里的圆点无关；拨盘里的呼吸由选中药丸自己负责。
+        return Circle()
+            .fill(ink.opacity(active ? 0.9 : 0.42))
+            .frame(width: 7, height: 7)
+            .scaleEffect(active ? 1.14 : 1)
+            .frame(width: 10, height: 15)
+            .contentShape(Rectangle())
+            .onTapGesture { onPick?(index) }
     }
 }
 
