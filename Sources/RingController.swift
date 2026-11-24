@@ -1231,7 +1231,8 @@ final class RingController {
             // 再确认一次：这几帧里页可能已经变了，app 得还在这页上才移除。
             guard self.panels.contains(appID, in: panelID) else { restore(); return }
             self.panels.remove(appID, from: panelID)
-            NSSound(named: .init("Pop"))?.play()
+            // 在松手位置播 Dock 移除同款烟雾消散 + 「poof」音效。
+            playPoof(at: screenPoint)
             self.refreshPage()
         }
         // 兜底命中区对齐「整片面板背景」：半径从「刻度内侧」一直铺到「药丸末端」
