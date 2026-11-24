@@ -1112,6 +1112,10 @@ final class RingController {
                   self.pageItems.indices.contains(idx) else { return nil }
             let item = self.pageItems[idx]
             guard item.kind == .app else { return nil }
+            // 记下这颗 app：onDragOutBegin 会像文件那样把它从盘面摘掉（拿起即消失），
+            // 落空时 onAppDragOutEnd 再放回来，成功移除则刷新盘面。
+            self.dragOutItem = item
+            self.dragOutIndex = idx
             return (id: item.id, icon: item.icon)
         }
         // 按住文件 / 文件夹药丸拖出到桌面：命中真实存在的项目才给 URL，app / 虚拟入口不拖出。
@@ -1199,19 +1203,33 @@ final class RingController {
             self.dragOutFromShelf = false
         }
         // app 拖出移除：松手在面板外 = 从本页取消收录（app 本体不动）；
-        // 面板内 / 面板已不在 = 什么都不做（药丸本来就没摘掉，短按同款留在盘上）。
+        // 面板内 / 面板已不在 = 落空，药丸放回原位（拿起时已被 onDragOutBegin 摘掉）。
         // 用屏幕坐标判定，给面板矩形留 12pt 容差，免得贴着边松手就误移除。
         hosting.onAppDragOutEnd = { [weak self] appID, screenPoint in
             guard let self else { return }
             self.isDraggingOut = false
+            self.dragOutItem = nil
             defer { self.armHideAfterDragLeave() }
+            // 只有真正从这页移除才不还原；其余情况都把摘掉的药丸放回来，跟文件落空一致。
+            let restore = {
+                let items = self.pageItemsFor(self.pageIndex)
+                withAnimation(.easeOut(duration: 0.12)) {
+                    self.pageItems = items
+                    self.page.items = items
+                }
+                self.wheel.reset(count: items.count)
+                self.wheel.seed(CGFloat(min(self.dragOutIndex, max(items.count - 1, 0))))
+            }
             if let frame = self.panel?.frame,
-               frame.insetBy(dx: -12, dy: -12).contains(screenPoint) { return }
+               frame.insetBy(dx: -12, dy: -12).contains(screenPoint) {
+                restore()
+                return
+            }
             guard self.panels.panels.indices.contains(self.pageIndex),
-                  self.panels.panels[self.pageIndex].appIDs != nil else { return }
+                  self.panels.panels[self.pageIndex].appIDs != nil else { restore(); return }
             let panelID = self.panels.panels[self.pageIndex].id
             // 再确认一次：这几帧里页可能已经变了，app 得还在这页上才移除。
-            guard self.panels.contains(appID, in: panelID) else { return }
+            guard self.panels.contains(appID, in: panelID) else { restore(); return }
             self.panels.remove(appID, from: panelID)
             NSSound(named: .init("Pop"))?.play()
             self.refreshPage()
