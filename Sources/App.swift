@@ -49,6 +49,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.bind(controller)
         // 空页提示的「去设置添加 app」：打开设置并直接落到「面板」页。
         controller.onOpenSettings = { [weak self] in self?.openSettingsPanels() }
+        // 吸附边一变就换菜单栏图标的朝向（拖动换边 / 设置里改都走这里）。
+        controller.onAnchorChanged = { [weak self] anchor in
+            guard let self else { return }
+            self.statusItem?.button?.image = self.makeMenuBarIcon(edge: anchor.edge)
+        }
         installMainMenu()
         controller.start()
         installStatusItem()
@@ -100,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            button.image = makeMenuBarIcon()
+            button.image = makeMenuBarIcon(edge: controller.anchor.edge)
             button.setAccessibilityLabel("Sidle")
         }
 
@@ -128,7 +133,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// 菜单栏图标的简化版：屏幕边缘竖线 + 三颗药丸，中间那颗更靠右。
-    private func makeMenuBarIcon() -> NSImage {
+    /// 按面板吸附的边变形，扫一眼菜单栏就知道面板现在在哪条边：
+    /// 左=原样（竖线在左、药丸朝右），右=水平镜像，上下=旋转 90°。
+    private func makeMenuBarIcon(edge: Edge = .left) -> NSImage {
         let side: CGFloat = 18
         let image = NSImage(size: NSSize(width: side, height: side))
         for scale in [1, 2] {
@@ -152,10 +159,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ctx.fillPath()
             }
 
-            // 图形整体放大，四周留出安全边距
+            // 以画布中心为原点做整体变换：放大 + 按吸附边镜像/旋转。
+            // 基准图形是「贴左边」的样子（竖线在左、药丸朝右）：
+            //   右 → 水平镜像（竖线在右、药丸朝左）
+            //   下 → 旋转 -90°（竖线在下、药丸朝上）
+            //   上 → 旋转 +90°（竖线在上、药丸朝下）
             let grow: CGFloat = 1.35
             ctx.saveGState()
             ctx.translateBy(x: side / 2 * CGFloat(scale), y: side / 2 * CGFloat(scale))
+            if edge == .right { ctx.scaleBy(x: -1, y: 1) }            // 左右镜像
+            if edge == .bottom { ctx.rotate(by: .pi / 2) }            // 贴下边：竖线转到下方
+            if edge == .top { ctx.rotate(by: -.pi / 2) }              // 贴上边：竖线转到上方
             ctx.scaleBy(x: grow, y: grow)
             ctx.translateBy(x: -side / 2 * CGFloat(scale), y: -side / 2 * CGFloat(scale))
 

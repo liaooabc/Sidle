@@ -319,11 +319,20 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
 /// 拨盘的全部生命周期：指针监听 → 触发展开 → 旋转 → 启动 → 收起。
 final class RingController {
 
-    var anchor: Anchor = .leftCenter { didSet { if anchor != oldValue { hide() } } }
+    var anchor: Anchor = .leftCenter {
+        didSet {
+            guard anchor != oldValue else { return }
+            hide()
+            // 吸附边变了：让 AppDelegate 把菜单栏图标换成对应朝向（左原样/右镜像/上下旋转）。
+            onAnchorChanged?(anchor)
+        }
+    }
     var metrics: RingMetrics = .medium
     var dwell: TimeInterval = 0.14
     /// 空状态提示里「去设置添加」用；由 AppDelegate 注入，避免在控制器里抓 AppKit 全局。
     var onOpenSettings: (() -> Void)?
+    /// 吸附边变化回调（拖动换边、设置里改吸附位置都走 anchor 的 didSet）。
+    var onAnchorChanged: ((Anchor) -> Void)?
 
     /// 扫描结果（「全部」页就是它）。
     let catalog = AppCatalog()
