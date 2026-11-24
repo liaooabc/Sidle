@@ -49,10 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.bind(controller)
         // 空页提示的「去设置添加 app」：打开设置并直接落到「面板」页。
         controller.onOpenSettings = { [weak self] in self?.openSettingsPanels() }
-        // 吸附边一变就换菜单栏图标的朝向（拖动换边 / 设置里改都走这里）。
+        // 吸附点一变就换菜单栏图标：朝向表示贴哪条边，高亮药丸表示沿边的上/中/下。
         controller.onAnchorChanged = { [weak self] anchor in
             guard let self else { return }
-            self.statusItem?.button?.image = self.makeMenuBarIcon(edge: anchor.edge)
+            self.statusItem?.button?.image = self.makeMenuBarIcon(anchor: anchor)
         }
         installMainMenu()
         controller.start()
@@ -105,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            button.image = makeMenuBarIcon(edge: controller.anchor.edge)
+            button.image = makeMenuBarIcon(anchor: controller.anchor)
             button.setAccessibilityLabel("Sidle")
         }
 
@@ -135,7 +135,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 菜单栏图标的简化版：屏幕边缘竖线 + 三颗药丸，中间那颗更靠右。
     /// 按面板吸附的边变形，扫一眼菜单栏就知道面板现在在哪条边：
     /// 左=原样（竖线在左、药丸朝右），右=水平镜像，上下=旋转 90°。
-    private func makeMenuBarIcon(edge: Edge = .left) -> NSImage {
+    /// 菜单栏图标：竖线表示贴边，三颗药丸从上到下对应「上/中/下」三个吸附位。
+    /// 当前位置那颗画实心、另两颗淡下去（template 图标按 alpha 染色，深浅主题都清楚）。
+    /// 朝向表示贴哪条边（左原样 / 右镜像 / 上下旋转），高亮表示沿边停在哪一段。
+    private func makeMenuBarIcon(anchor: Anchor) -> NSImage {
+        let edge = anchor.edge
+        // 上下边只有一个居中锚点，图标旋转后三颗是横排，没有上中下之分 → 不高亮。
+        let highlight: Int?
+        switch anchor {
+        case .leftTop, .rightTop:       highlight = 0
+        case .leftCenter, .rightCenter: highlight = 1
+        case .leftBottom, .rightBottom: highlight = 2
+        case .topCenter, .bottomCenter: highlight = nil
+        }
+
         let side: CGFloat = 18
         let image = NSImage(size: NSSize(width: side, height: side))
         for scale in [1, 2] {
@@ -145,13 +158,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             else { continue }
-            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
 
-            func fill(_ x: CGFloat, _ top: CGFloat, _ w: CGFloat, _ h: CGFloat) {
+            func fill(_ x: CGFloat, _ top: CGFloat, _ w: CGFloat, _ h: CGFloat,
+                      alpha: CGFloat = 1) {
                 let s = CGFloat(scale)
                 // 图形在 18×18 里偏左，先右移 1.7 让视觉居中
                 let rect = CGRect(x: (x + 1.7) * s, y: (side - top - h) * s,
                                   width: w * s, height: h * s)
+                ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: alpha))
                 ctx.addPath(CGPath(roundedRect: rect,
                                    cornerWidth: h / 2 * s,
                                    cornerHeight: h / 2 * s,
@@ -162,8 +176,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 以画布中心为原点做整体变换：放大 + 按吸附边镜像/旋转。
             // 基准图形是「贴左边」的样子（竖线在左、药丸朝右）：
             //   右 → 水平镜像（竖线在右、药丸朝左）
-            //   下 → 旋转 -90°（竖线在下、药丸朝上）
-            //   上 → 旋转 +90°（竖线在上、药丸朝下）
+            //   下 → 旋转 +90°（竖线在下、药丸朝上）
+            //   上 → 旋转 -90°（竖线在上、药丸朝下）
             let grow: CGFloat = 1.35
             ctx.saveGState()
             ctx.translateBy(x: side / 2 * CGFloat(scale), y: side / 2 * CGFloat(scale))
@@ -175,10 +189,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             // 屏幕边缘的竖线
             fill(2.2, 4.2, 2.0, 9.6)
-            // 三颗药丸，中间一颗更长、更靠右，暗示弧线
-            fill(6.5, 4.5, 4.3, 1.6)
-            fill(7.2, 8.15, 5.2, 1.7)
-            fill(6.5, 11.9, 4.3, 1.6)
+            // 三颗药丸：当前位置那颗实心，另两颗淡下去；中间那颗长一点，暗示弧线。
+            let dim: CGFloat = 0.3
+            fill(6.5,  4.5,  4.3, 1.6, alpha: highlight == 0 ? 1 : dim)  // 上
+            fill(7.2,  8.15, 5.2, 1.7, alpha: highlight == 1 ? 1 : dim)  // 中
+            fill(6.5, 11.9,  4.3, 1.6, alpha: highlight == 2 ? 1 : dim)  // 下
 
             ctx.restoreGState()
 
