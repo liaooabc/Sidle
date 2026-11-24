@@ -296,6 +296,8 @@ struct RingItem: Identifiable, Equatable {
         /// 拖 .app 进来时临时出现的「可编辑 app 页」药丸：拖到哪页就加进哪页。
         /// 渲染走跟普通 app 完全同一套 chip，形状和圆角一模一样。
         case appPage
+        /// 最近使用页排在第一颗的「搜索」入口：点它进入拨盘内全局搜索。
+        case search
     }
 
     let id: String

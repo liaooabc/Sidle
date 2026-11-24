@@ -355,6 +355,9 @@ struct RingView: View {
     let dropTargetIndex: Int?
     /// 混合页上有东西正拖进来：盘上只显示「添加文件」提示卡。
     let dropHovering: Bool
+    /// 拨盘内搜索态：显示搜索框（文字 + 光标），盘上是过滤结果。
+    let searchActive: Bool
+    let searchText: String
     /// 空状态下点「去设置添加」用——打开设置面板。
     let onOpenSettings: () -> Void
     /// 混合页提示卡片点击：打开文件/文件夹选择器。
@@ -429,6 +432,8 @@ struct RingView: View {
             ticks
             // 药丸照常显示；文件拖入时盘上临时摆的「添加文件」落点也是一颗普通药丸。
             chips
+            // 搜索态：在弧顶盖一块输入框，显示已输入的文字 + 闪烁光标。
+            if searchActive { searchBox }
             // 空页时在药丸该在的位置画一行引导（不再有拖入提示卡）。
             emptyHint
             // 下拉刷新式翻页提示：贴着被拉出的那一端，拉够变「松开翻页」。
@@ -461,6 +466,63 @@ struct RingView: View {
         }
     }
 
+    /// 搜索态输入框：盖在弧顶那颗药丸的位置，放大镜 + 已输入文字 + 闪烁光标。
+    /// 跟药丸同款玻璃底、同款贴弧旋转，看着像「把第一颗药丸拉成了输入框」。
+    /// 搜索框弧顶中心位置 + 贴弧旋转（贴左右往屏幕内挪半个身位，跟药丸一致）。
+    private func searchBoxPlacement() -> (CGPoint, Angle) {
+        let p = arcPoint(angle)
+        let w = metrics.chipWidth
+        let pos: CGPoint
+        switch layout.edge {
+        case .left:  pos = CGPoint(x: p.x + w / 2, y: p.y)
+        case .right: pos = CGPoint(x: p.x - w / 2, y: p.y)
+        case .top, .bottom: pos = p
+        }
+        let rotation: Angle = layout.edge == .top ? .degrees(90)
+                            : layout.edge == .bottom ? .degrees(-90) : .zero
+        return (pos, rotation)
+    }
+
+    @ViewBuilder
+    private var searchBox: some View {
+        let placement = searchBoxPlacement()
+        let pos = placement.0
+        let rotation = placement.1
+        let w = metrics.chipWidth
+        let h = metrics.chipHeight
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(ink.opacity(0.75))
+            if searchText.isEmpty {
+                Text("搜索 App…")
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(ink.opacity(0.45))
+            } else {
+                Text(searchText)
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+            }
+            // 闪烁光标：用 timeline 驱动，只在此视图存活时跑。
+            SearchCursor()
+                .frame(width: 1.5, height: 16)
+                .foregroundStyle(Color.accentColor)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, chipIconInset + 2)
+        .padding(.trailing, 10)
+        .frame(width: w, height: h)
+        .background { ChipBackdrop(radius: metrics.chipRadius) }
+        .overlay {
+            RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 2)
+        }
+        .rotationEffect(rotation)
+        .position(pos)
+        .allowsHitTesting(false)
+    }
+
     /// 空页提示：始终保底一页，所以当这页没勾任何 app 时，在药丸该在的位置
     /// 画一行字 + 按钮，点一下打开设置的「面板」页去勾选 app。刻度是盘的一部分照常画。
     /// 文字块和 app 药丸用同一套玻璃底（ChipBackdrop），不直接浮在空里。
@@ -477,7 +539,11 @@ struct RingView: View {
             let cy: CGFloat = layout.edge == .bottom ? p.y - inset
                             : layout.edge == .top ? p.y + inset : p.y
             VStack(spacing: 8) {
-                if isFolderPage {
+                if searchActive {
+                    Text("没有匹配的 App")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(ink.opacity(0.9))
+                } else if isFolderPage {
                     Text(folderAtTop ? "还没有添加文件夹" : "这个文件夹是空的")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(ink.opacity(0.9))
@@ -741,6 +807,15 @@ struct RingView: View {
                                          endPoint: .bottomTrailing))
                 Image(systemName: "square.stack.3d.up.fill")
                     .font(.system(size: size * 0.46, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.97))
+            case .search:
+                // 搜索入口：蓝色渐变圆底 + 放大镜，跟其它虚拟入口同款。
+                Circle()
+                    .fill(LinearGradient(colors: [Color.blue, Color.cyan],
+                                         startPoint: .topLeading,
+                                         endPoint: .bottomTrailing))
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: size * 0.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.97))
             case .app:
                 if let icon = item.icon {
@@ -1049,6 +1124,20 @@ private struct ArcBandShape: Shape {
 /// 之前就是因此一点都看不出来。改成叠一层 SwiftUI 覆盖层（跟悬停蓝底同一套，确实可见）：
 /// 正弦波 -1↔1，低谷压黑、高峰提白，双向起伏才明显。
 /// 用 TimelineView 逐帧算——本机裸 swiftc 下声明式动画不插值，逐帧最稳。
+/// 搜索框里的闪烁光标：本机裸 swiftc 下声明式动画不插值，照呼吸那套用
+/// TimelineView 逐帧算透明度，0.55 秒亮灭一次。
+private struct SearchCursor: View {
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let on = (t / 0.55).rounded(.down).truncatingRemainder(dividingBy: 2) == 0
+            Rectangle()
+                .fill(Color.accentColor)
+                .opacity(on ? 0.9 : 0)
+        }
+    }
+}
+
 private struct ChipBreathModifier: ViewModifier {
     let active: Bool
     let radius: CGFloat

@@ -438,6 +438,14 @@ final class RingController {
     private var fileDropMode = false
     private var fileDropSavedItems: [RingItem] = []
     private var fileDropSavedCursor: CGFloat = 0
+    /// 拨盘内搜索态：从最近使用页第一颗「搜索」药丸进入，盘上摆全app过滤结果。
+    private var searchActive = false
+    private var searchSavedItems: [RingItem] = []
+    private var searchSavedCursor: CGFloat = 0
+    private var searchText = ""
+    private var searchKeyboardMonitor: Any?
+    private var searchClickMonitor: Any?
+    private static let searchChipID = "__search_entry__"
     /// 下一次 show 时强制切到文件夹页（拖文件靠近屏幕边时置位）。
     private var revealFolderOnShow = false
     /// 拖文件但面板还没展开时，先钉一块「页码圆点条」当落点指示，
@@ -621,8 +629,8 @@ final class RingController {
             // 之后交给正常判定：停在面板上不收、离开就收。
             let inPanel = panel.frame.insetBy(dx: -24, dy: -24).contains(point)
             if menuBarPin && inPanel { menuBarPin = false }
-            if menuBarPin || isPanning || isDraggingOut || previewUntil != nil || actionMenu != nil
-                || appPicker != nil || inPanel {
+            if searchActive || menuBarPin || isPanning || isDraggingOut || previewUntil != nil
+                || actionMenu != nil || appPicker != nil || inPanel {
                 cancelHide()
             } else {
                 scheduleHide()
@@ -863,6 +871,146 @@ final class RingController {
         wheel.reset(count: pageItems.count)
         wheel.seed(fileDropSavedCursor)
         resyncTick()
+    }
+
+    // MARK: 拨盘内全局搜索
+
+    /// 从「最近使用」页的搜索药丸进入：盘面临时换成全app过滤结果，
+    /// 面板夺键盘焦点，打字实时筛，回车启动、Esc 退出。
+    private func enterSearchMode() {
+        guard panel != nil, !searchActive else { return }
+        searchSavedItems = pageItems
+        searchSavedCursor = wheel.cur
+        searchActive = true
+        searchText = ""
+        page.searchActive = true
+        page.searchText = ""
+        cancelHide()
+        becomeSearchKey()
+        applySearchFilter()
+        installSearchKeyboard()
+    }
+
+    private func exitSearchMode(rescheduleHide: Bool = true) {
+        guard searchActive else { return }
+        searchActive = false
+        removeSearchKeyboard()
+        page.searchActive = false
+        page.searchText = ""
+        pageItems = searchSavedItems
+        page.items = pageItems
+        page.dropTargetIndex = nil
+        wheel.reset(count: pageItems.count)
+        wheel.seed(searchSavedCursor)
+        resyncTick()
+        if rescheduleHide { scheduleHide() }
+    }
+
+    /// 按 searchText 过滤「所有面板里的 app」：自定义页 appIDs + 自动页(全部/最近/常用)
+    /// + 文件页里的 app 都算，按 bundle id 去重。结果摆上盘面。
+    private func applySearchFilter() {
+        guard searchActive else { return }
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var result: [RingItem]
+        if query.isEmpty {
+            // 空词：显示所有 app（按名字排），让用户有得选。
+            result = catalog.all
+        } else {
+            result = catalog.all.filter {
+                $0.name.localizedCaseInsensitiveContains(query)
+                    || $0.id.localizedCaseInsensitiveContains(query)
+            }
+        }
+        pageItems = result
+        page.items = result
+        page.dropTargetIndex = nil
+        wheel.reset(count: result.count)
+        if !result.isEmpty { wheel.seed(0) }
+        resyncTick()
+    }
+
+    /// 让面板临时成为 key window 才能收到键盘事件。
+    private func becomeSearchKey() {
+        guard let panel else { return }
+        // LSUIElement 后台 app 的 key window 收不到 keyDown：先把 app 激活，
+        // 再让面板成为 key。搜索态理应抢前台——用户正要打字。
+        NSApp.activate(ignoringOtherApps: true)
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    private func restorePanelKeyBehavior() {
+        guard let panel else { return }
+        panel.becomesKeyOnlyIfNeeded = true
+    }
+
+    /// 本地键盘监视：捕获字符输入 / 退格 / 回车 / Esc。用监视器而不是 NSTextField，
+    /// 是因为拨盘的 key window 是 nonactivating，TextField 拿不到稳定的 first responder。
+    private func installSearchKeyboard() {
+        guard searchKeyboardMonitor == nil else { return }
+        searchKeyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            guard let self, self.searchActive else { return event }
+            if self.handleSearchKey(event) { return nil }  // 吃掉已处理的键
+            return event
+        }
+        // 点面板外面就退出搜索（跟右键菜单/选页窗一致）。延迟一帧装，
+        // 免得进入搜索那一下的点击被当成「点外面」立刻退出。
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.searchActive else { return }
+            self.searchClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+                [weak self] _ in
+                guard let self, self.searchActive, let panel = self.panel else { return }
+                if !panel.frame.contains(NSEvent.mouseLocation) {
+                    self.exitSearchMode()
+                }
+            }
+        }
+    }
+
+    private func removeSearchKeyboard() {
+        if let m = searchKeyboardMonitor {
+            NSEvent.removeMonitor(m)
+            searchKeyboardMonitor = nil
+        }
+        if let m = searchClickMonitor {
+            NSEvent.removeMonitor(m)
+            searchClickMonitor = nil
+        }
+    }
+
+    /// 返回 true 表示这个键已被搜索态消费。
+    private func handleSearchKey(_ event: NSEvent) -> Bool {
+        // Esc：退出搜索，恢复原盘面。
+        if event.keyCode == 53 { exitSearchMode(); return true }
+        // 回车 / 小键盘回车：启动当前选中的结果。
+        if event.keyCode == 36 || event.keyCode == 76 {
+            let idx = Int(wheel.cur.rounded())
+            if pageItems.indices.contains(idx), pageItems[idx].kind == .app {
+                launch(pageItems[idx])
+            }
+            return true
+        }
+        // 退格：删一个字。
+        if event.keyCode == 51 {
+            if !searchText.isEmpty { searchText.removeLast(); page.searchText = searchText; applySearchFilter() }
+            return true
+        }
+        // 方向键左右 / 上下：复用滚动逻辑翻结果。
+        if event.keyCode == 123 || event.keyCode == 125 { nudgeSearch(1); return true }
+        if event.keyCode == 126 || event.keyCode == 124 { nudgeSearch(-1); return true }
+        // 普通字符：追加到查询。
+        if let chars = event.characters, !chars.isEmpty,
+           chars.unicodeScalars.allSatisfy({ $0.value >= 32 }) {
+            searchText += chars
+            page.searchText = searchText
+            applySearchFilter()
+            return true
+        }
+        return false
+    }
+
+    private func nudgeSearch(_ delta: CGFloat) {
+        wheel.nudge(delta, precise: false)
     }
 
     // MARK: 拖文件时的落点指示
@@ -1470,6 +1618,9 @@ final class RingController {
         // 收起时若还在 app / 文件落点模式，把标志清掉；下次 show 会重建正常盘面。
         appPageDropMode = false
         fileDropMode = false
+        // 搜索态收起：摘键盘监视、恢复面板的非激活式 key 行为。
+        if searchActive { exitSearchMode(rescheduleHide: false) }
+        restorePanelKeyBehavior()
         page.dropHovering = false
         wheel.appeared = false
         wheel.barVisible = false
@@ -2312,6 +2463,8 @@ final class RingController {
 
     /// 点页点 / 手势共用：跳到指定页。空页也能停：要能看到空页提示、从那里再翻走。
     func pickPage(_ index: Int) {
+        // 搜索态下页码点先退出搜索，再正常切页。
+        if searchActive { exitSearchMode(rescheduleHide: false) }
         guard panels.panels.indices.contains(index), index != pageIndex else { return }
         // 切页：文件夹页回到收纳盘顶层。
         folderSubPath = ""
@@ -2321,6 +2474,8 @@ final class RingController {
     }
 
     private func flip(by delta: Int, fromEdge: Bool = false) {
+        // 搜索态下滚轮只在结果列表里滚，不触发切页（结果可能跨所有面板）。
+        if searchActive { return }
         // 0.12s 限速：一个手势可以连翻（滑多远翻多远），但不会一帧跳三四页。
         // 原来的 0.30s + 「一个手势只许翻一页」会让滑到底也只走一页，手感发木。
         guard Date().timeIntervalSince(lastFlip) > 0.12 else { return }
@@ -2576,6 +2731,9 @@ final class RingController {
         case .appPage:
             // 只是拖 app 时的落点，不响应点击启动；真要加 app 由 dropFiles 处理。
             break
+        case .search:
+            // 最近使用页的搜索入口：进拨盘内全局搜索。
+            enterSearchMode()
         }
     }
 
@@ -2839,6 +2997,8 @@ private struct RingRoot: View {
                  folderAtTop: page.folderAtTop,
                  dropTargetIndex: page.dropTargetIndex,
                  dropHovering: page.dropHovering,
+                 searchActive: page.searchActive,
+                 searchText: page.searchText,
                  onOpenSettings: onOpenSettings,
                  onAddFiles: onAddFiles)
     }
