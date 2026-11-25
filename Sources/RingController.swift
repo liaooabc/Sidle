@@ -2252,7 +2252,27 @@ final class RingController {
         deliverScroll(event)
     }
 
+    /// 记下「手指还在不在触控板上」。触控板手指停住不动时系统不再发事件，
+    /// 只靠时间戳会把这次手势误判成已经松手，于是刚滚到的位置被吸附/橡皮筋
+    /// 带回上一格。phase=.ended/.cancelled 才是真松手；惯性事件也说明手已离开。
+    /// 鼠标滚轮没有 phase，保持 false，沿用原来的停手超时逻辑。
+    private func syncScrollGesture(_ event: NSEvent) {
+        if !event.momentumPhase.isEmpty {
+            wheel.gestureActive = false
+            return
+        }
+        let phase = event.phase
+        if phase.isEmpty {
+            wheel.gestureActive = false
+        } else if phase == .ended || phase == .cancelled {
+            wheel.gestureActive = false
+        } else {
+            wheel.gestureActive = true
+        }
+    }
+
     private func deliverScroll(_ event: NSEvent) {
+        syncScrollGesture(event)
         // 先看是不是「切页」手势。触控板横扫、⌥+滚轮都走这条，
         // 认出来就整条吃掉，不再交给竖向的 list 滚动。
         if handlePageScroll(event) { return }

@@ -53,6 +53,10 @@ final class Wheel: ObservableObject {
 
     /// 最近一次滚动输入的时间。只有「手停了」才允许吸附，滚动中绝不插手。
     private var lastInput = Date.distantPast
+    /// 手指/滚轮手势是否还没结束。触控板 phase=.ended 才算真的松手；
+    /// 手指停在板上不动时系统不再发事件，光靠 lastInput 超时会误判成松手，
+    /// 于是刚滚到的位置被吸附/回弹带回去。松手前一律不自动改动位置。
+    var gestureActive = false
     /// 正在吸附到整数格：这期间 cur 走慢速缓动，不再瞬时贴合 target。
     private var settling = false
 
@@ -63,6 +67,7 @@ final class Wheel: ObservableObject {
         cur = target
         settling = false
         lastInput = .distantPast
+        gestureActive = false
         rubber = 0
         rubberVel = 0
         pullHeld = false
@@ -147,6 +152,9 @@ final class Wheel: ObservableObject {
     private func relaxRubber(dt: TimeInterval) {
         guard rubber != 0 || rubberVel != 0 else { return }
         guard !pullHeld else { return }   // 拉到位后停在原处等松手，不回弹
+        // 手指还按在触控板上、只是暂时不动：这不是松手，别自己弹回去。
+        // 真松手（phase=.ended/.cancelled）由控制器清掉 gestureActive 后才放行。
+        guard !gestureActive else { return }
         guard Date().timeIntervalSince(lastRubberInput) > 0.08 else { return }
         let steps = min(max(dt / Self.frame60, 0.25), 8)
         let k: CGFloat = 0.25
@@ -197,10 +205,13 @@ final class Wheel: ObservableObject {
         return true
     }
 
-    /// 停手 0.22 秒、且 cur 已追上 target 时，把落点吸到最近的整数格。
-    /// 只要还有滚动输入（含惯性收尾的零位移事件）就绝不插手，不打断手势。
+    /// 松手 0.22 秒、且 cur 已追上 target 时，把落点吸到最近的整数格。
+    /// 只要还有滚动输入（含惯性收尾的零位移事件）就绝不插手，不打断手势；
+    /// 手势没结束（手指还在触控板上，哪怕暂时不动）时也绝不插手——
+    /// 否则刚滚到的非整数位置会被吸回上一格，看着就像「还没松手就往回弹」。
     private func settleIfIdle() {
         guard !settling else { return }
+        guard !gestureActive else { return }
         guard Date().timeIntervalSince(lastInput) > 0.22 else { return }
         guard abs(target - cur) < 0.02 else { return }
         let snapped = target.rounded()
