@@ -519,7 +519,7 @@ struct RingView: View {
     private var pullHintView: some View {
         if let text = pullHint {
             let dir: CGFloat = rubber >= 0 ? 1 : -1
-            let a = angle + dir * metrics.chipSpan * 0.5
+            let a = layout.arcAngle(for: dir * metrics.chipSpan * 0.5)
             let p = arcPoint(a)
             // 往屏幕内挪一点，别压在弧边上。
             let inset: CGFloat = 34
@@ -727,7 +727,7 @@ struct RingView: View {
             ForEach((base - count)...(base + count), id: \.self) { i in
                 let rel = CGFloat(i) * step + dial
                 if abs(rel) <= half {
-                    let a = angle + rel
+                    let a = layout.arcAngle(for: rel)
                     let t = abs(rel) / half
                     let dim = 1 - t * t
                     // 端头虚化，跟药丸同一套：内侧 60% 原样，最外 40% 按 1.6 次
@@ -960,7 +960,7 @@ struct RingView: View {
 
     private func chip(item: RingItem, rel: CGFloat, vis: CGFloat, isSelected: Bool,
                       isDropTarget: Bool = false) -> some View {
-        let a = angle + rel
+        let a = layout.arcAngle(for: rel)
         let p = arcPoint(a)
         // 用拨盘显示名（有短名就用短名）算宽度，药丸才会跟着变短。
         let shownName = customNames[item.id] ?? item.name
@@ -1069,7 +1069,8 @@ struct RingView: View {
             var points: [CGPoint] = []
             points.reserveCapacity(steps + 1)
             for i in 0...steps {
-                let a = angle - tSpan + 2 * tSpan * CGFloat(i) / CGFloat(steps)
+                let offset = -tSpan + 2 * tSpan * CGFloat(i) / CGFloat(steps)
+                let a = layout.arcAngle(for: offset)
                 points.append(CGPoint(x: center.x + cos(a) * rBar,
                                       y: center.y + sin(a) * rBar))
             }

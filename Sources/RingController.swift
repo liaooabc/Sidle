@@ -2001,7 +2001,7 @@ final class RingController {
     /// 某颗药丸中心的视图坐标（跟 RingView.chip 的定位同一套几何）。
     private func dropChipCenter(_ idx: Int, layout: BandLayout) -> CGPoint {
         let rel = (CGFloat(idx) - dropFocus) * metrics.chipStep
-        let a = layout.angle + rel
+        let a = layout.arcAngle(for: rel)
         let p = CGPoint(x: layout.center.x + cos(a) * metrics.arcRadius,
                         y: layout.center.y + sin(a) * metrics.arcRadius)
         // 贴左/右时药丸整体往屏幕内挪半个身位；贴上下时不挪。

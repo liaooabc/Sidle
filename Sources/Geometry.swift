@@ -239,6 +239,16 @@ struct BandLayout: Equatable {
                          y: apex.y - sin(angle) * metrics.tickRadius)
     }
 
+    /// 把「相对弧顶的角偏移」换算成视图里的实际角度。
+    ///
+    /// 贴左边时基准角是 0、贴右边是 π，y 分量恰好反号（`sin(π+x) = -sin x`）。
+    /// 若两处都用 `angle + offset`，同一份 app 列表在左边从上到下是正序、
+    /// 到右边就会倒过来，滚动方向也跟着反。右侧把偏移取反，两边顺序就一致。
+    /// 上下边沿用原来的正向（拖动换边只在左右之间，上下是设置里选的）。
+    func arcAngle(for offset: CGFloat) -> CGFloat {
+        edge == .right ? angle - offset : angle + offset
+    }
+
     /// 窗口在屏幕坐标系里的位置（AppKit，原点左下）。
     func frame(on screen: CGRect, anchor: Anchor) -> CGRect {
         let margin: CGFloat = 0
