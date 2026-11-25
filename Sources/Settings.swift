@@ -354,19 +354,8 @@ struct SettingsView: View {
 
     private var topCapsule: some View {
         HStack(spacing: 3) {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(0.10))
-                .frame(width: 26, height: 26)
-                .overlay {
-                    HStack(spacing: 2.2) {
-                        Circle().fill(Color.primary.opacity(0.45)).frame(width: 2.6, height: 2.6)
-                        Circle().fill(Color.primary.opacity(0.85)).frame(width: 3.4, height: 3.4)
-                        Circle().fill(Color.primary.opacity(0.45)).frame(width: 2.6, height: 2.6)
-                    }
-                }
-                .padding(.leading, 5)
-                .padding(.trailing, 3)
-
+            // 原来这里画了个假的三点交通灯装饰。现在窗口开了真按钮，
+            // 真按钮浮在左上角，保留假装饰会变成两组灯并排，去掉。
             ForEach(SettingsSection.allCases, id: \.self) { section in
                 let on = nav.section == section
                 Button { nav.section = section } label: {
@@ -1588,13 +1577,15 @@ struct AnchorPicker: View {
 // MARK: - 窗口
 
 /// 独立的设置窗口。accessory app 的菜单栏不可靠，自己开窗口才能保证弹出。
-final class SettingsWindowController {
+final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let store: SettingsStore
     private let controller: RingController
     private let editor = PanelEditor()
     private let nav = SettingsNav()
     private var window: NSWindow?
     private var keyMonitor: Any?
+    /// 最大化前记住用户拖出来的尺寸，再点绿按钮还原。
+    private var restoreFrame: NSRect?
 
     init(store: SettingsStore, controller: RingController) {
         self.store = store
@@ -1611,6 +1602,9 @@ final class SettingsWindowController {
         }
 
         if let window {
+            // accessory app 没有 Dock 图标：最小化后必须在这里解最小化，
+            // 否则 Cmd+, / 菜单「设置」只能把窗口叫到前面，却仍是最小化态，看起来像丢了。
+            if window.isMiniaturized { window.deminiaturize(nil) }
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
             return
@@ -1635,7 +1629,10 @@ final class SettingsWindowController {
         hosting.sizingOptions = []
         let window = NSWindow(contentViewController: hosting)
         window.title = "Sidle 设置"
-        window.styleMask = [.titled, .closable, .fullSizeContentView]
+        // 补齐交通灯三键：红关闭 / 黄最小化 / 绿缩放。原来只开了 .closable，
+        // 所以没有最小化和最大化按钮。
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.delegate = self
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isOpaque = false
@@ -1670,5 +1667,26 @@ final class SettingsWindowController {
         DispatchQueue.main.async {
             window.makeFirstResponder(nil)
         }
+    }
+
+    // MARK: NSWindowDelegate
+
+    /// 绿按钮「最大化」：铺满当前屏幕可用区（避开菜单栏 / Dock），再点还原到用户拖出的尺寸。
+    /// 系统默认 zoom 只按内容理想尺寸放大，对固定布局的窗口效果不明确，这里自己接管。
+    func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
+        guard let screen = window.screen ?? NSScreen.main else { return true }
+        let visible = screen.visibleFrame
+        let f = window.frame
+        let isMax = abs(f.origin.x - visible.origin.x) < 2 &&
+                    abs(f.origin.y - visible.origin.y) < 2 &&
+                    abs(f.width - visible.width) < 2 &&
+                    abs(f.height - visible.height) < 2
+        if isMax {
+            if let restoreFrame { window.setFrame(restoreFrame, display: true, animate: true) }
+        } else {
+            restoreFrame = f
+            window.setFrame(visible, display: true, animate: true)
+        }
+        return false
     }
 }
