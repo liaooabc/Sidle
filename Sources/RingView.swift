@@ -656,6 +656,7 @@ struct RingView: View {
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
+                    .focusEffectDisabled()
                 }
             }
             .padding(.vertical, 12)
@@ -1020,6 +1021,9 @@ struct RingView: View {
                 }
             }
             .buttonStyle(.plain)
+            // 点过药丸后系统会给 Button 留键盘焦点圈（蓝色粗框），
+            // 拨盘是纯鼠标/触控板交互，这圈除了碍眼没有任何提示价值。
+            .focusEffectDisabled()
             .shadow(color: .black.opacity(scheme == .dark ? 0.26 : 0.14), radius: 12, y: 4)
             .environment(\.layoutDirection, layout.edge == .right ? .rightToLeft : .leftToRight)
             .scaleEffect(isSelected ? 1.02 : 0.98)
@@ -1456,6 +1460,7 @@ struct AppPagePicker: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focusEffectDisabled()
         }
         .frame(width: 210)
         .padding(6)
