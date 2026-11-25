@@ -209,7 +209,7 @@ struct SettingsView: View {
 
     /// 页签固定宽度：拖动时用「落在该页左半 / 右半」判断插到它前面还是后面，
     /// 宽度固定才能把落点换算成准确的位置。
-    private let panelTabWidth: CGFloat = 96
+    private let panelTabWidth: CGFloat = 76
 
     /// 本机裸 swiftc 下 @Environment 可用（NativeGlass / RingView 已在用），只有 @State 不行。
     @Environment(\.colorScheme) private var colorScheme
@@ -334,22 +334,23 @@ struct SettingsView: View {
     // MARK: 顶部导航
 
     private var topBar: some View {
-        ZStack {
+        HStack(spacing: 12) {
             topCapsule
-            HStack {
-                Spacer()
-                Button { onPreview() } label: {
-                    Text("预览拨盘")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.primary.opacity(0.85))
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .padding(.trailing, 24)
+            Spacer(minLength: 8)
+            Button { onPreview() } label: {
+                Text("预览拨盘")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.85))
             }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
         }
-        .padding(.top, 8)
-        .frame(height: 60, alignment: .top)
+        // 避开左上角的真交通灯（约 70pt），胶囊从灯右侧起排；
+        // 原来胶囊居中、左右各空一大块，白占掉近 70pt 的窗口高度。
+        .padding(.leading, 76)
+        .padding(.trailing, 18)
+        .padding(.top, 4)
+        .frame(height: 46, alignment: .top)
     }
 
     private var topCapsule: some View {
@@ -371,24 +372,11 @@ struct SettingsView: View {
                 .focusEffectDisabled()
             }
 
-            Rectangle()
-                .fill(hairline)
-                .frame(width: 0.5, height: 16)
-                .padding(.horizontal, 6)
-
-            Button { onPreview() } label: {
-                Image(systemName: "play.fill")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .help("预览拨盘")
+            // 胶囊里原来还挂了个 ▶ 预览按钮，跟右边的「预览拨盘」重复；
+            // 顶栏要收紧，去掉这个重复入口，预览只留右侧一个。
         }
-        .padding(4)
-        .background { ChipBackdrop(radius: 20, tintScale: 0.4) }
+        .padding(3)
+        .background { ChipBackdrop(radius: 18, tintScale: 0.4) }
     }
 
     // MARK: 内容卡片零件
@@ -635,38 +623,51 @@ struct SettingsView: View {
     }
 
     private var panelsPage: some View {
-        VStack(spacing: 12) {
-            pagesStrip
-
+        VStack(spacing: 0) {
             VStack(spacing: 0) {
-                pagesToolbar
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                // 页签和操作按钮并成一条工具条：原来页签单独占一整行，
+                // 下面工具栏又是一行，两行之间还留 12pt，白吃掉一大截高度。
+                pageHeaderBar
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
                 rowDivider
                 appsEditor
-                    .padding(12)
+                    .padding(10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(cardFill))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(hairline, lineWidth: 0.7))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            captionText("页签双击改名、按住拖动可排序；左右横扫屏幕边缘可切页。")
+            captionText("共 \(panels.panels.count) 页 · 页签双击改名、按住拖动可排序；左右横扫屏幕边缘可切页。")
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
+                .padding(.top, 6)
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 8)
-        .padding(.bottom, 14)
+        .padding(.horizontal, 12)
+        .padding(.top, 2)
+        .padding(.bottom, 10)
+    }
+
+    /// 页签 + 页操作同一条工具条；页多时可横向滚动，8 页也不会把按钮挤掉。
+    private var pageHeaderBar: some View {
+        HStack(spacing: 10) {
+            pagesStrip
+            Spacer(minLength: 8)
+            pagesToolbar
+        }
     }
 
     /// 自定义页签：单击切页、双击就地改名、按住拖动排序。
     /// 选中态画成白色胶囊，对应 Qark 里的子页签。
     private var pagesStrip: some View {
-        HStack(spacing: 2) {
-            ForEach(Array(panels.panels.enumerated()), id: \.element.id) { idx, panel in
+        // 页签并进工具条后不再单独占一整行；页多（最多 8 页）时横向滚动，
+        // 不跟右边的操作按钮抢宽度。页签仍是固定宽度，拖动的左右半判定不变。
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                ForEach(Array(panels.panels.enumerated()), id: \.element.id) { idx, panel in
                 let isCurrent = panel.id == editor.selectedID
                 ZStack {
                     if editor.renamingPanelID == panel.id {
@@ -739,18 +740,15 @@ struct SettingsView: View {
             }
             .onDrop(of: [.text],
                     delegate: panelTabDrop(row: panels.panels.count, atEnd: true))
+            }
         }
-        .padding(3)
-        .background { ChipBackdrop(radius: 16, tintScale: 0.4) }
+        .frame(maxWidth: .infinity)
         .disabled(panels.panels.isEmpty)
     }
 
     private var pagesToolbar: some View {
-        HStack(spacing: 8) {
-            Text("共 \(panels.panels.count) 页")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-            Spacer()
+        HStack(spacing: 6) {
+            // 「共 N 页」并入底部说明，不再占工具栏一整段宽度。
             if !panels.panels.contains(where: { $0.isRecent }) {
                 Button {
                     if let id = panels.addRecentPanel() {
@@ -758,7 +756,7 @@ struct SettingsView: View {
                         onPagesChanged()
                     }
                 } label: {
-                    Label("最近使用页", systemImage: "clock.arrow.circlepath")
+                    Label("最近页", systemImage: "clock.arrow.circlepath")
                         .font(.system(size: 10.5))
                 }
                 .buttonStyle(.bordered)
@@ -780,7 +778,7 @@ struct SettingsView: View {
                 .disabled(panels.panels.count >= PanelStore.maxPages)
             }
             Button { addFolderPage() } label: {
-                Label("文件夹页", systemImage: "folder.badge.plus")
+                Label("文件夹", systemImage: "folder.badge.plus")
                     .font(.system(size: 10.5))
             }
             .buttonStyle(.bordered)
@@ -1079,7 +1077,7 @@ struct SettingsView: View {
                                    } : nil)
                             .padding(.leading, 8)
                             .padding(.trailing, 14)
-                            .frame(height: 40)
+                            .frame(height: 34)
                             .contentShape(Rectangle())
                             .onDrag {
                                 if editable { editor.draggingID = app.id }
@@ -1150,7 +1148,7 @@ struct SettingsView: View {
                                        })
                             .padding(.leading, 8)
                             .padding(.trailing, 26)
-                            .frame(height: 40)
+                            .frame(height: 34)
                             .contentShape(Rectangle())
                             .opacity(editor.draggingID == app.id ? 0.4 : 1)
                             .onDrag {
@@ -1625,7 +1623,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                                     self?.controller.refreshPage()
                                 })
         let hosting = NSHostingController(rootView: view)
-        // 不让 SwiftUI 内容高度反推窗口尺寸，窗口固定 900×640。
+        // 不让 SwiftUI 内容高度反推窗口尺寸。顶栏与页签行收紧后，
+        // 默认从 900×640 压到 900×560：同样的信息不再摊在那么高的窗口里。
         hosting.sizingOptions = []
         let window = NSWindow(contentViewController: hosting)
         window.title = "Sidle 设置"
@@ -1644,8 +1643,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         case "dark": window.appearance = NSAppearance(named: .darkAqua)
         default: window.appearance = nil
         }
-        window.setContentSize(NSSize(width: 900, height: 640))
-        window.contentMinSize = NSSize(width: 780, height: 620)
+        window.setContentSize(NSSize(width: 900, height: 560))
+        window.contentMinSize = NSSize(width: 780, height: 480)
         window.center()
         self.window = window
 
