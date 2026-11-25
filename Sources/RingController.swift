@@ -2762,6 +2762,8 @@ final class RingController {
     /// catalog 是 RingRoot 的 @ObservedObject，改完自动重绘，不用手动刷新拨盘。
     private func renamePill(_ item: RingItem) {
         let alert = NSAlert()
+        // 显示被改名条目自己的图标，别用默认的应用图标——否则拖动/改名时容易认错对象。
+        if let icon = item.icon { alert.icon = icon }
         alert.messageText = "改名"
         alert.informativeText = "只改拨盘里显示的名字，不会改动磁盘上的文件。"
         alert.addButton(withTitle: "改名")
