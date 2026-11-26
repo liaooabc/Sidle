@@ -334,21 +334,24 @@ struct SettingsView: View {
     // MARK: 顶部导航
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        ZStack {
+            // 胶囊以整个窗口宽度居中；右侧「预览拨盘」单独钉边，
+            // 不参与排布，避免按钮宽度把胶囊挤偏。
             topCapsule
-            Spacer(minLength: 8)
-            Button { onPreview() } label: {
-                Text("预览拨盘")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.primary.opacity(0.85))
+                .frame(maxWidth: .infinity, alignment: .center)
+
+            HStack {
+                Spacer(minLength: 0)
+                Button { onPreview() } label: {
+                    Text("预览拨盘")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.85))
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
             }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
+            .padding(.trailing, 18)
         }
-        // 避开左上角的真交通灯（约 70pt），胶囊从灯右侧起排；
-        // 原来胶囊居中、左右各空一大块，白占掉近 70pt 的窗口高度。
-        .padding(.leading, 76)
-        .padding(.trailing, 18)
         .padding(.top, 4)
         .frame(height: 46, alignment: .top)
     }
