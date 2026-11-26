@@ -1,6 +1,17 @@
 import AppKit
 import SwiftUI
 
+/// 搜索输入框的代理：本地 keyDown 监视器拿不到输入法候选上屏后的字，
+/// 必须让一个真正的 NSTextField 当 first responder 走完整的 IME 流程，
+/// 再把上屏后的文本回传给控制器做过滤。
+private final class SearchInputDelegate: NSObject, NSTextFieldDelegate {
+    var onTextChanged: ((String) -> Void)?
+    func controlTextDidChange(_ note: Notification) {
+        guard let field = note.object as? NSTextField else { return }
+        onTextChanged?(field.stringValue)
+    }
+}
+
 /// 承载拨盘的窗口：无边框、半透明、点它不激活 App。
 final class RingPanel: NativeGlassPanel {
     override var canBecomeKey: Bool { true }
@@ -445,6 +456,20 @@ final class RingController {
     private var searchText = ""
     private var searchKeyboardMonitor: Any?
     private var searchClickMonitor: Any?
+    /// 隐藏的输入框：中文等输入法要靠它完成候选组合，本地 keyDown 拿不到组合后的字。
+    private lazy var searchInput: NSTextField = {
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.isEditable = true
+        field.isSelectable = false
+        field.font = .systemFont(ofSize: 1)
+        field.textColor = .clear
+        field.stringValue = ""
+        field.delegate = self.searchInputDelegate
+        return field
+    }()
+    private let searchInputDelegate = SearchInputDelegate()
     private static let searchChipID = "__search_entry__"
     /// 下一次 show 时强制切到文件夹页（拖文件靠近屏幕边时置位）。
     private var revealFolderOnShow = false
@@ -887,14 +912,38 @@ final class RingController {
         page.searchText = ""
         cancelHide()
         becomeSearchKey()
+        installSearchInput()
         applySearchFilter()
         installSearchKeyboard()
+    }
+
+    /// 把隐藏输入框挂到面板上当 first responder，中文输入法才能工作。
+    /// 组合中的字不走 keyDown 监视器，等输入法上屏后由 delegate 回传文本。
+    private func installSearchInput() {
+        guard let panel else { return }
+        searchInput.frame = NSRect(x: 0, y: 0, width: 1, height: 1)
+        if searchInput.superview == nil { panel.contentView?.addSubview(searchInput) }
+        searchInput.stringValue = ""
+        searchInputDelegate.onTextChanged = { [weak self] text in
+            guard let self, self.searchActive else { return }
+            self.searchText = text
+            self.page.searchText = text
+            self.applySearchFilter()
+        }
+        panel.makeFirstResponder(searchInput)
+    }
+
+    private func removeSearchInput() {
+        searchInputDelegate.onTextChanged = nil
+        searchInput.stringValue = ""
+        searchInput.removeFromSuperview()
     }
 
     private func exitSearchMode(rescheduleHide: Bool = true) {
         guard searchActive else { return }
         searchActive = false
         removeSearchKeyboard()
+        removeSearchInput()
         // Esc / 点外面退出也要归还 key 行为，不能只在 hide() 里恢复：
         // 否则面板会一直当强制 key window，把后续按键吞掉，除非用户手动点回原 app。
         restorePanelKeyBehavior()
@@ -919,9 +968,12 @@ final class RingController {
             // 空词：显示所有 app（按名字排），让用户有得选。
             result = catalog.all
         } else {
-            result = catalog.all.filter {
-                $0.name.localizedCaseInsensitiveContains(query)
-                    || $0.id.localizedCaseInsensitiveContains(query)
+            result = catalog.all.filter { item in
+                // 拨盘上看到的是显示名（可能被改名），真名也要能搜到——
+                // 否则把 Safari 改成「浏览器」后，搜新名字反而没结果。
+                catalog.displayName(for: item).localizedCaseInsensitiveContains(query)
+                    || item.name.localizedCaseInsensitiveContains(query)
+                    || item.id.localizedCaseInsensitiveContains(query)
             }
         }
         pageItems = result
@@ -981,8 +1033,18 @@ final class RingController {
         }
     }
 
-    /// 返回 true 表示这个键已被搜索态消费。
+    /// 输入法是否正在组合候选词。组合中不能抢 Esc / 回车 / 方向键，
+    /// 否则候选无法选字、拼音被打断——这是中文搜索原来不可用的根因。
+    private var imeComposing: Bool {
+        (searchInput.currentEditor() as? NSTextInputClient)?.hasMarkedText() ?? false
+    }
+
+    /// 返回 true 表示这个键已被搜索态消费（吃掉、不传给输入框）。
     private func handleSearchKey(_ event: NSEvent) -> Bool {
+        // 中文等输入法组合中：一律放行给隐藏输入框，让候选正常选字上屏。
+        // 上屏后 NSTextField 的 delegate 会回传完整文本触发过滤。
+        if imeComposing { return false }
+
         // Esc：退出搜索，恢复原盘面。
         if event.keyCode == 53 { exitSearchMode(); return true }
         // 回车 / 小键盘回车：启动当前选中的结果。
@@ -993,22 +1055,13 @@ final class RingController {
             }
             return true
         }
-        // 退格：删一个字。
-        if event.keyCode == 51 {
-            if !searchText.isEmpty { searchText.removeLast(); page.searchText = searchText; applySearchFilter() }
-            return true
-        }
+        // 退格：交给输入框自己删（中文要按组合字符删，不能简单 removeLast）。
         // 方向键左右 / 上下：复用滚动逻辑翻结果。
         if event.keyCode == 123 || event.keyCode == 125 { nudgeSearch(1); return true }
         if event.keyCode == 126 || event.keyCode == 124 { nudgeSearch(-1); return true }
-        // 普通字符：追加到查询。
-        if let chars = event.characters, !chars.isEmpty,
-           chars.unicodeScalars.allSatisfy({ $0.value >= 32 }) {
-            searchText += chars
-            page.searchText = searchText
-            applySearchFilter()
-            return true
-        }
+        // 普通字符（含退格）不在这里追加——交给输入框，由 delegate 统一回传，
+        // 否则英文会输入两遍、中文候选会被逐字母塞进查询。
+        _ = event
         return false
     }
 
@@ -1115,9 +1168,8 @@ final class RingController {
 
     private func show(on screen: NSScreen) {
         reloadApps()
-        // 没有一页也要弹：空状态由视图层画一句「去设置里添加页面」的提示。
-        // 只有连一个 app 都扫不到时才不弹（那种情况弹出来也是空壳）。
-        guard !catalog.all.isEmpty else { return }
+        // 一个 app 都扫不到也要弹：视图层有空页提示（「这页还没有 app」/「去设置里添加」），
+        // 否则用户只看到鼠标贴边毫无反应，根本不知道去哪加东西。
         // 面板展开后，页码条由面板自己画；撤掉提前显示的落点指示。
         hideDropGuide()
 

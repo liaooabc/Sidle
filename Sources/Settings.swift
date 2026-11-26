@@ -202,6 +202,8 @@ struct SettingsView: View {
     var onPreview: () -> Void
     var onRescan: () -> Void
     var onPagesChanged: () -> Void
+    var onExportConfig: () -> Void
+    var onImportConfig: () -> Void
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
@@ -1361,6 +1363,10 @@ struct SettingsView: View {
                 actionRow("预览一次", icon: "play.circle") { onPreview() }
                 rowDivider
                 actionRow("重新扫描应用", icon: "arrow.clockwise") { onRescan() }
+                rowDivider
+                actionRow("导出配置备份…", icon: "square.and.arrow.up") { onExportConfig() }
+                rowDivider
+                actionRow("导入配置备份…", icon: "square.and.arrow.down") { onImportConfig() }
             }
             .frame(maxWidth: 640)
             .fixedSize(horizontal: false, vertical: true)
@@ -1585,12 +1591,28 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let nav = SettingsNav()
     private var window: NSWindow?
     private var keyMonitor: Any?
+    private var configObserver: NSObjectProtocol?
     /// 最大化前记住用户拖出来的尺寸，再点绿按钮还原。
     private var restoreFrame: NSRect?
 
     init(store: SettingsStore, controller: RingController) {
         self.store = store
         self.controller = controller
+        super.init()
+        // 导入配置后重新把偏好读回设置面板（外观、音效、玻璃开关等）。
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .sidleConfigImported, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.store.bind(self.controller)
+            self.store.refreshCount()
+        }
+    }
+
+    deinit {
+        if let configObserver {
+            NotificationCenter.default.removeObserver(configObserver)
+        }
     }
 
     /// - Parameter section: 打开时定位到哪个分区；nil 保持上次停留的分区。
@@ -1624,6 +1646,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                                 },
                                 onPagesChanged: { [weak self] in
                                     self?.controller.refreshPage()
+                                },
+                                onExportConfig: { [weak self] in
+                                    guard let self else { return }
+                                    ConfigTransfer.export(from: self.controller)
+                                },
+                                onImportConfig: { [weak self] in
+                                    guard let self else { return }
+                                    ConfigTransfer.importConfig(into: self.controller)
+                                    if self.controller.panels.panel(id: self.editor.selectedID) == nil {
+                                        self.editor.selectedID = self.controller.panels.panels.first?.id
+                                    }
                                 })
         let hosting = NSHostingController(rootView: view)
         // 不让 SwiftUI 内容高度反推窗口尺寸。顶栏与页签行收紧后，

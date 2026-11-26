@@ -241,6 +241,16 @@ final class DialAppearance: ObservableObject {
         let hasTick = defaults.object(forKey: PrefKey.dialTickGlass) != nil
         tickGlass = hasTick ? defaults.bool(forKey: PrefKey.dialTickGlass) : false
     }
+
+    /// 从 UserDefaults 重新载入（导入配置后调用）。直接赋值会触发 didSet 回写，
+    /// 但写回的是刚读到的同一份值，无副作用。
+    func reloadFromDefaults() {
+        let defaults = UserDefaults.standard
+        backdrop = defaults.object(forKey: PrefKey.dialBackdrop) != nil
+            ? defaults.bool(forKey: PrefKey.dialBackdrop) : true
+        tickGlass = defaults.object(forKey: PrefKey.dialTickGlass) != nil
+            ? defaults.bool(forKey: PrefKey.dialTickGlass) : false
+    }
 }
 
 /// 整盘静态背景层：隐形命中底衬 + 整盘液态玻璃。

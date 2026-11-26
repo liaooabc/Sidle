@@ -530,6 +530,12 @@ final class PanelStore: ObservableObject {
         if decoded.isEmpty { return [.all] }
         return Array(decoded.prefix(maxPages))
     }
+
+    /// 从 UserDefaults 重新载入（导入配置后调用）。演示态不动。
+    func reloadFromDefaults() {
+        guard !demoEmpty else { return }
+        panels = Self.load()
+    }
 }
 
 // MARK: - 使用记录
@@ -640,6 +646,12 @@ final class RecentStore: ObservableObject {
             }
             .prefix(storeLimit).map { $0 }
     }
+
+    /// 从 UserDefaults 重新载入并重算排序（导入配置后调用）。
+    func reloadFromDefaults() {
+        entries = Self.load()
+        publish()
+    }
 }
 
 // MARK: - app 目录
@@ -660,6 +672,11 @@ final class AppCatalog: ObservableObject {
     /// 拨盘上该 app 该显示的名字：有自定义短名就用它，否则用系统真名。
     func displayName(for item: RingItem) -> String {
         customNames[item.id] ?? item.name
+    }
+
+    /// 从 UserDefaults 重新载入别名（导入配置后调用）。
+    func reloadCustomNames() {
+        customNames = UserDefaults.standard.dictionary(forKey: Self.namesKey) as? [String: String] ?? [:]
     }
 
     /// 设置/清除自定义名。空串或纯空白 = 清除（恢复系统真名）。
