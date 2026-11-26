@@ -31,7 +31,7 @@ enum ConfigTransfer {
     private static let prefKeys = [
         PrefKey.anchor, PrefKey.size, PrefKey.dwell, PrefKey.appearance,
         PrefKey.soundEnabled, PrefKey.soundVolume,
-        PrefKey.dialBackdrop, PrefKey.dialTickGlass,
+        PrefKey.dialBackdrop, PrefKey.dialTickGlass, PrefKey.hotKey,
     ]
 
     /// 导出：弹保存面板写 JSON。返回是否真的写了文件（用户取消返回 false）。
@@ -142,6 +142,9 @@ enum ConfigTransfer {
         if let mode = AppearanceMode(rawValue: defaults.string(forKey: PrefKey.appearance) ?? "") {
             applyAppearance(mode)
         }
+        // 热键：导入后按新值重新注册（没存过就回默认 ⌥空格）。
+        let hot = HotKeyPreset(rawValue: defaults.string(forKey: PrefKey.hotKey) ?? "") ?? .optionSpace
+        HotKeyManager.shared.configure(hot)
 
         // 通知设置面板重新读显示值；重排当前页避免旧数据残留。
         NotificationCenter.default.post(name: .sidleConfigImported, object: nil)

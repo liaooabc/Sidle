@@ -22,6 +22,8 @@ enum PrefKey {
     static let dialBackdrop = "orbit.dialBackdrop"
     /// 刻度弧底下的玻璃底开关。缺省=关（新功能，默认不垫）。
     static let dialTickGlass = "orbit.dialTickGlass"
+    /// 全局热键预设。缺省=⌥空格（没存过时按这个来）。
+    static let hotKey = "orbit.hotKey"
 }
 
 /// Orbit 的外观模式：跟随系统 / 浅色 / 深色。
@@ -88,6 +90,14 @@ final class SettingsStore: ObservableObject {
             controller?.dialAppearance.tickGlass = dialTickGlass
         }
     }
+    /// 全局热键：改了立刻注销旧的、注册新的，并落盘。
+    @Published var hotKey: HotKeyPreset = .optionSpace {
+        didSet {
+            guard ready else { return }
+            HotKeyManager.shared.configure(hotKey)
+            UserDefaults.standard.set(hotKey.rawValue, forKey: PrefKey.hotKey)
+        }
+    }
 
     private weak var controller: RingController?
     private var ready = false
@@ -118,6 +128,10 @@ final class SettingsStore: ObservableObject {
         // 外观在 bind 时应用一次（无动画、无需等设置面板打开）。
         let raw = UserDefaults.standard.string(forKey: PrefKey.appearance) ?? ""
         appearance = AppearanceMode(rawValue: raw) ?? .system
+        // 热键：没存过 = ⌥空格；读到后立即注册（System event 已在 AppDelegate 注入）。
+        let hotRaw = UserDefaults.standard.string(forKey: PrefKey.hotKey) ?? ""
+        hotKey = HotKeyPreset(rawValue: hotRaw) ?? .optionSpace
+        HotKeyManager.shared.configure(hotKey)
         // 开机启动读系统真实状态。
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
         ready = true
@@ -493,6 +507,17 @@ struct SettingsView: View {
                             .controlSize(.small)
                     }
                     captionText("登录 Mac 时自动运行 Sidle。状态与系统设置 > 通用 > 登录项同步。")
+                    rowDivider
+                    settingRow("呼出热键") {
+                        Picker("呼出热键", selection: $store.hotKey) {
+                            ForEach(HotKeyPreset.allCases) { preset in
+                                Text(preset.title).tag(preset)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 190)
+                    }
+                    captionText("按下即呼出拨盘，再按一次收起。不需要辅助功能授权；⌃ 空格可能和系统输入法切换冲突，冲突时换其他组合。")
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
 

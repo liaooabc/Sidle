@@ -1660,6 +1660,44 @@ final class RingController {
         }
     }
 
+    // MARK: 外部入口（全局热键 / URL scheme）
+
+    /// 幂等呼出：已经开着就保持，不 toggle 掉。给 URL scheme 和快捷键用——
+    /// 外部动作期望「呼出」，连按两次不该把盘收回去。
+    func revealFromExternal() {
+        guard panel == nil else { return }
+        guard let screen = NSScreen.main else { return }
+        menuBarPin = true
+        show(on: screen)
+    }
+
+    /// 按页 id 或页名打开指定页。找不到就只呼出当前页，不报错打断用户。
+    func openPage(fromExternal query: String) {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let idx = panels.panels.firstIndex {
+            $0.id.lowercased() == q || $0.name.lowercased() == q
+        }
+        revealFromExternal()
+        guard let idx else { return }
+        // show() 会按上次停留位置恢复，异步切到目标页，避免和 show 的转场抢时序。
+        DispatchQueue.main.async { [weak self] in self?.pickPage(idx) }
+    }
+
+    /// 按 bundle id / 系统真名 / 自定义显示名启动 App 并收起拨盘。
+    /// 大小写与空白不敏感；找不到就什么都不做（URL scheme 不该弹错误框打扰）。
+    func launchApp(fromExternal query: String) {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return }
+        reloadApps(force: true)
+        guard let item = catalog.all.first(where: { app in
+            app.kind == .app &&
+            (app.id.lowercased() == q
+             || app.name.lowercased() == q
+             || catalog.displayName(for: app).lowercased() == q)
+        }) else { return }
+        launch(item)
+    }
+
     func hide() {
         menuBarPin = false
         dismissActionMenu(rescheduleHide: false)

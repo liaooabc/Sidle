@@ -48,6 +48,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         store.bind(controller)
+        // 全局热键：Carbon 回调切回主线程后走这里，跟菜单栏点击共用 toggle 语义。
+        HotKeyManager.shared.onTrigger = { [weak self] in
+            self?.controller.toggleFromMenuBar()
+        }
         // 空页提示的「去设置添加 app」：打开设置并直接落到「面板」页。
         controller.onOpenSettings = { [weak self] in self?.openSettingsPanels() }
         // 吸附点一变就换菜单栏图标：朝向表示贴哪条边，高亮药丸表示沿边的上/中/下。
@@ -68,6 +72,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                 self?.openSettings()
             }
+        }
+    }
+
+    // MARK: URL scheme — sidle://open · sidle://page/<id或名> · sidle://launch/<bundleID或名>
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { handleSidleURL(url) }
+    }
+
+    /// 解析 sidle:// 链接并派发到拨盘统一入口。兼容两种写法：
+    /// sidle://launch/com.apple.Safari 与 sidle:///launch/com.apple.Safari。
+    private func handleSidleURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "sidle",
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return }
+
+        // host + path 拼成一段段命令，逐段百分号解码（中文页名/App 名）。
+        var parts: [String] = []
+        if let host = comps.host, !host.isEmpty {
+            parts.append(host.removingPercentEncoding ?? host)
+        }
+        parts += comps.path.split(separator: "/")
+            .map { $0.removingPercentEncoding ?? String($0) }
+        guard let verb = parts.first?.lowercased() else {
+            // 裸 sidle:// 也当呼出。
+            controller.revealFromExternal()
+            return
+        }
+        let arg = parts.count > 1 ? parts[1] : ""
+
+        switch verb {
+        case "open", "show", "present":
+            controller.revealFromExternal()
+        case "page":
+            if arg.isEmpty { controller.revealFromExternal() }
+            else { controller.openPage(fromExternal: arg) }
+        case "launch", "app":
+            if arg.isEmpty { controller.revealFromExternal() }
+            else { controller.launchApp(fromExternal: arg) }
+        default:
+            break
         }
     }
 
