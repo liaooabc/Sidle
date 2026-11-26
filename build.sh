@@ -25,17 +25,25 @@ swiftc -swift-version 5 -O -whole-module-optimization \
 mv -f "$BUILD/Sidle.new" "$APP/Contents/MacOS/Sidle"
 cp "$ROOT/Info.plist" "$APP/Contents/Info.plist"
 
-# macOS 26+ 的新图标格式：.icon 编译成 Assets.car，系统才会按新网格渲染（不再套灰底缩小）。
+# macOS 26+ 新图标格式：.icon（SVG 矢量图层）用 Xcode 的 actool 编成 Assets.car，
+# 系统按新网格渲染、深浅自动切换，圆盘不会被归一化缩小（对齐 Sentry 的做法）。
+# 输出先写 /tmp：直接在「文稿」下写会被 BOMStorageCompact 沙箱拦，留下半成品。
 echo "==> Compiling icon"
-ICON_OUT="$BUILD/icon-out"
-rm -rf "$ICON_OUT"
+ICON_OUT="$(mktemp -d)/icon-out"
 mkdir -p "$ICON_OUT"
-xcrun actool --compile "$ICON_OUT" \
-  --platform macosx --minimum-deployment-target "$TARGET_MIN" \
-  --app-icon Sidle --output-partial-info-plist "$ICON_OUT/partial.plist" \
-  "$ROOT/Resources/Sidle.icon" --errors --warnings >/dev/null
-cp "$ICON_OUT/Assets.car" "$ICON_OUT/Sidle.icns" "$APP/Contents/Resources/"
-rm -f "$APP/Contents/Resources/SidleDark.icns" "$APP/Contents/Resources/SidleLight.icns"
+if ! DEVELOPER_DIR=/Applications/Xcode.app xcrun actool --compile "$ICON_OUT" \
+  --platform macosx --minimum-deployment-target 26.0 \
+  --app-icon Sidle37 --output-partial-info-plist "$ICON_OUT/partial.plist" \
+  "$ROOT/Resources/Sidle37.icon" >"$BUILD/actool.log" 2>&1; then
+  sed -n '1,12p' "$BUILD/actool.log"
+  echo "==> 图标编译失败，中止"
+  exit 1
+fi
+# 只装 Assets.car（含 Aqua/DarkAqua/Tinted 三套）；actool 顺带出的 icns 只有浅色一套，
+# 留在包里会在某些场合顶上来，导致深浅切换时跳出另一个图标。
+cp "$ICON_OUT/Assets.car" "$APP/Contents/Resources/"
+rm -f "$APP/Contents/Resources/Sidle.icns" \
+      "$APP/Contents/Resources/SidleDark.icns" "$APP/Contents/Resources/SidleLight.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 chmod +x "$APP/Contents/MacOS/Sidle"
 
@@ -58,8 +66,8 @@ if [[ " $* " != *" --no-install "* ]]; then
   cp "$APP/Contents/MacOS/Sidle" "$INSTALLED/Contents/MacOS/Sidle"
   cp "$APP/Contents/Info.plist" "$INSTALLED/Contents/Info.plist"
   cp "$APP/Contents/Resources/Assets.car" "$INSTALLED/Contents/Resources/"
-  cp "$APP/Contents/Resources/Sidle.icns" "$INSTALLED/Contents/Resources/"
-  rm -f "$INSTALLED/Contents/Resources/SidleDark.icns" "$INSTALLED/Contents/Resources/SidleLight.icns"
+  rm -f "$INSTALLED/Contents/Resources/Sidle.icns" \
+        "$INSTALLED/Contents/Resources/SidleDark.icns" "$INSTALLED/Contents/Resources/SidleLight.icns"
   printf 'APPL????' > "$INSTALLED/Contents/PkgInfo"
   rm -f "$INSTALLED/Contents/.BC."* "$INSTALLED/Contents/MacOS/.BC."* \
         "$INSTALLED/Contents/MacOS/Sidle.cstemp" 2>/dev/null || true
