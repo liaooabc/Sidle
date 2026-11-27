@@ -44,9 +44,9 @@ fi
 cp "$ICON_OUT/Assets.car" "$APP/Contents/Resources/"
 rm -f "$APP/Contents/Resources/Sidle.icns" \
       "$APP/Contents/Resources/SidleDark.icns" "$APP/Contents/Resources/SidleLight.icns"
-# 打赏用的微信收款码（圆角版，设置「关于」页弹窗显示）
-cp "$ROOT/Resources/WeChatPay-round.png" "$APP/Contents/Resources/"
-rm -f "$APP/Contents/Resources/WeChatPay.jpg"
+# 打赏用的收款码（微信 + 支付宝圆角方卡，设置「关于」页弹窗显示）
+cp "$ROOT/Resources/QR-WeChat.png" "$ROOT/Resources/QR-Alipay.png" "$APP/Contents/Resources/"
+rm -f "$APP/Contents/Resources/WeChatPay.jpg" "$APP/Contents/Resources/WeChatPay-round.png"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 chmod +x "$APP/Contents/MacOS/Sidle"
 
@@ -69,8 +69,8 @@ if [[ " $* " != *" --no-install "* ]]; then
   cp "$APP/Contents/MacOS/Sidle" "$INSTALLED/Contents/MacOS/Sidle"
   cp "$APP/Contents/Info.plist" "$INSTALLED/Contents/Info.plist"
   cp "$APP/Contents/Resources/Assets.car" "$INSTALLED/Contents/Resources/"
-  cp "$APP/Contents/Resources/WeChatPay-round.png" "$INSTALLED/Contents/Resources/"
-  rm -f "$INSTALLED/Contents/Resources/WeChatPay.jpg"
+  cp "$APP/Contents/Resources/QR-WeChat.png" "$APP/Contents/Resources/QR-Alipay.png" "$INSTALLED/Contents/Resources/"
+  rm -f "$INSTALLED/Contents/Resources/WeChatPay.jpg" "$INSTALLED/Contents/Resources/WeChatPay-round.png"
   rm -f "$INSTALLED/Contents/Resources/Sidle.icns" \
         "$INSTALLED/Contents/Resources/SidleDark.icns" "$INSTALLED/Contents/Resources/SidleLight.icns"
   printf 'APPL????' > "$INSTALLED/Contents/PkgInfo"

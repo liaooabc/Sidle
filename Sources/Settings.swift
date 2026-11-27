@@ -1407,20 +1407,33 @@ struct SettingsView: View {
         .padding(.bottom, 20)
     }
 
-    /// 弹出微信收款码：扫码后金额由对方自填，不锁任何功能。
+    /// 弹出微信 / 支付宝收款码：扫码后金额由对方自填，不锁任何功能。
+    /// 两张方卡并排，整体比原来一张还紧凑。
     private func showDonateQR() {
-        guard let url = Bundle.main.url(forResource: "WeChatPay-round", withExtension: "png"),
-              let image = NSImage(contentsOf: url) else { return }
+        let names = ["QR-WeChat", "QR-Alipay"]
+        let images = names.compactMap {
+            Bundle.main.url(forResource: $0, withExtension: "png").flatMap { NSImage(contentsOf: $0) }
+        }
+        guard images.count == 2 else { return }
+
         let alert = NSAlert()
         alert.messageText = "请我喝杯咖啡"
-        alert.informativeText = "微信扫码，金额随意。感谢你的支持！"
+        alert.informativeText = "微信或支付宝扫码，金额随意。感谢你的支持！"
         alert.alertStyle = .informational
         alert.addButton(withTitle: "好的")
 
-        let picture = NSImageView(frame: NSRect(x: 0, y: 0, width: 210, height: 285))
-        picture.image = image
-        picture.imageScaling = .scaleProportionallyUpOrDown
-        alert.accessoryView = picture
+        let side: CGFloat = 150
+        let gap: CGFloat = 10
+        let panel = NSView(frame: NSRect(x: 0, y: 0,
+                                         width: side * 2 + gap, height: side + 16))
+        for (i, image) in images.enumerated() {
+            let picture = NSImageView(frame: NSRect(x: CGFloat(i) * (side + gap), y: 16,
+                                                    width: side, height: side))
+            picture.image = image
+            picture.imageScaling = .scaleProportionallyUpOrDown
+            panel.addSubview(picture)
+        }
+        alert.accessoryView = panel
         alert.runModal()
     }
 
