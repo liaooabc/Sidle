@@ -336,7 +336,8 @@ struct SettingsView: View {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .ignoresSafeArea()
+        // 根视图不再 ignoresSafeArea：窗口是 fullSizeContentView，忽略后顶栏会被
+        // 透明标题栏盖掉上半截（胶囊切一半）。背景单独忽略安全区，照样铺满。
         .background {
             Group {
                 if colorScheme == .dark {
@@ -464,7 +465,9 @@ struct SettingsView: View {
     @ViewBuilder
     private var detail: some View {
         switch nav.section {
-        case .general: generalPage
+        case .general:
+            // 通用页内容比窗口高，套一层滚动，别让底部卡片被裁掉。
+            ScrollView(.vertical, showsIndicators: false) { generalPage }
         case .panels: panelsPage
         case .about: aboutPage
         }
