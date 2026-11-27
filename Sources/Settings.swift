@@ -400,8 +400,9 @@ struct SettingsView: View {
             // 胶囊里原来还挂了个 ▶ 预览按钮，跟右边的「预览拨盘」重复；
             // 顶栏要收紧，去掉这个重复入口，预览只留右侧一个。
         }
-        .padding(3)
-        .background { ChipBackdrop(radius: 18, tintScale: 0.4) }
+        // 不再套独立的 ChipBackdrop 玻璃背板：让标签直接坐在窗口背景上、
+        // 跟顶栏成为一体。选中态自己那枚淡色胶囊底（tabSelectedFill）保留，
+        // 足以区分当前页，又不会浮出一块单独的面板。
     }
 
     // MARK: 内容卡片零件
