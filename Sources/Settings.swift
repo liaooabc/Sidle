@@ -26,9 +26,8 @@ enum PrefKey {
     static let hotKey = "orbit.hotKey"
 }
 
-/// 自愿打赏入口。注册好爱发电后把这里换成自己的主页链接。
-/// 不锁任何功能，纯自愿；设置「关于」页和 README 共用这个地址。
-private let donatePageURL = "https://afdian.com/"
+/// 自愿打赏入口：微信收款码图片（用户扫码后自行填写金额）。
+/// 不锁任何功能，纯自愿；设置「关于」页弹窗显示，README 里贴同一张图。
 
 /// Orbit 的外观模式：跟随系统 / 浅色 / 深色。
 /// 只作用于 Orbit 自己的窗口（拨盘 + 设置面板），不改系统外观。
@@ -1397,11 +1396,7 @@ struct SettingsView: View {
                 rowDivider
                 actionRow("导入配置备份…", icon: "square.and.arrow.down") { onImportConfig() }
                 rowDivider
-                actionRow("请我喝杯咖啡", icon: "cup.and.saucer") {
-                    if let url = URL(string: donatePageURL) {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
+                actionRow("请我喝杯咖啡", icon: "cup.and.saucer") { showDonateQR() }
             }
             .frame(maxWidth: 640)
             .fixedSize(horizontal: false, vertical: true)
@@ -1410,6 +1405,23 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 14)
         .padding(.bottom, 20)
+    }
+
+    /// 弹出微信收款码：扫码后金额由对方自填，不锁任何功能。
+    private func showDonateQR() {
+        guard let url = Bundle.main.url(forResource: "WeChatPay", withExtension: "jpg"),
+              let image = NSImage(contentsOf: url) else { return }
+        let alert = NSAlert()
+        alert.messageText = "请我喝杯咖啡"
+        alert.informativeText = "微信扫码，金额随意。感谢你的支持！"
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "好的")
+
+        let picture = NSImageView(frame: NSRect(x: 0, y: 0, width: 280, height: 380))
+        picture.image = image
+        picture.imageScaling = .scaleProportionallyUpOrDown
+        alert.accessoryView = picture
+        alert.runModal()
     }
 
     private func appBadge(size: CGFloat) -> some View {
