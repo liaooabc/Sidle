@@ -373,11 +373,10 @@ struct SettingsView: View {
             }
             .padding(.trailing, 18)
         }
-        // 标签与右侧「预览拨盘」一起上移，永远同一水平线；顶栏高度、左右和卡片都不动。
-        .offset(y: -6)
-        // 内容已铺满窗口，这里单独把胶囊压到透明标题栏下沿：底部对齐到 54，
-        // 胶囊约 38 高，顶部落在 y≈16，紧贴交通灯那一行下方又不浪费上方面积。
-        .frame(height: 54, alignment: .bottom)
+        // 顶栏框保持 54：低于这个值 detail 会被顶上来、第一张卡片与标签重叠。
+        // 胶囊已收扁，这里让内容贴顶对齐到交通灯那一行；标签与预览拨盘同属
+        // 这个 ZStack，永远同一水平线。
+        .frame(height: 54, alignment: .top)
     }
 
     private var topCapsule: some View {
@@ -391,7 +390,7 @@ struct SettingsView: View {
                         .font(.system(size: 13.5, weight: on ? .semibold : .medium))
                         .foregroundStyle(on ? Color.primary : Color.secondary)
                         .padding(.horizontal, 20)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 3)
                         .background(Capsule().fill(on ? tabSelectedFill : Color.clear))
                         .contentShape(Capsule())
                 }
