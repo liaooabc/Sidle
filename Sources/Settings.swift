@@ -360,6 +360,8 @@ struct SettingsView: View {
             // 不参与排布，避免按钮宽度把胶囊挤偏。
             topCapsule
                 .frame(maxWidth: .infinity, alignment: .center)
+                // 只把标签这一行往上挪一点；顶栏高度、左右位置和下方卡片都不动。
+                .offset(y: -6)
 
             HStack {
                 Spacer(minLength: 0)
