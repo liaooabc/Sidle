@@ -9,9 +9,9 @@
 	<key>CFBundleExecutable</key>
 	<string>Sidle</string>
 	<key>CFBundleIconFile</key>
-	<string>Sidle39</string>
+	<string>Sidle</string>
 	<key>CFBundleIconName</key>
-	<string>Sidle39</string>
+	<string>Sidle</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.hushixiong.Orbit</string>
 	<key>CFBundleInfoDictionaryVersion</key>
