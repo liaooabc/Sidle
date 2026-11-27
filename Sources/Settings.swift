@@ -373,9 +373,9 @@ struct SettingsView: View {
             }
             .padding(.trailing, 18)
         }
-        // 内容已铺满窗口，这里单独把胶囊压到透明标题栏下沿：底部对齐到 68，
-        // 胶囊约 38 高，顶部落在 y≈30，避开交通灯区又不浪费上方面积。
-        .frame(height: 68, alignment: .bottom)
+        // 内容已铺满窗口，这里单独把胶囊压到透明标题栏下沿：底部对齐到 54，
+        // 胶囊约 38 高，顶部落在 y≈16，紧贴交通灯那一行下方又不浪费上方面积。
+        .frame(height: 54, alignment: .bottom)
     }
 
     private var topCapsule: some View {
