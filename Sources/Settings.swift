@@ -407,12 +407,13 @@ struct SettingsView: View {
 
     // MARK: 内容卡片零件
 
-    private func sectionCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func sectionCard<Content: View>(spacing: CGFloat = 10, inset: CGFloat = 14,
+                                            @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: spacing) {
             content()
             Spacer(minLength: 0)
         }
-        .padding(14)
+        .padding(inset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
             .fill(cardFill))
@@ -429,8 +430,8 @@ struct SettingsView: View {
         }
     }
 
-    private func settingLabel(_ text: String) -> some View {
-        Text(text).font(.system(size: 12.5))
+    private func settingLabel(_ text: String, size: CGFloat = 12.5) -> some View {
+        Text(text).font(.system(size: size))
     }
 
     private func captionText(_ text: String) -> some View {
@@ -444,20 +445,20 @@ struct SettingsView: View {
         Rectangle().fill(hairline).frame(height: 0.5)
     }
 
-    private func actionRow(_ title: String, icon: String,
+    private func actionRow(_ title: String, icon: String, large: Bool = false,
                            action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 9) {
+            HStack(spacing: large ? 12 : 9) {
                 Image(systemName: icon)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: large ? 15 : 11.5, weight: .medium))
                     .foregroundStyle(Color.accentColor)
-                    .frame(width: 18)
+                    .frame(width: large ? 24 : 18)
                 Text(title)
-                    .font(.system(size: 12.5))
+                    .font(.system(size: large ? 14 : 12.5))
                     .foregroundStyle(.primary)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: large ? 11 : 9, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }
             .contentShape(Rectangle())
@@ -1370,41 +1371,41 @@ struct SettingsView: View {
     private var aboutPage: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            sectionCard {
-                HStack(spacing: 11) {
-                    appBadge(size: 40)
-                    VStack(alignment: .leading, spacing: 1) {
+            sectionCard(spacing: 14, inset: 18) {
+                HStack(spacing: 14) {
+                    appBadge(size: 52)
+                    VStack(alignment: .leading, spacing: 3) {
                         Text("Sidle")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                         Text("贴边拨盘启动器")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Text("v\(version)")
-                        .font(.system(size: 10.5))
+                        .font(.system(size: 12))
                         .foregroundStyle(.tertiary)
                 }
                 rowDivider
                 HStack {
-                    settingLabel("已收录应用")
+                    settingLabel("已收录应用", size: 14)
                     Spacer()
                     Text("\(store.appCount)")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                         .monospacedDigit()
                 }
                 rowDivider
-                actionRow("预览一次", icon: "play.circle") { onPreview() }
+                actionRow("预览一次", icon: "play.circle", large: true) { onPreview() }
                 rowDivider
-                actionRow("重新扫描应用", icon: "arrow.clockwise") { onRescan() }
+                actionRow("重新扫描应用", icon: "arrow.clockwise", large: true) { onRescan() }
                 rowDivider
-                actionRow("导出配置备份…", icon: "square.and.arrow.up") { onExportConfig() }
+                actionRow("导出配置备份…", icon: "square.and.arrow.up", large: true) { onExportConfig() }
                 rowDivider
-                actionRow("导入配置备份…", icon: "square.and.arrow.down") { onImportConfig() }
+                actionRow("导入配置备份…", icon: "square.and.arrow.down", large: true) { onImportConfig() }
                 rowDivider
-                actionRow("请我喝杯咖啡", icon: "cup.and.saucer") { showDonateQR() }
+                actionRow("请我喝杯咖啡", icon: "cup.and.saucer", large: true) { showDonateQR() }
             }
-            .frame(maxWidth: 640)
+            .frame(maxWidth: 860)
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
