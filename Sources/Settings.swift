@@ -24,6 +24,8 @@ enum PrefKey {
     static let dialTickGlass = "orbit.dialTickGlass"
     /// 全局热键预设。缺省=⌥空格（没存过时按这个来）。
     static let hotKey = "orbit.hotKey"
+    /// 靠边把手（常驻小胶囊）开关。缺省=开；只有显式关掉才写 false。
+    static let edgeHandle = "orbit.edgeHandle"
 }
 
 /// Orbit 的外观模式：跟随系统 / 浅色 / 深色。
@@ -98,6 +100,15 @@ final class SettingsStore: ObservableObject {
             UserDefaults.standard.set(hotKey.rawValue, forKey: PrefKey.hotKey)
         }
     }
+    /// 靠边把手：贴在吸附边正中、点一下呼出拨盘的常驻小胶囊。
+    /// 改了立刻让 controller 显示/隐藏把手并落盘。
+    @Published var edgeHandle: Bool = true {
+        didSet {
+            guard ready else { return }
+            controller?.edgeHandleEnabled = edgeHandle
+            UserDefaults.standard.set(edgeHandle, forKey: PrefKey.edgeHandle)
+        }
+    }
 
     private weak var controller: RingController?
     private var ready = false
@@ -132,6 +143,8 @@ final class SettingsStore: ObservableObject {
         let hotRaw = UserDefaults.standard.string(forKey: PrefKey.hotKey) ?? ""
         hotKey = HotKeyPreset(rawValue: hotRaw) ?? .optionSpace
         HotKeyManager.shared.configure(hotKey)
+        // 靠边把手：controller 已在 App.restorePreferences 读过，这里取真值回填。
+        edgeHandle = controller.edgeHandleEnabled
         // 开机启动读系统真实状态。
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
         ready = true
@@ -550,6 +563,14 @@ struct SettingsView: View {
                     AnchorPicker(selection: $store.anchor)
                         .frame(height: 118)
                     captionText("鼠标甩到屏幕边缘，停一下就展开。")
+                    rowDivider
+                    settingRow("靠边把手") {
+                        Toggle("靠边把手", isOn: $store.edgeHandle)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                    captionText("在吸附边正中常驻一枚小胶囊，点一下就能呼出拨盘，不用再记着往边上甩鼠标。")
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
 

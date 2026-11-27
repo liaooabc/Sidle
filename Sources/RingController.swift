@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import QuartzCore
 
 /// 搜索输入框的代理：本地 keyDown 监视器拿不到输入法候选上屏后的字，
 /// 必须让一个真正的 NSTextField 当 first responder 走完整的 IME 流程，
@@ -29,6 +30,281 @@ private final class FolderMenuPanel: NativeGlassPanel {
 private final class AppPickerPanel: NativeGlassPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+}
+
+// MARK: - 靠边把手（Atd 风格：固定大 canvas + 可动画玻璃 Shape + 双轴弹簧）
+//
+// 借鉴开源 Atd 的 Mini Panel：窗口是一块固定尺寸的透明 canvas，永远不 resize；
+// 收起的细胶囊和展开的页码牌是**同一枚 Shape 在两端插值**，全程同一块玻璃，
+// 不做「把手淡出 / 面板页码牌淡入」的接力 —— 那正是旧版跳帧、变方的根源。
+// 形变走 SwiftUI value animation（渲染树内插值，不触发布局 / 窗口 resize），
+// 厚度和长度各跑一条独立 spring，于是有 Dynamic Island 那种跟手回弹。
+
+/// 把手形变传播的几何值：x/y/width/height/corner 打包成一个向量，
+/// Shape 的 animatableData 直接读写它，玻璃与圆点内容共用同一条插值时间线。
+private struct HandleRect: VectorArithmetic {
+    var x: CGFloat = 0
+    var y: CGFloat = 0
+    var width: CGFloat = 0
+    var height: CGFloat = 0
+    var corner: CGFloat = 0
+
+    var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+    static var zero: HandleRect { HandleRect() }
+
+    static func + (a: HandleRect, b: HandleRect) -> HandleRect {
+        HandleRect(x: a.x + b.x, y: a.y + b.y, width: a.width + b.width,
+                   height: a.height + b.height, corner: a.corner + b.corner)
+    }
+    static func - (a: HandleRect, b: HandleRect) -> HandleRect {
+        HandleRect(x: a.x - b.x, y: a.y - b.y, width: a.width - b.width,
+                   height: a.height - b.height, corner: a.corner - b.corner)
+    }
+    static func += (a: inout HandleRect, b: HandleRect) { a = a + b }
+    static func -= (a: inout HandleRect, b: HandleRect) { a = a - b }
+    var magnitudeSquared: Double {
+        Double(x * x + y * y + width * width + height * height + corner * corner)
+    }
+    mutating func scale(by rhs: Double) {
+        let s = CGFloat(rhs)
+        x *= s; y *= s; width *= s; height *= s; corner *= s
+    }
+}
+
+/// 一条 spring = SwiftUI 的 duration + bounce（Atd 的编码方式）。
+private struct HandleSpring: Hashable {
+    var duration: Double
+    var bounce: Double
+    var spring: Spring { Spring(duration: duration, bounce: bounce) }
+}
+
+/// 一次形变的双轴参数：thickness 走垂直屏幕边方向、length 走沿边方向，
+/// 各自带 delay（收起时厚度晚 50ms、长度晚 20ms，制造先后错落）。
+private struct HandleShapeMotion: Hashable {
+    var thickness: HandleSpring
+    var length: HandleSpring
+    var thicknessDelay: Double = 0
+    var lengthDelay: Double = 0
+    var vertical = true
+
+    /// 贴左右：x/width/corner 归 thickness，y/height 归 length；
+    /// 贴上下：x/width 归 length，y/height/corner 归 thickness。
+    func shares(across: Double, along: Double) -> HandleRect {
+        if vertical {
+            return HandleRect(x: across, y: along, width: across,
+                              height: along, corner: across)
+        } else {
+            return HandleRect(x: along, y: across, width: along,
+                              height: across, corner: across)
+        }
+    }
+    func extent(of r: HandleRect) -> (across: Double, along: Double) {
+        vertical
+            ? (max(abs(r.x), abs(r.width)), max(abs(r.y), abs(r.height)))
+            : (max(abs(r.y), abs(r.height)), max(abs(r.x), abs(r.width)))
+    }
+}
+
+/// 把 HandleRect 的变化拆成两条独立 spring 的 CustomAnimation（Atd MiniPanelAxisAnimation 同款）。
+/// 一个向量一条动画，玻璃、裁切和圆点全部跟着同一组轴进度逐帧走，不会各跑各的。
+private struct HandleAxisAnimation: CustomAnimation, Hashable {
+    static let restTolerance = 0.25
+
+    let motion: HandleShapeMotion
+
+    func animate<V: VectorArithmetic>(
+        value: V, time: TimeInterval, context: inout AnimationContext<V>
+    ) -> V? {
+        guard let r = value as? HandleRect else {
+            let p = Self.progress(motion.length.spring, after: motion.lengthDelay, at: time)
+            return p >= 1 ? nil : value.scaled(by: p)
+        }
+        let across = Self.progress(motion.thickness.spring, after: motion.thicknessDelay, at: time)
+        let along = Self.progress(motion.length.spring, after: motion.lengthDelay, at: time)
+        let e = motion.extent(of: r)
+        guard !Self.rests(motion, across: e.across, along: e.along, at: time) else { return nil }
+        let s = motion.shares(across: across, along: along)
+        let moved = HandleRect(x: r.x * s.x, y: r.y * s.y, width: r.width * s.width,
+                               height: r.height * s.height, corner: r.corner * s.corner)
+        return moved as? V
+    }
+
+    private static func progress(_ s: Spring, after delay: Double, at time: Double) -> Double {
+        time <= delay ? 0 : s.value(target: 1.0, time: time - delay)
+    }
+    private static func rests(
+        _ m: HandleShapeMotion, across: Double, along: Double, at time: Double
+    ) -> Bool {
+        rest(m.thickness.spring, after: m.thicknessDelay, change: across, at: time)
+            && rest(m.length.spring, after: m.lengthDelay, change: along, at: time)
+    }
+    private static func rest(_ s: Spring, after delay: Double, change: Double, at time: Double) -> Bool {
+        guard change > restTolerance, time > delay else { return change <= restTolerance }
+        let t = time - delay
+        let left = 1.0 - s.value(target: 1.0, time: t)
+        let speed = s.velocity(target: 1.0, time: t) / (2 * .pi / s.duration)
+        return (left * left + speed * speed).squareRoot() * change <= restTolerance
+    }
+}
+
+/// 把手窗口 = 一块固定尺寸的透明 canvas。窗口 frame 一次设定后不再随形变改变。
+/// 点击穿透学 Atd：不设 ignoresMouseEvents，透明像素的点击交给下层窗口；
+/// 只有落在当前可见胶囊 / 页码牌矩形内的点击才由 onPress 处理。
+private final class EdgeHandlePanel: NativeGlassPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+    /// 返回点击是否落在可见玻璃上；nil/false 的事件原样下传。
+    var hitTestShape: ((NSPoint) -> Bool)?
+    var onPress: ((NSPoint) -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            // event.locationInWindow 已是窗口内容坐标（左下原点），SwiftUI Shape 是左上原点；
+            // 命中判定统一转成像 SwiftUI 那样的左上原点坐标。
+            let win = event.locationInWindow
+            let local = NSPoint(x: win.x, y: contentLayoutRect.height - win.y)
+            guard hitTestShape?(local) == true else {
+                super.sendEvent(event)   // 透明区：穿到下层（面板 / 桌面）
+                return
+            }
+            onPress?(local)
+        default:
+            super.sendEvent(event)
+        }
+    }
+}
+
+/// 把手 ↔ 页码牌共用的形变状态（值层）。`shape` 是可动画的几何，
+/// `expanded` 只控制圆点内容淡入淡出，跟 shape 走同一条动画事务。
+private final class HandleMorphState: ObservableObject {
+    @Published var shape = HandleRect()
+    @Published var expanded = false
+    @Published var vertical = true
+    @Published var pageCount = 1
+    @Published var pageIndex = 0
+    /// 当前要用的双轴动画（每次形变前由控制器写入）。
+    var motion = HandleShapeMotion(
+        thickness: HandleSpring(duration: 0.34, bounce: 0.36),
+        length: HandleSpring(duration: 0.42, bounce: 0.32))
+}
+
+/// 玻璃胶囊本体。Shape 的 animatableData 就是 HandleRect，
+/// `.glassEffect(in:)` 会逐帧拿插值后的 path 重算材质 —— 形变全程不 resize 窗口。
+private struct HandleGlassShape: Shape {
+    var value: HandleRect
+    var animatableData: HandleRect {
+        get { value }
+        set { value = newValue }
+    }
+    func path(in bounds: CGRect) -> Path {
+        guard value.width > 0, value.height > 0 else { return Path() }
+        let radius = max(0, min(value.corner, min(value.width, value.height) / 2))
+        return Path(roundedRect: value.rect, cornerRadius: radius, style: .continuous)
+    }
+}
+
+/// 关键：把 Shape 包进一个 Animatable 的 ViewModifier，让 handleRect 的向量在
+/// 这里被 SwiftUI 逐帧插值；插值后的具体 shape 再交给 glassEffect。若直接在
+/// `.glassEffect(in:)` 上做动画，类型擦除会把向量降级成 scalar，动画瞬移（实测）。
+private struct HandleGlassOutline: ViewModifier, Animatable {
+    var outline: HandleGlassShape
+    var animatableData: HandleGlassShape.AnimatableData {
+        get { outline.animatableData }
+        set { outline.animatableData = newValue }
+    }
+    func body(content: Content) -> some View {
+        content
+            .modifier(HandleGlassFace(outline: outline))
+            .transaction { $0.animation = nil }
+    }
+}
+
+/// 再把已经插值好的 shape 画成玻璃 + 内容。这层不再做动画。
+private struct HandleGlassFace: ViewModifier {
+    let outline: HandleGlassShape
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        let shape = AnyShape(outline)
+        Group {
+            if #available(macOS 26.0, *) {
+                content
+                    .clipShape(shape)
+                    .glassEffect(.regular
+                                    .tint(scheme == .dark ? Color.black.opacity(0.32)
+                                                          : Color.white.opacity(0.20))
+                                    .interactive(false),
+                                 in: shape)
+                    .materialActiveAppearance(.active)
+                    .environment(\.appearsActive, true)
+            } else {
+                content
+                    .clipShape(shape)
+                    .background {
+                        shape.fill(scheme == .dark ? Color.black.opacity(0.55)
+                                                   : Color.white.opacity(0.62))
+                    }
+                    .overlay(shape.stroke(Color.primary.opacity(0.12), lineWidth: 0.6))
+            }
+        }
+    }
+}
+
+/// canvas 里的内容：一枚玻璃胶囊 + 展开后浮出的页码圆点。
+private struct EdgeHandleView: View {
+    @ObservedObject var morph: HandleMorphState
+    @Environment(\.colorScheme) private var scheme
+    private var ink: Color { scheme == .dark ? .white : .black }
+
+    private var animation: Animation {
+        Animation(HandleAxisAnimation(motion: morph.motion))
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            // 玻璃底：animation 直接挂在这个 Animatable modifier 上（Atd 做法），
+            // 让 handleRect 的向量在这里被逐帧插值；不能只挂在 ZStack 的 value 上，
+            // 否则 @Published 的几何变化不会走 animatableData，直接瞬移。
+            Color.clear
+                .animation(animation) {
+                    $0.modifier(HandleGlassOutline(outline: HandleGlassShape(value: morph.shape)))
+                }
+
+            // 圆点内容：跟着同一条轴动画淡入。
+            if morph.pageCount > 1 {
+                handleDots
+                    .frame(width: morph.shape.width, height: morph.shape.height)
+                    .offset(x: morph.shape.x, y: morph.shape.y)
+                    .animation(animation) { $0.opacity(morph.expanded ? 1 : 0) }
+            }
+        }
+    }
+
+    /// 跟面板 PageDotsView 排布一致的圆点，但玻璃底已经由上面的 Shape 提供，
+    /// 这里只画点本身，避免两层玻璃叠在一起。
+    @ViewBuilder
+    private var handleDots: some View {
+        if morph.pageCount <= 5 {
+            let stack = morph.vertical ? AnyLayout(VStackLayout(spacing: 0))
+                                       : AnyLayout(HStackLayout(spacing: 0))
+            stack {
+                ForEach(0..<morph.pageCount, id: \.self) { i in
+                    Circle()
+                        .fill(ink.opacity(i == morph.pageIndex ? 0.9 : 0.42))
+                        .frame(width: 7, height: 7)
+                        .scaleEffect(i == morph.pageIndex ? 1.14 : 1)
+                        .frame(width: morph.vertical ? 10 : 15,
+                               height: morph.vertical ? 15 : 10)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            Text("\(min(morph.pageIndex + 1, morph.pageCount))/\(morph.pageCount)")
+                .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(ink.opacity(0.72))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
 }
 
 /// 拖出源的回调桥。NSHostingView 已遵循 NSDraggingSource 且方法不可覆写，
@@ -409,6 +685,8 @@ final class RingController {
             hide()
             // 吸附边变了：让 AppDelegate 把菜单栏图标换成对应朝向（左原样/右镜像/上下旋转）。
             onAnchorChanged?(anchor)
+            // 把手跟着换边重摆；hide() 里已 sync 过一次，这里用新 anchor 再摆一次。
+            syncEdgeHandle()
         }
     }
     var metrics: RingMetrics = .medium
@@ -498,6 +776,21 @@ final class RingController {
 
     private let wheel = Wheel()
     private var panel: RingPanel?
+
+    // MARK: 靠边把手（常驻小胶囊）
+    /// 开关：默认开。设置面板 / 配置导入 / 偏好恢复都写这里。
+    var edgeHandleEnabled = true {
+        didSet { guard edgeHandleEnabled != oldValue else { return }; syncEdgeHandle() }
+    }
+    private var edgeHandle: EdgeHandlePanel?
+    /// 把手跟随的屏幕：一般就是主屏；多屏时取鼠标所在屏，跟着走。
+    private var edgeHandleScreen: NSScreen?
+    /// 把手 ↔ 页码牌共用的形变状态（可动画几何 + 圆点内容）。
+    private let handleMorph = HandleMorphState()
+    /// canvas 窗口内容坐标到屏幕坐标的偏移：Shape 用的是 canvas 局部坐标，
+    /// 命中判定要把它换算回来。窗口 frame 固定，只有换边 / 换屏才变。
+    private var handleCanvasOrigin: CGPoint = .zero
+
     private var pollTimer: Timer?
     private var frameTimer: Timer?
     private var scrollMonitor: Any?
@@ -584,6 +877,7 @@ final class RingController {
         timer.tolerance = 0.008
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
+        syncEdgeHandle()
     }
 
     func reloadApps(force: Bool = false) {
@@ -633,6 +927,10 @@ final class RingController {
         let point = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
         else { return }
+        // 把手跟着鼠标跨屏移动（拨盘展开时把手已隐藏，这里只处理可见状态）。
+        if edgeHandle != nil, panel == nil, screen !== edgeHandleScreen {
+            syncEdgeHandle()
+        }
         updateFileDragState()
         // 触发区 = 贴屏幕边 + 沿边居中一段：进深 40pt，沿边只留中段 200pt。
         // 用户说的「上下」指沿边滑动那段长度（不是贴屏幕上下边）：旧版沿边铺满
@@ -1172,6 +1470,9 @@ final class RingController {
         // 否则用户只看到鼠标贴边毫无反应，根本不知道去哪加东西。
         // 面板展开后，页码条由面板自己画；撤掉提前显示的落点指示。
         hideDropGuide()
+        // 拨盘展开：把手 canvas 保持原位，等面板就位后由 morphHandleToDots
+        // 把同一枚玻璃 Shape 弹簧形变到页码牌位置。此刻 panel 还没赋值，
+        // 不能调 syncEdgeHandle（会被误判成该显示把手）。
 
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         let frame = layout.frame(on: screen.frame, anchor: anchor)
@@ -1545,6 +1846,9 @@ final class RingController {
         self.panel = panel
         Debug.log("show \(anchor.rawValue) frame=\(frame) size=\(layout.size) center=\(layout.center)")
 
+        // 把手 → 页码牌：面板已经就位，现在把长条收成面板边那条带圆点的牌子。
+        morphHandleToDots(layout: layout, panelFrame: frame, screen: screen)
+
         startFrameTimer()
         // 滚动事件再补一条本地监听：宿主视图偶尔会因为鼠标停在透明区域、
         // 或者指针恰好压在药丸上而被 SwiftUI 的命中测试吃掉，事件就断了。
@@ -1647,6 +1951,213 @@ final class RingController {
         }
     }
 
+    // MARK: 靠边把手（Atd 风格：固定 canvas + 同一枚 Shape 形变）
+
+    /// 收起态细胶囊在屏幕上的 frame（AppKit 坐标）。竖边 8×46、横边 46×8。
+    private func handlePillScreenFrame(on screen: NSScreen) -> CGRect {
+        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
+        let full = layout.frame(on: screen.frame, anchor: anchor)
+        let vertical = anchor.edge == .left || anchor.edge == .right
+        let w: CGFloat = vertical ? 8 : 46
+        let h: CGFloat = vertical ? 46 : 8
+        let along = vertical ? full.midY : full.midX
+        let inset: CGFloat = 3
+        var origin = CGPoint.zero
+        switch anchor.edge {
+        case .left:   origin = CGPoint(x: screen.frame.minX + inset, y: along - h / 2)
+        case .right:  origin = CGPoint(x: screen.frame.maxX - w - inset, y: along - h / 2)
+        case .bottom: origin = CGPoint(x: along - w / 2, y: screen.frame.minY + inset)
+        case .top:    origin = CGPoint(x: along - w / 2, y: screen.frame.maxY - h - inset)
+        }
+        return CGRect(origin: origin, size: CGSize(width: w, height: h))
+    }
+
+    /// 面板里页码牌在屏幕上的 frame（AppKit 坐标，原点左下）。
+    private func pageDotsScreenFrame(layout: BandLayout, panelFrame: CGRect, pageCount: Int) -> CGRect {
+        let vertical = layout.edge == .left || layout.edge == .right
+        // dotsCenter 是视图坐标（y 向下），翻成屏幕坐标要用窗口顶部减。
+        let center = Self.dotsCenter(layout: layout, metrics: metrics)
+        let size = Self.pageDotsSize(pageCount: pageCount, vertical: vertical)
+        return CGRect(x: panelFrame.origin.x + center.x - size.width / 2,
+                      y: panelFrame.maxY - center.y - size.height / 2,
+                      width: size.width, height: size.height)
+    }
+
+    /// 固定 canvas：覆盖「贴边细胶囊」到「展开页码牌」的矩形并集，四周留余量给
+    /// 玻璃 / 阴影 / 弹簧过冲。窗口 frame 一次设定，形变全程不再动它 —— 这是
+    /// Atd 手感的关键：不 resize 就没有逐帧布局重排、没有跳帧、没有非等比拉伸。
+    private func handleCanvasFrame(on screen: NSScreen) -> CGRect {
+        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
+        let full = layout.frame(on: screen.frame, anchor: anchor)
+        let pill = handlePillScreenFrame(on: screen)
+        let count = max(panels.panels.count, 2)
+        let dots = pageDotsScreenFrame(layout: layout, panelFrame: full, pageCount: count)
+        let pad: CGFloat = 24
+        let union = pill.union(dots).insetBy(dx: -pad, dy: -pad)
+        return union.intersection(screen.frame)
+    }
+
+    /// 把屏幕坐标的矩形换成 canvas 内容坐标（SwiftUI，y 向下）。
+    private func handleLocalRect(_ screenRect: CGRect, canvas: CGRect) -> HandleRect {
+        HandleRect(x: screenRect.minX - canvas.minX,
+                   y: canvas.maxY - screenRect.maxY,
+                   width: screenRect.width,
+                   height: screenRect.height,
+                   corner: min(screenRect.width, screenRect.height) / 2)
+    }
+
+    /// 当前该把把手挂在哪块屏：鼠标所在屏优先，其次主屏。
+    private func edgeHandleTargetScreen() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
+    }
+
+    /// 收起态的几何：canvas 里那枚贴边细胶囊。
+    private func setHandleRestShape(on screen: NSScreen) {
+        let canvas = handleCanvasFrame(on: screen)
+        let pill = handlePillScreenFrame(on: screen)
+        handleMorph.shape = handleLocalRect(pill, canvas: canvas)
+        handleMorph.expanded = false
+    }
+
+    /// 按当前开关 / 面板状态显示或隐藏把手 canvas。展开态（panel != nil）时
+    /// canvas 由 morphHandleToDots 接管当页码牌，这里不插手。
+    private func syncEdgeHandle() {
+        let shouldShow = edgeHandleEnabled && panel == nil && !previewMode
+        if shouldShow {
+            guard let screen = edgeHandleTargetScreen() else { return }
+            let canvas = handleCanvasFrame(on: screen)
+            if let handle = edgeHandle {
+                if edgeHandleScreen !== screen || handle.frame != canvas {
+                    handle.setFrame(canvas, display: false)
+                    handleCanvasOrigin = canvas.origin
+                    edgeHandleScreen = screen
+                    setHandleRestShape(on: screen)
+                }
+                handle.animator().alphaValue = 1
+                handle.orderFrontRegardless()
+            } else {
+                let handle = EdgeHandlePanel(contentRect: canvas,
+                                             styleMask: [.borderless, .nonactivatingPanel],
+                                             backing: .buffered, defer: false)
+                handle.isOpaque = false
+                handle.backgroundColor = .clear
+                handle.hasShadow = false
+                handle.level = .floating
+                handle.hidesOnDeactivate = false
+                handle.becomesKeyOnlyIfNeeded = true
+                handle.animationBehavior = .none
+                handle.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary,
+                                             .stationary, .ignoresCycle]
+                handle.alphaValue = 0
+                handle.onPress = { [weak self] _ in self?.revealFromHandle() }
+                handle.hitTestShape = { [weak self] point in
+                    guard let self else { return false }
+                    return self.handleMorph.shape.rect.contains(point)
+                }
+                handleMorph.vertical = anchor.edge == .left || anchor.edge == .right
+                handleCanvasOrigin = canvas.origin
+                let host = NSHostingView(rootView: EdgeHandleView(morph: handleMorph))
+                host.frame = NSRect(origin: .zero, size: canvas.size)
+                handle.contentView = host
+                handle.orderFrontRegardless()
+                setHandleRestShape(on: screen)
+                handle.animator().alphaValue = 1
+                edgeHandle = handle
+                edgeHandleScreen = screen
+            }
+        } else if let handle = edgeHandle, panel == nil || previewMode {
+            // 面板展开时 canvas 正作为页码牌显示，不在这里淡出。
+            handle.animator().alphaValue = 0
+        }
+    }
+
+    /// 展开：面板页码牌藏起来，把手 canvas 里同一枚玻璃 Shape 弹簧形变过去，圆点淡入。
+    /// 全程一个窗口、一块玻璃、一条动画时间线 —— 没有交棒，自然不会跳。
+    private func morphHandleToDots(layout: BandLayout, panelFrame: CGRect, screen: NSScreen) {
+        let count = panels.panels.count
+        guard edgeHandleEnabled, !previewMode, !drag.dragging, !isPanning,
+              count > 1, let handle = edgeHandle else {
+            page.dotsHidden = false
+            edgeHandle?.animator().alphaValue = 0
+            return
+        }
+        let canvas = handleCanvasFrame(on: screen)
+        if handle.frame != canvas {
+            handle.setFrame(canvas, display: false)
+            handleCanvasOrigin = canvas.origin
+        }
+        let target = pageDotsScreenFrame(layout: layout, panelFrame: panelFrame, pageCount: count)
+        page.dotsHidden = true
+        handleMorph.pageCount = count
+        handleMorph.pageIndex = pageIndex
+        handleMorph.vertical = layout.edge == .left || layout.edge == .right
+        // 展开：厚度 0.34/回弹0.36、长度 0.42/0.32（Atd 的 expand 参数）。
+        handleMorph.motion = HandleShapeMotion(
+            thickness: HandleSpring(duration: 0.34, bounce: 0.36),
+            length: HandleSpring(duration: 0.42, bounce: 0.32),
+            vertical: handleMorph.vertical)
+        handle.level = .popUpMenu
+        handle.alphaValue = 1
+        handle.orderFrontRegardless()
+        withAnimation(Animation(HandleAxisAnimation(motion: handleMorph.motion))) {
+            handleMorph.shape = handleLocalRect(target, canvas: canvas)
+            handleMorph.expanded = true
+        }
+    }
+
+    /// 收起：面板页码牌继续藏着，把手 canvas 里同一枚玻璃弹回贴边细胶囊、圆点淡出。
+    private func morphHandleFromDots(panelFrame: CGRect, screen: NSScreen) {
+        let count = panels.panels.count
+        guard edgeHandleEnabled, !previewMode, !drag.dragging, !isPanning,
+              count > 1, let handle = edgeHandle else {
+            syncEdgeHandle()
+            return
+        }
+        let canvas = handleCanvasFrame(on: screen)
+        if handle.frame != canvas {
+            handle.setFrame(canvas, display: false)
+            handleCanvasOrigin = canvas.origin
+        }
+        edgeHandleScreen = screen
+        page.dotsHidden = true
+        handleMorph.pageCount = count
+        handleMorph.pageIndex = pageIndex
+        handleMorph.vertical = BandLayout(edge: anchor.edge, metrics: metrics).edge == .left
+            || BandLayout(edge: anchor.edge, metrics: metrics).edge == .right
+        // 收起：厚度 0.30/0.24 晚 50ms，长度 0.36/0.26 晚 20ms（Atd 的 collapse）。
+        handleMorph.motion = HandleShapeMotion(
+            thickness: HandleSpring(duration: 0.30, bounce: 0.24),
+            length: HandleSpring(duration: 0.36, bounce: 0.26),
+            thicknessDelay: 0.05, lengthDelay: 0.02,
+            vertical: handleMorph.vertical)
+        handle.level = .popUpMenu
+        handle.alphaValue = 1
+        handle.orderFrontRegardless()
+        // 下一拍再形变：让面板先开始淡出，两块不会同时消失留出空洞。
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            withAnimation(Animation(HandleAxisAnimation(motion: self.handleMorph.motion))) {
+                self.setHandleRestShape(on: screen)
+            }
+        }
+        // 动画结束后把手降回普通浮动层，面板的页码牌恢复（下次 show 要用）。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+            guard let self else { return }
+            handle.level = .floating
+            handle.orderFrontRegardless()
+            self.page.dotsHidden = false
+        }
+    }
+
+    /// 点把手：幂等呼出拨盘（跟热键 / URL scheme 一致），并钉住等指针移过去。
+    private func revealFromHandle() {
+        guard panel == nil else { return }
+        guard let screen = edgeHandleScreen ?? NSScreen.main else { return }
+        menuBarPin = true
+        show(on: screen)
+    }
+
     /// 菜单栏左键专用：面板开着就收，没开就弹。
     /// 从菜单栏点出时指针还停在屏幕顶上、离面板很远，正常轮询 0.26s 就会收掉；
     /// 所以先把面板钉住，等指针走到面板上再交还常规判定（指针一进面板就解钉）。
@@ -1732,6 +2243,15 @@ final class RingController {
                 guard let self, self.fileDragActive else { return }
                 self.showDropGuide()
             }
+        }
+        // 拨盘收起：页码牌 → 把手，同一枚玻璃牌子缩回贴边。
+        // 记录面板收起前的 frame，形变要拿它算起点；随后才让窗口 fading 掉。
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(panel.frame) })
+            ?? edgeHandleScreen ?? NSScreen.main
+        if let screen {
+            morphHandleFromDots(panelFrame: panel.frame, screen: screen)
+        } else {
+            syncEdgeHandle()
         }
     }
 
@@ -3102,6 +3622,7 @@ private struct RingRoot: View {
                  appeared: wheel.appeared,
                  barVisible: wheel.barVisible,
                  contentOpacity: page.opacity,
+                 pageDotsHidden: page.dotsHidden,
                  shift: page.shift,
                  pageIndex: page.index,
                  pageCount: page.total,

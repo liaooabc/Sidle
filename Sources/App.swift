@@ -144,6 +144,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let vol = defaults.float(forKey: PrefKey.soundVolume)
         controller.soundVolume = vol > 0 ? vol : 0.5
+        // 靠边把手：bool(forKey:) 没存过返回 false，用 object 判空区分「没设过」（缺省开）。
+        if defaults.object(forKey: PrefKey.edgeHandle) != nil {
+            controller.edgeHandleEnabled = defaults.bool(forKey: PrefKey.edgeHandle)
+        }
     }
 
     // MARK: 菜单栏
