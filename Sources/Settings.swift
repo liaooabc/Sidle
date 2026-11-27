@@ -26,6 +26,10 @@ enum PrefKey {
     static let hotKey = "orbit.hotKey"
 }
 
+/// 自愿打赏入口。注册好爱发电后把这里换成自己的主页链接。
+/// 不锁任何功能，纯自愿；设置「关于」页和 README 共用这个地址。
+private let donatePageURL = "https://afdian.com/"
+
 /// Orbit 的外观模式：跟随系统 / 浅色 / 深色。
 /// 只作用于 Orbit 自己的窗口（拨盘 + 设置面板），不改系统外观。
 enum AppearanceMode: String, CaseIterable {
@@ -1392,6 +1396,12 @@ struct SettingsView: View {
                 actionRow("导出配置备份…", icon: "square.and.arrow.up") { onExportConfig() }
                 rowDivider
                 actionRow("导入配置备份…", icon: "square.and.arrow.down") { onImportConfig() }
+                rowDivider
+                actionRow("请我喝杯咖啡", icon: "cup.and.saucer") {
+                    if let url = URL(string: donatePageURL) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
             }
             .frame(maxWidth: 640)
             .fixedSize(horizontal: false, vertical: true)

@@ -44,6 +44,10 @@
 ./package.sh            # 出 dist/Sidle-<版本>-arm64.dmg
 ```
 
+## 支持 Sidle
+
+Sidle 完全免费，不锁任何功能。如果它帮你省了时间，欢迎请我喝杯咖啡，让我继续打磨 —— [爱发电](https://afdian.com/)（链接待换成作者主页）。
+
 ## 许可
 
 MIT。
