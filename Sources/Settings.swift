@@ -373,11 +373,9 @@ struct SettingsView: View {
             }
             .padding(.trailing, 18)
         }
-        // 标签与右侧「预览拨盘」一起上移，永远同一水平线；顶栏高度、左右和卡片都不动。
-        .offset(y: -6)
-        // 内容已铺满窗口，这里单独把胶囊压到透明标题栏下沿：底部对齐到 54，
-        // 胶囊约 38 高，顶部落在 y≈16，紧贴交通灯那一行下方又不浪费上方面积。
-        .frame(height: 54, alignment: .bottom)
+        // 标签与右侧「预览拨盘」同属这个 ZStack，一起垂直居中，永远同一水平线。
+        // 去掉手工偏移，胶囊在 54px 顶栏里真正上下居中；顶栏高度、左右、卡片都不动。
+        .frame(height: 54, alignment: .center)
     }
 
     private var topCapsule: some View {
