@@ -9,9 +9,9 @@
 	<key>CFBundleExecutable</key>
 	<string>Sidle</string>
 	<key>CFBundleIconFile</key>
-	<string>Sidle</string>
+	<string>SidleIcon</string>
 	<key>CFBundleIconName</key>
-	<string>Sidle</string>
+	<string>SidleIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.hushixiong.Orbit</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -32,9 +32,9 @@
 		</dict>
 	</array>
 	<key>CFBundleShortVersionString</key>
-	<string>0.13.0</string>
+	<string>0.13.1</string>
 	<key>CFBundleVersion</key>
-	<string>104</string>
+	<string>105</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>

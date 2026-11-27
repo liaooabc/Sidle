@@ -33,8 +33,8 @@ ICON_OUT="$(mktemp -d)/icon-out"
 mkdir -p "$ICON_OUT"
 if ! DEVELOPER_DIR=/Applications/Xcode.app xcrun actool --compile "$ICON_OUT" \
   --platform macosx --minimum-deployment-target 26.0 \
-  --app-icon Sidle --output-partial-info-plist "$ICON_OUT/partial.plist" \
-  "$ROOT/Resources/Sidle.icon" >"$BUILD/actool.log" 2>&1; then
+  --app-icon SidleIcon --output-partial-info-plist "$ICON_OUT/partial.plist" \
+  "$ROOT/Resources/SidleIcon.icon" >"$BUILD/actool.log" 2>&1; then
   sed -n '1,12p' "$BUILD/actool.log"
   echo "==> 图标编译失败，中止"
   exit 1

@@ -31,7 +31,7 @@ enum ConfigTransfer {
     private static let prefKeys = [
         PrefKey.anchor, PrefKey.size, PrefKey.dwell, PrefKey.appearance,
         PrefKey.soundEnabled, PrefKey.soundVolume,
-        PrefKey.dialBackdrop, PrefKey.dialTickGlass, PrefKey.hotKey,
+        PrefKey.dialBackdrop, PrefKey.dialTickGlass, PrefKey.hotKey, PrefKey.edgeHandle,
     ]
 
     /// 导出：弹保存面板写 JSON。返回是否真的写了文件（用户取消返回 false）。
@@ -101,7 +101,7 @@ enum ConfigTransfer {
         // 偏好：按各 key 的原始类型写回，不能一律存字符串（否则 bool(forKey:) 读不到）。
         for (key, text) in payload.prefs {
             switch key {
-            case PrefKey.soundEnabled, PrefKey.dialBackdrop, PrefKey.dialTickGlass:
+            case PrefKey.soundEnabled, PrefKey.dialBackdrop, PrefKey.dialTickGlass, PrefKey.edgeHandle:
                 defaults.set(["true", "1", "yes"].contains(text.lowercased()), forKey: key)
             case PrefKey.dwell, PrefKey.soundVolume:
                 defaults.set(Double(text) ?? 0, forKey: key)
@@ -139,6 +139,9 @@ enum ConfigTransfer {
         }
         let vol = defaults.float(forKey: PrefKey.soundVolume)
         controller.soundVolume = vol > 0 ? vol : 0.5
+        if defaults.object(forKey: PrefKey.edgeHandle) != nil {
+            controller.edgeHandleEnabled = defaults.bool(forKey: PrefKey.edgeHandle)
+        }
         if let mode = AppearanceMode(rawValue: defaults.string(forKey: PrefKey.appearance) ?? "") {
             applyAppearance(mode)
         }

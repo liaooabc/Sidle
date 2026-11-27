@@ -31,6 +31,34 @@ private final class AppPickerPanel: NativeGlassPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// 靠边把手窗口：贴屏幕边常驻的小胶囊，点一下呼出拨盘。
+/// 继承 NativeGlassPanel 拿原生玻璃 appearance，跟随系统深浅色。
+/// 点击走 window 的 mouseDown（SwiftUI onTapGesture 在无边框非激活 panel 上不可靠）。
+private final class EdgeHandlePanel: NativeGlassPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+    var onTap: (() -> Void)?
+    override func mouseDown(with event: NSEvent) {
+        onTap?()
+    }
+}
+
+/// 把手外观：一枚细胶囊，横竖两种朝向。点击由窗口 mouseDown 处理。
+private struct EdgeHandleView: View {
+    let vertical: Bool
+
+    var body: some View {
+        ZStack {
+            Capsule().fill(.ultraThinMaterial)
+            // 自带一层淡白，浅色壁纸上也能看见；深色壁纸上靠磨砂+描边。
+            Capsule().fill(Color.white.opacity(0.22))
+            Capsule().strokeBorder(Color.white.opacity(0.55), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
+        .frame(width: vertical ? 13 : 80, height: vertical ? 80 : 13)
+    }
+}
+
 /// 拖出源的回调桥。NSHostingView 已遵循 NSDraggingSource 且方法不可覆写，
 /// 所以另外用一个轻量对象当 source，拖出结束时回调宿主清状态。
 private final class DragOutSource: NSObject, NSDraggingSource {
@@ -409,6 +437,8 @@ final class RingController {
             hide()
             // 吸附边变了：让 AppDelegate 把菜单栏图标换成对应朝向（左原样/右镜像/上下旋转）。
             onAnchorChanged?(anchor)
+            // 把手跟着换边重摆；hide() 里已 sync 过一次，这里用新 anchor 再摆一次。
+            syncEdgeHandle()
         }
     }
     var metrics: RingMetrics = .medium
@@ -498,6 +528,16 @@ final class RingController {
 
     private let wheel = Wheel()
     private var panel: RingPanel?
+
+    // MARK: 靠边把手（常驻小胶囊）
+    /// 开关：默认开。设置面板 / 配置导入 / 偏好恢复都写这里。
+    var edgeHandleEnabled = true {
+        didSet { guard edgeHandleEnabled != oldValue else { return }; syncEdgeHandle() }
+    }
+    private var edgeHandle: EdgeHandlePanel?
+    /// 把手跟随的屏幕：一般就是主屏；多屏时取鼠标所在屏，跟着走。
+    private var edgeHandleScreen: NSScreen?
+
     private var pollTimer: Timer?
     private var frameTimer: Timer?
     private var scrollMonitor: Any?
@@ -584,6 +624,7 @@ final class RingController {
         timer.tolerance = 0.008
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
+        syncEdgeHandle()
     }
 
     func reloadApps(force: Bool = false) {
@@ -633,6 +674,10 @@ final class RingController {
         let point = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
         else { return }
+        // 把手跟着鼠标跨屏移动（拨盘展开时把手已隐藏，这里只处理可见状态）。
+        if edgeHandle != nil, panel == nil, screen !== edgeHandleScreen {
+            syncEdgeHandle()
+        }
         updateFileDragState()
         // 触发区 = 贴屏幕边 + 沿边居中一段：进深 40pt，沿边只留中段 200pt。
         // 用户说的「上下」指沿边滑动那段长度（不是贴屏幕上下边）：旧版沿边铺满
@@ -1172,6 +1217,9 @@ final class RingController {
         // 否则用户只看到鼠标贴边毫无反应，根本不知道去哪加东西。
         // 面板展开后，页码条由面板自己画；撤掉提前显示的落点指示。
         hideDropGuide()
+        // 拨盘展开：把手淡出，把位置让给面板（两者占同一条边）。
+        // 这里不能直接 syncEdgeHandle——此刻 panel 还没赋值，会被误判成该显示。
+        if let handle = edgeHandle { handle.animator().alphaValue = 0 }
 
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         let frame = layout.frame(on: screen.frame, anchor: anchor)
@@ -1647,6 +1695,87 @@ final class RingController {
         }
     }
 
+    // MARK: 靠边把手
+
+    /// 把手在屏幕上的位置：贴吸附边，沿边方向跟面板对齐（跟 triggerZone 同一段）。
+    /// 四条边通用——竖边用竖胶囊、横边用横胶囊，都把胶囊中段对准面板中段。
+    private func edgeHandleFrame(on screen: NSScreen) -> CGRect {
+        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
+        let full = layout.frame(on: screen.frame, anchor: anchor)
+        let vertical = anchor.edge == .left || anchor.edge == .right
+        let w: CGFloat = vertical ? 13 : 84
+        let h: CGFloat = vertical ? 84 : 13
+        // 沿边：面板中段。竖边取 panel 的 midY（AppKit 坐标），横边取 midX。
+        let along = vertical ? full.midY : full.midX
+        // 贴边：留 3pt 让胶囊边缘刚好露在屏幕边内侧，不贴死。
+        let inset: CGFloat = 3
+        var origin = CGPoint.zero
+        switch anchor.edge {
+        case .left:   origin = CGPoint(x: screen.frame.minX + inset, y: along - h / 2)
+        case .right:  origin = CGPoint(x: screen.frame.maxX - w - inset, y: along - h / 2)
+        case .bottom: origin = CGPoint(x: along - w / 2, y: screen.frame.minY + inset)
+        case .top:    origin = CGPoint(x: along - w / 2, y: screen.frame.maxY - h - inset)
+        }
+        return CGRect(origin: origin, size: CGSize(width: w, height: h))
+    }
+
+    /// 当前该把把手挂在哪块屏：鼠标所在屏优先，其次主屏。
+    private func edgeHandleTargetScreen() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
+    }
+
+    /// 按当前开关 / 面板状态，决定把手该显示还是隐藏（带淡入淡出）。
+    private func syncEdgeHandle() {
+        let shouldShow = edgeHandleEnabled && panel == nil && !previewMode
+        if shouldShow {
+            guard let screen = edgeHandleTargetScreen() else { return }
+            let frame = edgeHandleFrame(on: screen)
+            if let handle = edgeHandle {
+                if edgeHandleScreen !== screen || handle.frame != frame {
+                    handle.setFrame(frame, display: true)
+                    edgeHandleScreen = screen
+                }
+                handle.animator().alphaValue = 1
+                handle.orderFrontRegardless()
+            } else {
+                let handle = EdgeHandlePanel(contentRect: frame,
+                                             styleMask: [.borderless, .nonactivatingPanel],
+                                             backing: .buffered, defer: false)
+                handle.isOpaque = false
+                handle.backgroundColor = .clear
+                handle.hasShadow = false
+                handle.level = .floating
+                handle.ignoresMouseEvents = false
+                handle.hidesOnDeactivate = false
+                handle.becomesKeyOnlyIfNeeded = true
+                handle.animationBehavior = .none
+                handle.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary,
+                                             .stationary, .ignoresCycle]
+                handle.alphaValue = 0
+                handle.onTap = { [weak self] in self?.revealFromHandle() }
+                let vertical = anchor.edge == .left || anchor.edge == .right
+                let host = NSHostingView(rootView: EdgeHandleView(vertical: vertical))
+                host.frame = NSRect(origin: .zero, size: frame.size)
+                handle.contentView = host
+                handle.orderFrontRegardless()
+                handle.animator().alphaValue = 1
+                edgeHandle = handle
+                edgeHandleScreen = screen
+            }
+        } else if let handle = edgeHandle {
+            handle.animator().alphaValue = 0
+        }
+    }
+
+    /// 点把手：幂等呼出拨盘（跟热键 / URL scheme 一致），并钉住等指针移过去。
+    private func revealFromHandle() {
+        guard panel == nil else { return }
+        guard let screen = edgeHandleScreen ?? NSScreen.main else { return }
+        menuBarPin = true
+        show(on: screen)
+    }
+
     /// 菜单栏左键专用：面板开着就收，没开就弹。
     /// 从菜单栏点出时指针还停在屏幕顶上、离面板很远，正常轮询 0.26s 就会收掉；
     /// 所以先把面板钉住，等指针走到面板上再交还常规判定（指针一进面板就解钉）。
@@ -1733,6 +1862,8 @@ final class RingController {
                 self.showDropGuide()
             }
         }
+        // 拨盘收起：把手淡回来（开关开着才显示，sync 内部判定）。
+        syncEdgeHandle()
     }
 
     private func scheduleHide() {
