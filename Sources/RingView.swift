@@ -426,8 +426,6 @@ struct RingView: View {
     let barVisible: Bool
     /// 切页过渡：整层的不透明度与沿屏幕边方向的位移。
     let contentOpacity: Double
-    /// 展开 / 收起形变期间藏起面板内的页码牌，由把手窗口顶着同一位置，避免重影。
-    let pageDotsHidden: Bool
     let shift: CGFloat
     let pageIndex: Int
     let pageCount: Int
@@ -720,8 +718,6 @@ struct RingView: View {
                      vertical: layout.edge == .left || layout.edge == .right,
                      onPick: onPickPage)
             .position(dotsAnchor)
-            // 形变期间把手窗口正停在这个位置并画同样的圆点，面板这块先让位。
-            .opacity(pageDotsHidden ? 0 : 1)
     }
 
     private var dotsAnchor: CGPoint {

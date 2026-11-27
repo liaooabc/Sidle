@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import QuartzCore
 
 /// 搜索输入框的代理：本地 keyDown 监视器拿不到输入法候选上屏后的字，
 /// 必须让一个真正的 NSTextField 当 first responder 走完整的 IME 流程，
@@ -30,63 +29,6 @@ private final class FolderMenuPanel: NativeGlassPanel {
 private final class AppPickerPanel: NativeGlassPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
-}
-
-/// 靠边把手窗口：贴屏幕边常驻的小胶囊，点一下呼出拨盘。
-/// 继承 NativeGlassPanel 拿原生玻璃 appearance，跟随系统深浅色。
-/// 点击走 window 的 mouseDown（SwiftUI onTapGesture 在无边框非激活 panel 上不可靠）。
-private final class EdgeHandlePanel: NativeGlassPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-    var onTap: (() -> Void)?
-    override func mouseDown(with event: NSEvent) {
-        onTap?()
-    }
-}
-
-/// 把手 ↔ 页码牌的共用形变状态。`dots = true` 时窗口里画的就是面板里那块页码牌。
-private final class HandleMorphState: ObservableObject {
-    @Published var dots = false
-    @Published var vertical = true
-    @Published var pageCount = 1
-    @Published var pageIndex = 0
-}
-
-/// 把手外观：平时一枚细胶囊；展开/收起时交叉淡入真正的 PageDotsView，
-/// 和窗口的 frame 动画同步，看起来就是同一枚玻璃牌子在放大/缩小。
-private struct EdgeHandleView: View {
-    @ObservedObject var morph: HandleMorphState
-
-    private var vertical: Bool { morph.vertical }
-
-    var body: some View {
-        // 用 GeometryReader + 显式 frame：PageDotsView 自身有 22×68 的 intrinsic，
-        // 直接放进 hosting view 会把把手窗口的 minSize 撑住，收起时缩不回 8×46。
-        GeometryReader { geo in
-            let size = CGSize(width: geo.size.width, height: geo.size.height)
-            ZStack {
-                ZStack {
-                    Capsule().fill(.ultraThinMaterial)
-                    // 自带一层淡白，浅色壁纸上也能看见；深色壁纸上靠磨砂+描边。
-                    Capsule().fill(Color.white.opacity(0.22))
-                    Capsule().strokeBorder(Color.white.opacity(0.55), lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
-                .frame(width: size.width, height: size.height)
-                .opacity(morph.dots ? 0 : 1)
-
-                // 单页时面板本来就没有页码牌，别凭空造两颗点出来。
-                if morph.pageCount > 1 {
-                    PageDotsView(pageCount: morph.pageCount,
-                                 pageIndex: morph.pageIndex,
-                                 vertical: vertical)
-                    .frame(width: size.width, height: size.height)
-                    .opacity(morph.dots ? 1 : 0)
-                }
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: morph.dots)
-    }
 }
 
 /// 拖出源的回调桥。NSHostingView 已遵循 NSDraggingSource 且方法不可覆写，
@@ -467,8 +409,6 @@ final class RingController {
             hide()
             // 吸附边变了：让 AppDelegate 把菜单栏图标换成对应朝向（左原样/右镜像/上下旋转）。
             onAnchorChanged?(anchor)
-            // 把手跟着换边重摆；hide() 里已 sync 过一次，这里用新 anchor 再摆一次。
-            syncEdgeHandle()
         }
     }
     var metrics: RingMetrics = .medium
@@ -558,22 +498,6 @@ final class RingController {
 
     private let wheel = Wheel()
     private var panel: RingPanel?
-
-    // MARK: 靠边把手（常驻小胶囊）
-    /// 开关：默认开。设置面板 / 配置导入 / 偏好恢复都写这里。
-    var edgeHandleEnabled = true {
-        didSet { guard edgeHandleEnabled != oldValue else { return }; syncEdgeHandle() }
-    }
-    private var edgeHandle: EdgeHandlePanel?
-    /// 把手跟随的屏幕：一般就是主屏；多屏时取鼠标所在屏，跟着走。
-    private var edgeHandleScreen: NSScreen?
-    /// 把手 ↔ 页码牌的形变状态（圆点淡入淡出、页数/当前页）。
-    private let handleMorph = HandleMorphState()
-    /// 形变接力时的收尾任务：展开结束把位置交给面板页码牌，收起结束回到贴边。
-    private var morphWork: DispatchWorkItem?
-    /// 形变进行中：syncEdgeHandle 不许插手把把手拽回贴边。
-    private var morphing = false
-
     private var pollTimer: Timer?
     private var frameTimer: Timer?
     private var scrollMonitor: Any?
@@ -660,7 +584,6 @@ final class RingController {
         timer.tolerance = 0.008
         RunLoop.main.add(timer, forMode: .common)
         pollTimer = timer
-        syncEdgeHandle()
     }
 
     func reloadApps(force: Bool = false) {
@@ -710,10 +633,6 @@ final class RingController {
         let point = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
         else { return }
-        // 把手跟着鼠标跨屏移动（拨盘展开时把手已隐藏，这里只处理可见状态）。
-        if edgeHandle != nil, panel == nil, screen !== edgeHandleScreen {
-            syncEdgeHandle()
-        }
         updateFileDragState()
         // 触发区 = 贴屏幕边 + 沿边居中一段：进深 40pt，沿边只留中段 200pt。
         // 用户说的「上下」指沿边滑动那段长度（不是贴屏幕上下边）：旧版沿边铺满
@@ -1253,10 +1172,6 @@ final class RingController {
         // 否则用户只看到鼠标贴边毫无反应，根本不知道去哪加东西。
         // 面板展开后，页码条由面板自己画；撤掉提前显示的落点指示。
         hideDropGuide()
-        // 拨盘展开：把手先留在原地，等面板的页码牌位置算出来后由
-        // morphHandleToDots 接力放大过去（两者占同一条边）。
-        // 这里不能直接 syncEdgeHandle——此刻 panel 还没赋值，会被误判成该显示。
-        cancelHandleMorph()
 
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         let frame = layout.frame(on: screen.frame, anchor: anchor)
@@ -1630,9 +1545,6 @@ final class RingController {
         self.panel = panel
         Debug.log("show \(anchor.rawValue) frame=\(frame) size=\(layout.size) center=\(layout.center)")
 
-        // 把手 → 页码牌：面板已经就位，现在把长条收成面板边那条带圆点的牌子。
-        morphHandleToDots(layout: layout, panelFrame: frame, screen: screen)
-
         startFrameTimer()
         // 滚动事件再补一条本地监听：宿主视图偶尔会因为鼠标停在透明区域、
         // 或者指针恰好压在药丸上而被 SwiftUI 的命中测试吃掉，事件就断了。
@@ -1735,216 +1647,6 @@ final class RingController {
         }
     }
 
-    // MARK: 靠边把手
-
-    /// 把手在屏幕上的位置：贴吸附边，沿边方向跟面板对齐（跟 triggerZone 同一段）。
-    /// 四条边通用——竖边用竖胶囊、横边用横胶囊，都把胶囊中段对准面板中段。
-    private func edgeHandleFrame(on screen: NSScreen) -> CGRect {
-        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
-        let full = layout.frame(on: screen.frame, anchor: anchor)
-        let vertical = anchor.edge == .left || anchor.edge == .right
-        // 小夭要的「更小更短」：竖边 8×46，横边 46×8。
-        let w: CGFloat = vertical ? 8 : 46
-        let h: CGFloat = vertical ? 46 : 8
-        // 沿边：面板中段。竖边取 panel 的 midY（AppKit 坐标），横边取 midX。
-        let along = vertical ? full.midY : full.midX
-        // 贴边：留 3pt 让胶囊边缘刚好露在屏幕边内侧，不贴死。
-        let inset: CGFloat = 3
-        var origin = CGPoint.zero
-        switch anchor.edge {
-        case .left:   origin = CGPoint(x: screen.frame.minX + inset, y: along - h / 2)
-        case .right:  origin = CGPoint(x: screen.frame.maxX - w - inset, y: along - h / 2)
-        case .bottom: origin = CGPoint(x: along - w / 2, y: screen.frame.minY + inset)
-        case .top:    origin = CGPoint(x: along - w / 2, y: screen.frame.maxY - h - inset)
-        }
-        return CGRect(origin: origin, size: CGSize(width: w, height: h))
-    }
-
-    /// 当前该把把手挂在哪块屏：鼠标所在屏优先，其次主屏。
-    private func edgeHandleTargetScreen() -> NSScreen? {
-        let mouse = NSEvent.mouseLocation
-        return NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
-    }
-
-    /// 按当前开关 / 面板状态，决定把手该显示还是隐藏（带淡入淡出）。
-    private func syncEdgeHandle() {
-        // 形变期间把手正在从贴边飞向页码牌（或相反），不能被这里拽回贴边。
-        guard !morphing else { return }
-        let shouldShow = edgeHandleEnabled && panel == nil && !previewMode
-        if shouldShow {
-            guard let screen = edgeHandleTargetScreen() else { return }
-            let frame = edgeHandleFrame(on: screen)
-            if let handle = edgeHandle {
-                if edgeHandleScreen !== screen || handle.frame != frame {
-                    handle.setFrame(frame, display: true)
-                    edgeHandleScreen = screen
-                }
-                handle.animator().alphaValue = 1
-                handle.ignoresMouseEvents = false
-                handle.orderFrontRegardless()
-            } else {
-                let handle = EdgeHandlePanel(contentRect: frame,
-                                             styleMask: [.borderless, .nonactivatingPanel],
-                                             backing: .buffered, defer: false)
-                handle.isOpaque = false
-                handle.backgroundColor = .clear
-                handle.hasShadow = false
-                handle.level = .floating
-                handle.ignoresMouseEvents = false
-                handle.hidesOnDeactivate = false
-                handle.becomesKeyOnlyIfNeeded = true
-                handle.animationBehavior = .none
-                handle.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary,
-                                             .stationary, .ignoresCycle]
-                handle.alphaValue = 0
-                handle.onTap = { [weak self] in self?.revealFromHandle() }
-                let vertical = anchor.edge == .left || anchor.edge == .right
-                handleMorph.vertical = vertical
-                let host = NSHostingView(rootView: EdgeHandleView(morph: handleMorph))
-                host.frame = NSRect(origin: .zero, size: frame.size)
-                handle.contentView = host
-                handle.orderFrontRegardless()
-                handle.animator().alphaValue = 1
-                edgeHandle = handle
-                edgeHandleScreen = screen
-            }
-        } else if let handle = edgeHandle {
-            handle.animator().alphaValue = 0
-        }
-    }
-
-    /// 取消正在跑的形变接力，把把手瞬间收回贴边待命（不可见）。
-    private func cancelHandleMorph() {
-        morphWork?.cancel()
-        morphWork = nil
-        guard morphing else { return }
-        morphing = false
-        page.dotsHidden = false
-        guard let handle = edgeHandle,
-              let screen = edgeHandleScreen ?? NSScreen.main else { return }
-        handle.level = .floating
-        // 收起动画中途被打断时把手还撑在 22×68，先松掉 minSize 才能缩回贴边。
-        handle.contentMinSize = NSSize(width: 0, height: 0)
-        handle.setFrame(edgeHandleFrame(on: screen), display: false)
-        handle.alphaValue = 0
-        handle.ignoresMouseEvents = false
-        handleMorph.dots = false
-    }
-
-    /// 面板里页码牌在屏幕上的 frame（AppKit 坐标，原点左下）。
-    private func pageDotsScreenFrame(layout: BandLayout, panelFrame: CGRect, pageCount: Int) -> CGRect {
-        let vertical = layout.edge == .left || layout.edge == .right
-        // dotsCenter 是视图坐标（y 向下），翻成屏幕坐标要用窗口顶部减。
-        let center = Self.dotsCenter(layout: layout, metrics: metrics)
-        let size = Self.pageDotsSize(pageCount: pageCount, vertical: vertical)
-        return CGRect(x: panelFrame.origin.x + center.x - size.width / 2,
-                      y: panelFrame.maxY - center.y - size.height / 2,
-                      width: size.width, height: size.height)
-    }
-
-    /// 展开接力：把手放大到面板页码牌的位置、圆点淡入；面板自己的页码牌先藏起来。
-    /// 动画走完原地交棒——面板页码牌现身、把手退成透明贴边。
-    private func morphHandleToDots(layout: BandLayout, panelFrame: CGRect, screen: NSScreen) {
-        let count = panels.panels.count
-        guard edgeHandleEnabled, !previewMode, !drag.dragging, !isPanning,
-              count > 1, let handle = edgeHandle else {
-            page.dotsHidden = false
-            edgeHandle?.animator().alphaValue = 0
-            return
-        }
-        let target = pageDotsScreenFrame(layout: layout, panelFrame: panelFrame, pageCount: count)
-        morphing = true
-        page.dotsHidden = true
-        handleMorph.pageCount = count
-        handleMorph.pageIndex = pageIndex
-        handleMorph.vertical = layout.edge == .left || layout.edge == .right
-        // 抬到面板同层，保证形变时压在面板上方；接棒后再降回 floating。
-        handle.level = .popUpMenu
-        handle.ignoresMouseEvents = true
-        handle.alphaValue = 1
-        handle.orderFrontRegardless()
-        withAnimation(.easeInOut(duration: 0.20)) { handleMorph.dots = true }
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.22
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            handle.animator().setFrame(target, display: true)
-        }
-        let handoff = DispatchWorkItem { [weak self] in
-            guard let self, self.morphing else { return }
-            self.morphWork = nil
-            self.morphing = false
-            // 两块牌子在同一位置、同一尺寸交接，肉眼看不到切换。
-            self.page.dotsHidden = false
-            handle.alphaValue = 0
-            handle.level = .floating
-            let small = self.edgeHandleFrame(on: screen)
-            handle.contentMinSize = NSSize(width: 0, height: 0)
-            handle.setFrame(small, display: false)
-            handle.ignoresMouseEvents = false
-            handleMorph.dots = false
-        }
-        morphWork = handoff
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.23, execute: handoff)
-    }
-
-    /// 收起接力：面板页码牌先藏起来，把手在同一位置顶上，圆点淡出、窗口缩回贴边。
-    private func morphHandleFromDots(panelFrame: CGRect, screen: NSScreen) {
-        let count = panels.panels.count
-        guard edgeHandleEnabled, !previewMode, !drag.dragging, !isPanning,
-              count > 1, let handle = edgeHandle else {
-            syncEdgeHandle()
-            return
-        }
-        cancelHandleMorph()
-        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
-        let start = pageDotsScreenFrame(layout: layout, panelFrame: panelFrame, pageCount: count)
-        let small = edgeHandleFrame(on: screen)
-        morphing = true
-        edgeHandleScreen = screen
-        page.dotsHidden = true
-        handleMorph.pageCount = count
-        handleMorph.pageIndex = pageIndex
-        handleMorph.vertical = layout.edge == .left || layout.edge == .right
-        handleMorph.dots = true
-        handle.level = .popUpMenu
-        handle.setFrame(start, display: false)
-        handle.alphaValue = 1
-        handle.ignoresMouseEvents = true
-        handle.orderFrontRegardless()
-        // 让面板先开始淡出，再收把手，避免两块牌子同时淡。
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.morphing else { return }
-            withAnimation(.easeInOut(duration: 0.20)) { self.handleMorph.dots = false }
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.24
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                handle.animator().setFrame(small, display: true)
-            }
-        }
-        let done = DispatchWorkItem { [weak self] in
-            guard let self, self.morphing else { return }
-            self.morphWork = nil
-            self.morphing = false
-            handle.level = .floating
-            handle.contentMinSize = NSSize(width: 0, height: 0)
-            handle.setFrame(small, display: false)
-            handle.alphaValue = 1
-            handle.ignoresMouseEvents = false
-            handle.orderFrontRegardless()
-            self.page.dotsHidden = false
-        }
-        morphWork = done
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: done)
-    }
-
-    /// 点把手：幂等呼出拨盘（跟热键 / URL scheme 一致），并钉住等指针移过去。
-    private func revealFromHandle() {
-        guard panel == nil else { return }
-        guard let screen = edgeHandleScreen ?? NSScreen.main else { return }
-        menuBarPin = true
-        show(on: screen)
-    }
-
     /// 菜单栏左键专用：面板开着就收，没开就弹。
     /// 从菜单栏点出时指针还停在屏幕顶上、离面板很远，正常轮询 0.26s 就会收掉；
     /// 所以先把面板钉住，等指针走到面板上再交还常规判定（指针一进面板就解钉）。
@@ -2030,15 +1732,6 @@ final class RingController {
                 guard let self, self.fileDragActive else { return }
                 self.showDropGuide()
             }
-        }
-        // 拨盘收起：页码牌 → 把手，同一枚玻璃牌子缩回贴边。
-        // 记录面板收起前的 frame，形变要拿它算起点；随后才让窗口 fading 掉。
-        let screen = NSScreen.screens.first(where: { $0.frame.contains(panel.frame) })
-            ?? edgeHandleScreen ?? NSScreen.main
-        if let screen {
-            morphHandleFromDots(panelFrame: panel.frame, screen: screen)
-        } else {
-            syncEdgeHandle()
         }
     }
 
@@ -3409,7 +3102,6 @@ private struct RingRoot: View {
                  appeared: wheel.appeared,
                  barVisible: wheel.barVisible,
                  contentOpacity: page.opacity,
-                 pageDotsHidden: page.dotsHidden,
                  shift: page.shift,
                  pageIndex: page.index,
                  pageCount: page.total,

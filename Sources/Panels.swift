@@ -828,9 +828,6 @@ final class PageState: ObservableObject {
     @Published var total = 1
     @Published var opacity: Double = 1
     @Published var shift: CGFloat = 0
-    /// 展开 / 收起形变期间把面板内的页码牌藏起来：那一刻由把手窗口顶着它的位置，
-    /// 两边同时画会出现两块一模一样的牌子。形变结束后恢复。
-    @Published var dotsHidden = false
     /// 当前页是不是「最近使用」：空页提示要按类型换文案。
     @Published var isRecent = false
     /// 当前页是不是「常用」。
