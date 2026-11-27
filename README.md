@@ -48,7 +48,7 @@
 
 Sidle 完全免费，不锁任何功能。如果它帮你省了时间，欢迎微信扫码请我喝杯咖啡，金额随意 —— 你的支持让我继续打磨。
 
-![微信收款码](Resources/WeChatPay.jpg)
+![微信收款码](Resources/WeChatPay-round.png)
 
 ## 许可
 

@@ -1409,7 +1409,7 @@ struct SettingsView: View {
 
     /// 弹出微信收款码：扫码后金额由对方自填，不锁任何功能。
     private func showDonateQR() {
-        guard let url = Bundle.main.url(forResource: "WeChatPay", withExtension: "jpg"),
+        guard let url = Bundle.main.url(forResource: "WeChatPay-round", withExtension: "png"),
               let image = NSImage(contentsOf: url) else { return }
         let alert = NSAlert()
         alert.messageText = "请我喝杯咖啡"
@@ -1417,7 +1417,7 @@ struct SettingsView: View {
         alert.alertStyle = .informational
         alert.addButton(withTitle: "好的")
 
-        let picture = NSImageView(frame: NSRect(x: 0, y: 0, width: 280, height: 380))
+        let picture = NSImageView(frame: NSRect(x: 0, y: 0, width: 210, height: 285))
         picture.image = image
         picture.imageScaling = .scaleProportionallyUpOrDown
         alert.accessoryView = picture
