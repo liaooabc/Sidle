@@ -336,8 +336,9 @@ struct SettingsView: View {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // 根视图不再 ignoresSafeArea：窗口是 fullSizeContentView，忽略后顶栏会被
-        // 透明标题栏盖掉上半截（胶囊切一半）。背景单独忽略安全区，照样铺满。
+        // 内容铺满窗口（含透明标题栏区），不再整体下移一个安全区高度；
+        // 胶囊由 topBar 自己留出标题栏间距，既不被切也不浪费上方面积。
+        .ignoresSafeArea()
         .background {
             Group {
                 if colorScheme == .dark {
@@ -372,8 +373,9 @@ struct SettingsView: View {
             }
             .padding(.trailing, 18)
         }
-        .padding(.top, 4)
-        .frame(height: 46, alignment: .top)
+        // 内容已铺满窗口，这里单独把胶囊压到透明标题栏下沿：底部对齐到 68，
+        // 胶囊约 38 高，顶部落在 y≈30，避开交通灯区又不浪费上方面积。
+        .frame(height: 68, alignment: .bottom)
     }
 
     private var topCapsule: some View {
@@ -601,7 +603,7 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.horizontal, 14)
-        .padding(.top, 8)
+        .padding(.top, 2)
         .padding(.bottom, 14)
     }
 
