@@ -360,8 +360,6 @@ struct SettingsView: View {
             // 不参与排布，避免按钮宽度把胶囊挤偏。
             topCapsule
                 .frame(maxWidth: .infinity, alignment: .center)
-                // 只把标签这一行往上挪一点；顶栏高度、左右位置和下方卡片都不动。
-                .offset(y: -6)
 
             HStack {
                 Spacer(minLength: 0)
@@ -375,6 +373,8 @@ struct SettingsView: View {
             }
             .padding(.trailing, 18)
         }
+        // 标签与右侧「预览拨盘」一起上移，永远同一水平线；顶栏高度、左右和卡片都不动。
+        .offset(y: -6)
         // 内容已铺满窗口，这里单独把胶囊压到透明标题栏下沿：底部对齐到 54，
         // 胶囊约 38 高，顶部落在 y≈16，紧贴交通灯那一行下方又不浪费上方面积。
         .frame(height: 54, alignment: .bottom)
