@@ -1438,6 +1438,10 @@ struct SettingsView: View {
                 rowDivider
                 actionRow("导入配置备份…", icon: "square.and.arrow.down", large: true) { onImportConfig() }
                 rowDivider
+                actionRow("邮件反馈", icon: "envelope", large: true) { openFeedbackMail() }
+                rowDivider
+                actionRow("GitHub 反馈", icon: "bubble.left.and.bubble.right", large: true) { openGitHubIssues() }
+                rowDivider
                 actionRow("请我喝杯咖啡", icon: "cup.and.saucer", large: true) { showDonateQR() }
             }
             .frame(maxWidth: 860)
@@ -1447,6 +1451,19 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 14)
         .padding(.bottom, 20)
+    }
+
+    /// 邮件反馈：拉起系统邮件 App，收件人和主题都填好，用户补正文即可。
+    private func openFeedbackMail() {
+        let subject = "Sidle 反馈".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "Sidle"
+        guard let url = URL(string: "mailto:195864606@qq.com?subject=\(subject)") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// GitHub 反馈：打开仓库 Issues 列表，能看到已有问题、避免重复提。
+    private func openGitHubIssues() {
+        guard let url = URL(string: "https://github.com/liaooabc/Sidle/issues") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     /// 弹出微信 / 支付宝收款码：扫码后金额由对方自填，不锁任何功能。
