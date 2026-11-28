@@ -413,6 +413,21 @@ final class RingController {
     }
     var metrics: RingMetrics = .medium
     var dwell: TimeInterval = 0.14
+    /// 常驻显示开关（像 Dock 一样一直挂在屏幕上）。缺省=关。
+    /// 开启：启动即显示、指针离开不自动收、点面板外不关、贴边不再触发弹出/收起；
+    /// 只有热键 / 菜单栏 / 关掉开关才收起。关闭：回到贴边停留弹出、离开自动收起。
+    var persistent: Bool = false {
+        didSet {
+            guard persistent != oldValue else { return }
+            cancelHide()                // 切模式时别让旧定时器还生效
+            if persistent {
+                if let panel { applyPanelBehavior(panel) }  // 已在屏幕上：立刻切全屏行为
+                if panel == nil, let screen = NSScreen.main { show(on: screen) }
+            } else {
+                hide()                  // 关掉常驻：收起，回到贴边自动弹收
+            }
+        }
+    }
     /// 空状态提示里「去设置添加」用；由 AppDelegate 注入，避免在控制器里抓 AppKit 全局。
     var onOpenSettings: (() -> Void)?
     /// 吸附边变化回调（拖动换边、设置里改吸附位置都走 anchor 的 didSet）。
@@ -657,6 +672,9 @@ final class RingController {
             if searchActive || menuBarPin || isPanning || isDraggingOut || previewUntil != nil
                 || actionMenu != nil || appPicker != nil || inPanel {
                 cancelHide()
+            } else if persistent {
+                // 常驻：指针离开绝不自动收起，面板一直挂在屏幕上。
+                cancelHide()
             } else {
                 scheduleHide()
             }
@@ -678,10 +696,18 @@ final class RingController {
         // 好让用户把文件一路拖进来松手。没有文件夹页就临时建一个空的收纳盘。
         if fileDragActive {
             candidate = nil
+            // 主动拖东西到边缘是明确意图，不算「贴边误触」——总开关关掉也照样弹落点。
             // 普通文件/文件夹：还是进文件收藏页，松手收成药丸。
             // 纯 app：停在当前页就好，松手弹「加入哪一页」窗口，绝不跳到文件页。
             revealFolderOnShow = !draggingAppOnly
             show(on: screen)
+            return
+        }
+
+        // 常驻模式下面板本就一直显示；万一被手动收起（热键/菜单栏），
+        // 也不要因为贴边停留又自动弹——常驻只靠手动呼出。清掉候选免得拿旧时间戳立刻弹。
+        guard !persistent else {
+            candidate = nil
             return
         }
 
@@ -1115,6 +1141,7 @@ final class RingController {
         let host = NSHostingView(rootView: PageDotsView(pageCount: count,
                                                         pageIndex: pageIndex,
                                                         vertical: vertical,
+                                                        themeColor: dialAppearance.themeColor,
                                                         breatheGuideDot: true)
             .frame(width: size.width, height: size.height))
         guide.contentView = host
@@ -1146,11 +1173,11 @@ final class RingController {
     private static func pageDotsSize(pageCount: Int, vertical: Bool) -> CGSize {
         if pageCount <= 5 {
             return vertical
-                ? CGSize(width: 10 + 12, height: CGFloat(pageCount) * 15 + 8)
-                : CGSize(width: CGFloat(pageCount) * 10 + 8, height: 15 + 12)
+                ? CGSize(width: 10 + 8, height: CGFloat(pageCount) * 11 + 6)
+                : CGSize(width: CGFloat(pageCount) * 10 + 6, height: 11 + 8)
         }
-        return vertical ? CGSize(width: 22 + 12, height: 34 + 8)
-                        : CGSize(width: 34 + 8, height: 22 + 12)
+        return vertical ? CGSize(width: 18 + 8, height: 28 + 6)
+                        : CGSize(width: 28 + 6, height: 18 + 8)
     }
 
     /// 调试用：直接展开，不需要指针进热区，也不自动收起。
@@ -1538,7 +1565,7 @@ final class RingController {
         panel.becomesKeyOnlyIfNeeded = true
         panel.animationBehavior = .none
         panel.isMovable = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        applyPanelBehavior(panel)
         panel.contentView = hosting
         panel.alphaValue = 1
         panel.orderFrontRegardless()
@@ -1546,12 +1573,16 @@ final class RingController {
         Debug.log("show \(anchor.rawValue) frame=\(frame) size=\(layout.size) center=\(layout.center)")
 
         startFrameTimer()
+        // 常驻模式点面板外不收起；自动模式靠 poll 的指针离开判定收起，都不需要点外面监视器。
         // 滚动事件再补一条本地监听：宿主视图偶尔会因为鼠标停在透明区域、
         // 或者指针恰好压在药丸上而被 SwiftUI 的命中测试吃掉，事件就断了。
         // 监听拿到的是同一批事件，用事件对象本身去重，不会算两次。
         if scrollMonitor == nil {
             scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                guard let self else { return event }
+                guard let self, let panel = self.panel else { return event }
+                // 本地监听能收到本 App 所有窗口的滚轮事件（含设置面板）。
+                // 只认拨盘窗口自己的，其余原样放行，别把设置面板的滚动喂给拨盘。
+                guard event.windowNumber == panel.windowNumber else { return event }
                 Debug.log("mon dx=\(event.scrollingDeltaX) dy=\(event.scrollingDeltaY) "
                           + "ph=\(event.phase.rawValue) win=\(event.windowNumber)")
                 self.lastMonitored = event
@@ -1736,6 +1767,9 @@ final class RingController {
     }
 
     private func scheduleHide() {
+        // 常驻模式下，任何路径的自动收起都禁掉（鼠标离开、拖动离开、换页、菜单关闭等），
+        // 面板只由手动动作关闭。显式 hide() 不受影响（启动 app、Esc、菜单栏 toggle）。
+        guard !persistent else { return }
         guard hideWork == nil else { return }
         let work = DispatchWorkItem { [weak self] in
             self?.hideWork = nil
@@ -2313,12 +2347,21 @@ final class RingController {
 
     /// 一次性改写各项偏好，设置面板和菜单栏共用。
     func apply(anchor: Anchor, sizeName: String, dwell: Double,
-               soundEnabled: Bool, soundVolume: Float) {
+               soundEnabled: Bool, soundVolume: Float, persistent: Bool) {
         self.anchor = anchor
         self.metrics = RingMetrics.preset(sizeName)
         self.dwell = dwell
         self.soundEnabled = soundEnabled
         self.soundVolume = soundVolume
+        self.persistent = persistent
+    }
+
+    /// 全屏行为：常驻时去掉 .fullScreenAuxiliary，进全屏 App 后面板留在普通桌面、
+    /// 被全屏窗口盖住（像 Dock 那样），不强行浮到全屏之上。关掉常驻恢复原行为。
+    private func applyPanelBehavior(_ panel: NSPanel) {
+        panel.collectionBehavior = persistent
+            ? [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            : [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     }
 
     /// 从设置面板点「预览」：先把盘摆出来，几秒后自己收掉，

@@ -232,6 +232,11 @@ final class DialAppearance: ObservableObject {
     @Published var tickGlass: Bool {
         didSet { UserDefaults.standard.set(tickGlass, forKey: PrefKey.dialTickGlass) }
     }
+    /// 页面主题色：图标预选框 / 当前页小点 / 滚动条用当前页主题色。缺省=开，
+    /// 关掉全部回到原来的墨色。拨盘视图观察同一对象，关开即时生效。
+    @Published var themeColor: Bool {
+        didSet { UserDefaults.standard.set(themeColor, forKey: PrefKey.themeColor) }
+    }
     init() {
         let defaults = UserDefaults.standard
         // 没存过 = 默认开；只有显式关掉才写 false。
@@ -240,6 +245,9 @@ final class DialAppearance: ObservableObject {
         // 刻度玻璃底：没存过 = 默认关（新功能，不动老用户的既有观感）。
         let hasTick = defaults.object(forKey: PrefKey.dialTickGlass) != nil
         tickGlass = hasTick ? defaults.bool(forKey: PrefKey.dialTickGlass) : false
+        // 主题色：没存过 = 默认开。
+        themeColor = defaults.object(forKey: PrefKey.themeColor) != nil
+            ? defaults.bool(forKey: PrefKey.themeColor) : true
     }
 
     /// 从 UserDefaults 重新载入（导入配置后调用）。直接赋值会触发 didSet 回写，
@@ -250,6 +258,8 @@ final class DialAppearance: ObservableObject {
             ? defaults.bool(forKey: PrefKey.dialBackdrop) : true
         tickGlass = defaults.object(forKey: PrefKey.dialTickGlass) != nil
             ? defaults.bool(forKey: PrefKey.dialTickGlass) : false
+        themeColor = defaults.object(forKey: PrefKey.themeColor) != nil
+            ? defaults.bool(forKey: PrefKey.themeColor) : true
     }
 }
 
@@ -716,6 +726,7 @@ struct RingView: View {
         PageDotsView(pageCount: pageCount,
                      pageIndex: pageIndex,
                      vertical: layout.edge == .left || layout.edge == .right,
+                     themeColor: dialAppearance.themeColor,
                      onPick: onPickPage)
             .position(dotsAnchor)
     }
@@ -945,10 +956,12 @@ struct RingView: View {
         .clipShape(Circle())
         .overlay {
             if isSelected {
-                // 预选框：跟刻度同色的墨环，套在圆形图标外沿。放在 clipShape 之后，
-                // 环画在图标边界上，不被裁掉。线宽克制，不喧宾夺主。
+                // 预选框：套在圆形图标外沿的那圈环，用当前页主题色，跟页码点、滚动条同色；
+                // 关掉主题色则回墨环。放在 clipShape 之后，环画在图标边界上，不被裁掉。
+                let ring: Color = dialAppearance.themeColor
+                    ? PagePalette.color(for: pageIndex, scheme: scheme) : ink.opacity(0.9)
                 Circle()
-                    .strokeBorder(ink.opacity(0.9), lineWidth: 2.2)
+                    .strokeBorder(ring, lineWidth: 2.2)
             } else {
                 Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
             }
@@ -1035,10 +1048,8 @@ struct RingView: View {
                             .fill(Color.accentColor.opacity(0.28))
                         RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
                             .strokeBorder(Color.accentColor, lineWidth: 2.6)
-                    } else if isSelected {
-                        RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
-                            .strokeBorder(ink.opacity(scheme == .dark ? 0.16 : 0.12), lineWidth: 0.8)
                     }
+                    // 选中态只由图标外沿那圈预选框表示，药丸本体不再加框。
                 }
             }
             .buttonStyle(.plain)
@@ -1084,8 +1095,8 @@ struct RingView: View {
         let barArcLength = max(barLength - lw, 1)
         let frac = min(1, barArcLength / max(rBar * 2 * tSpan, 1))
         let from = progress * (1 - frac)
-        // 颜色跟刻度、页点统一用墨色（深色白、浅色黑）；同样加一圈淡反色描边，
-        // 免得它压在深色背景上时整条融进去，跟旁边的刻度看着不一致。
+        // 颜色用当前页的主题色（关掉主题色开关则回墨色），跟页码点、预选框三处同规则；
+        // 底下垫一圈淡反色描边，免得它压在深色背景上时整条融进去。
 
         // 自己采样画弧：addArc 的 clockwise 在 SwiftUI 坐标系里容易搞反方向，
         // 采样能保证起点一定在弧的上端（progress = 0）。
@@ -1107,9 +1118,11 @@ struct RingView: View {
         let seg = arc.trim(from: from, to: min(from + frac, 1))
         let style = StrokeStyle(lineWidth: lw, lineCap: .round)
         let edgeStyle = StrokeStyle(lineWidth: lw + 1.8, lineCap: .round)
+        let barColor: Color = dialAppearance.themeColor
+            ? PagePalette.color(for: pageIndex, scheme: scheme) : ink.opacity(0.9)
         return ZStack {
             seg.stroke(edge.opacity(0.5), style: edgeStyle)
-            seg.stroke(ink.opacity(0.9), style: style)
+            seg.stroke(barColor, style: style)
         }
             .opacity(barVisible ? 1 : 0)
             .animation(.easeInOut(duration: 0.15), value: barVisible)
@@ -1124,6 +1137,8 @@ struct PageDotsView: View {
     let pageIndex: Int
     /// 贴左右时竖排、贴上下时横排，跟 BandLayout 一致。
     let vertical: Bool
+    /// 当前页小点是否用主题色；关掉则回墨点。拨盘和落点提示同一开关。
+    var themeColor: Bool = true
     /// 面板里点圆点可以切页；落点指示窗口忽略鼠标，传 nil 即可。
     var onPick: ((Int) -> Void)? = nil
     /// 拖文件时屏幕边那个提前提示条专用：让**整块玻璃背板**做亮度呼吸，
@@ -1150,27 +1165,29 @@ struct PageDotsView: View {
                     }
                 } else {
                     Text("\(min(pageIndex + 1, pageCount))/\(pageCount)")
-                        .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(ink.opacity(0.72))
-                        .frame(width: vertical ? 22 : 34, height: vertical ? 34 : 22)
+                        .font(.system(size: 8.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(themeColor
+                            ? PagePalette.color(for: pageIndex, scheme: scheme)
+                            : ink.opacity(0.72))
+                        .frame(width: vertical ? 18 : 28, height: vertical ? 28 : 18)
                 }
             }
-            // 竖条要做成「一条线」，窄边只给 6：条宽 = 点的横向 frame 10 + 12 = 22，
-            // 圆角取半宽 11，正好是一条圆头胶囊。
-            .padding(vertical ? EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6)
-                              : EdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4))
+            // 竖条要做成「一条线」，窄边只给 4：条宽 = 点的横向 frame 10 + 8 = 18，
+            // 圆角取半宽 9，正好是一条圆头胶囊。
+            .padding(vertical ? EdgeInsets(top: 3, leading: 4, bottom: 3, trailing: 4)
+                              : EdgeInsets(top: 4, leading: 3, bottom: 4, trailing: 3))
             // 页码条玻璃底：图标面板的一部分，始终保留，不受整盘背景开关影响。
-            .background { ChipBackdrop(radius: 11, tintScale: 0.55) }
+            .background { ChipBackdrop(radius: 9, tintScale: 0.55) }
             .overlay {
                 // 一圈极淡的静态描边，跟拨盘里的页码条完全同款。
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(ink.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.6)
             }
             .shadow(color: .black.opacity(scheme == .dark ? 0.14 : 0.08), radius: 5, y: 2)
             // 拖动提前提示条：让**整块背板**明暗呼吸（不是某一颗点）。
-            // ChipBreathModifier 的 overlay 铺满整条，圆角 11 跟背板一致，
+            // ChipBreathModifier 的 overlay 铺满整条，圆角 9 跟背板一致，
             // 所以用户从别的窗口拖东西过来时，看到的是整条一起缓慢起伏。
-            .modifier(ChipBreathModifier(active: breatheGuideDot, radius: 11))
+            .modifier(ChipBreathModifier(active: breatheGuideDot, radius: 9))
             .animation(.easeOut(duration: 0.16), value: pageCount)
         }
     }
@@ -1179,17 +1196,20 @@ struct PageDotsView: View {
         let active = index == pageIndex
         // 不用 Button：macOS 的 Button 自带最小高度，会把 VStack 的间距撑成一宽一窄。
         // 圆圈 + tap 手势，尺寸完全由 frame 决定。
-        // 点本身 7pt，外面 10×15 的点击区：横向只留 10（条就那么宽），
-        // 纵向 15 让三颗排开后有 8pt 的视觉间隙。
-        // 全部用刻度同色的墨点，不上彩色：当前页实心稍大、其余淡一点。
-        // 小点保持静态——不再做缩放呼吸（用户不要忽大忽小的效果）。
+        // 点本身 5.5pt，外面 10×11 的点击区：横向只留 10（条就那么宽），
+        // 纵向 11 让三颗排开后有 5.5pt 的视觉间隙。
+        // 只有当前页那颗用主题色（跟图标预选框、滚动条同色），其余页回到墨点不上色。
+        // 当前页实心稍大，位置一眼可见。小点保持静态——不做缩放呼吸。
         // 拖动提前提示条里的呼吸交给整块背板（breatheGuideDot + ChipBreathModifier），
         // 跟这里的圆点无关；拨盘里的呼吸由选中药丸自己负责。
+        let fill: Color = active
+            ? (themeColor ? PagePalette.color(for: index, scheme: scheme) : ink.opacity(0.9))
+            : ink.opacity(0.42)
         return Circle()
-            .fill(ink.opacity(active ? 0.9 : 0.42))
-            .frame(width: 7, height: 7)
+            .fill(fill)
+            .frame(width: 5.5, height: 5.5)
             .scaleEffect(active ? 1.14 : 1)
-            .frame(width: 10, height: 15)
+            .frame(width: 10, height: 11)
             .contentShape(Rectangle())
             .onTapGesture { onPick?(index) }
     }

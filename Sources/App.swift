@@ -144,6 +144,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let vol = defaults.float(forKey: PrefKey.soundVolume)
         controller.soundVolume = vol > 0 ? vol : 0.5
+        // 常驻显示：没存过默认关，走贴边自动弹收；显式开过才一直挂着。
+        if defaults.object(forKey: PrefKey.persistent) != nil {
+            controller.persistent = defaults.bool(forKey: PrefKey.persistent)
+        }
     }
 
     // MARK: 菜单栏

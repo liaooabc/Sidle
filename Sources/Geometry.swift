@@ -441,6 +441,37 @@ enum Catalog {
     }
 }
 
+/// 每页一个主题色：页面小点、滚动条、选中药丸描边三处共用，
+/// 保证「同一页三处同色、不同页颜色不同」。按页序号固定分配，改名不会乱变。
+enum PagePalette {
+    /// 8 页各一色，深浅模式各一套，保证在玻璃底上够明显、彼此好区分。
+    private static let light: [Color] = [
+        Color(red: 0.00, green: 0.48, blue: 1.00),  // 蓝
+        Color(red: 0.13, green: 0.65, blue: 0.30),  // 绿
+        Color(red: 0.95, green: 0.52, blue: 0.04),  // 橙
+        Color(red: 0.58, green: 0.28, blue: 0.85),  // 紫
+        Color(red: 0.90, green: 0.20, blue: 0.20),  // 红
+        Color(red: 0.04, green: 0.58, blue: 0.70),  // 青
+        Color(red: 0.90, green: 0.18, blue: 0.45),  // 粉
+        Color(red: 0.72, green: 0.52, blue: 0.00),  // 黄
+    ]
+    private static let dark: [Color] = [
+        Color(red: 0.20, green: 0.66, blue: 1.00),
+        Color(red: 0.20, green: 0.86, blue: 0.38),
+        Color(red: 1.00, green: 0.65, blue: 0.15),
+        Color(red: 0.75, green: 0.40, blue: 0.95),
+        Color(red: 1.00, green: 0.30, blue: 0.30),
+        Color(red: 0.25, green: 0.81, blue: 0.95),
+        Color(red: 1.00, green: 0.30, blue: 0.55),
+        Color(red: 1.00, green: 0.82, blue: 0.10),
+    ]
+
+    static func color(for index: Int, scheme: ColorScheme) -> Color {
+        let palette = scheme == .dark ? dark : light
+        return palette[((index % palette.count) + palette.count) % palette.count]
+    }
+}
+
 enum Debug {
     /// 默认关闭：滚动监听里的日志是逐事件打的，落盘 I/O 会直接拖慢滚动。
     /// 需要排查时用 `ORBIT_DEBUG=1` 启动。

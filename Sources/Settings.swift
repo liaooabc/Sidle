@@ -22,8 +22,12 @@ enum PrefKey {
     static let dialBackdrop = "orbit.dialBackdrop"
     /// 刻度弧底下的玻璃底开关。缺省=关（新功能，默认不垫）。
     static let dialTickGlass = "orbit.dialTickGlass"
+    /// 页面主题色开关：图标预选框 / 当前页小点 / 滚动条同色。缺省=开。
+    static let themeColor = "orbit.themeColor"
     /// 全局热键预设。缺省=⌥空格（没存过时按这个来）。
     static let hotKey = "orbit.hotKey"
+    /// 常驻显示开关（像 Dock 一样挂着）。缺省=关；只有显式打开才写 true。
+    static let persistent = "orbit.persistent"
 }
 
 /// 自愿打赏入口：微信收款码图片（用户扫码后自行填写金额）。
@@ -78,6 +82,8 @@ final class SettingsStore: ObservableObject {
     /// 滚动音效：开关 + 音量（0...1），改了立刻传给拨盘并落盘。
     @Published var soundEnabled: Bool = true { didSet { push() } }
     @Published var soundVolume: Float = 0.5 { didSet { push() } }
+    /// 常驻显示开关（像 Dock 一样一直挂着）：改了立刻传给拨盘并落盘。
+    @Published var persistent: Bool = false { didSet { push() } }
     /// 拨盘玻璃背景：直接读写 controller 的 DialAppearance（它自己落盘），
     /// 拨盘视图观察同一个对象，改了即时生效。
     @Published var dialBackdrop: Bool = true {
@@ -91,6 +97,13 @@ final class SettingsStore: ObservableObject {
         didSet {
             guard ready else { return }
             controller?.dialAppearance.tickGlass = dialTickGlass
+        }
+    }
+    /// 页面主题色：默认开，读写同一个 DialAppearance（它自己落盘）。
+    @Published var themeColor: Bool = true {
+        didSet {
+            guard ready else { return }
+            controller?.dialAppearance.themeColor = themeColor
         }
     }
     /// 全局热键：改了立刻注销旧的、注册新的，并落盘。
@@ -125,9 +138,11 @@ final class SettingsStore: ObservableObject {
         // 音效偏好：controller 已在 App.restorePreferences 里读过，这里取真值回填。
         soundEnabled = controller.soundEnabled
         soundVolume = controller.soundVolume
+        persistent = controller.persistent
         // 玻璃背景：DialAppearance 自己从 UserDefaults 读过，这里取真值回填。
         dialBackdrop = controller.dialAppearance.backdrop
         dialTickGlass = controller.dialAppearance.tickGlass
+        themeColor = controller.dialAppearance.themeColor
         // 外观在 bind 时应用一次（无动画、无需等设置面板打开）。
         let raw = UserDefaults.standard.string(forKey: PrefKey.appearance) ?? ""
         appearance = AppearanceMode(rawValue: raw) ?? .system
@@ -160,13 +175,15 @@ final class SettingsStore: ObservableObject {
     private func push() {
         guard ready, let controller else { return }
         controller.apply(anchor: anchor, sizeName: sizeName, dwell: dwell,
-                         soundEnabled: soundEnabled, soundVolume: soundVolume)
+                         soundEnabled: soundEnabled, soundVolume: soundVolume,
+                         persistent: persistent)
         let defaults = UserDefaults.standard
         defaults.set(anchor.rawValue, forKey: PrefKey.anchor)
         defaults.set(sizeName, forKey: PrefKey.size)
         defaults.set(dwell, forKey: PrefKey.dwell)
         defaults.set(soundEnabled, forKey: PrefKey.soundEnabled)
         defaults.set(soundVolume, forKey: PrefKey.soundVolume)
+        defaults.set(persistent, forKey: PrefKey.persistent)
     }
 }
 
@@ -594,6 +611,22 @@ struct SettingsView: View {
                         .foregroundStyle(.tertiary)
                     }
                     captionText("指针在边缘停这么久之后展开，太短容易误触。")
+                    rowDivider
+                    settingRow("常驻显示") {
+                        Toggle("常驻显示", isOn: $store.persistent)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                    captionText("开启：像 Dock 一样一直挂在屏幕上，不自动收起、点面板外也不关；可用热键 / 菜单栏临时收起。关闭：贴边停留自动展开、指针离开自动收起。")
+                    rowDivider
+                    settingRow("页面主题色") {
+                        Toggle("页面主题色", isOn: $store.themeColor)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                    captionText("开启：图标选中环、当前页小点和滚动条显示当前页颜色。关闭：统一回到黑白墨色。")
                 }
                 .frame(maxHeight: .infinity, alignment: .top)
             }
@@ -1180,7 +1213,7 @@ struct SettingsView: View {
                                 Rectangle().fill(Color.accentColor).frame(height: 2)
                             }
                             appListRow(app, marked: false,
-                                       trailing: editable ? "xmark.circle" : nil,
+                                       trailing: editable ? "xmark.circle.fill" : nil,
                                        showsDragHandle: editable,
                                        onTrailing: {
                                            panels.remove(app.id, from: panel.id)
@@ -1258,7 +1291,8 @@ struct SettingsView: View {
                 Button(action: onToggle) {
                     Image(systemName: marked ? "checkmark.circle.fill" : "plus.circle.fill")
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
+                        // 已添加=绿色勾，未添加=蓝色加号：两种状态一眼可分。
+                        .foregroundStyle(marked ? Color.green : Color.accentColor)
                         .frame(width: 26, height: 26)
                         .contentShape(Rectangle())
                 }
@@ -1287,8 +1321,9 @@ struct SettingsView: View {
             if let trailing, let onTrailing {
                 Button(action: onTrailing) {
                     Image(systemName: trailing)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 15))
+                        // 红底白叉：实心圆用系统红，叉是镂空透出的白色，一眼看出是「移除」。
+                        .foregroundStyle(.red)
                         .frame(width: 26, height: 26)
                         .contentShape(Rectangle())
                 }
