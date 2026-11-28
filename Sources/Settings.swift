@@ -1446,6 +1446,10 @@ struct SettingsView: View {
             }
             .frame(maxWidth: 860)
             .fixedSize(horizontal: false, vertical: true)
+            Text("PolyForm Noncommercial 1.0.0 · 个人使用免费，商业使用需授权 · © 2026 小夭")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .padding(.top, 10)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
