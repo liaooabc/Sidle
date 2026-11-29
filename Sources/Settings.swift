@@ -28,6 +28,21 @@ enum PrefKey {
     static let hotKey = "orbit.hotKey"
     /// 常驻显示开关（像 Dock 一样挂着）。缺省=关；只有显式打开才写 true。
     static let persistent = "orbit.persistent"
+    /// 全局动效样式：选中药丸与拖放提示条共用。缺省=流光。
+    static let motionStyle = "orbit.motionStyle"
+}
+
+/// 动效样式：选中的 app 药丸、拖文件时的页码提示条，两处共用同一套。
+enum MotionStyle: String, CaseIterable {
+    case flow = "flow"
+    case breath = "breath"
+
+    var title: String {
+        switch self {
+        case .flow: return "流光"
+        case .breath: return "呼吸"
+        }
+    }
 }
 
 /// 自愿打赏入口：微信收款码图片（用户扫码后自行填写金额）。
@@ -44,6 +59,165 @@ enum AppearanceMode: String, CaseIterable {
         case .light: return "浅色"
         case .dark: return "深色"
         }
+    }
+}
+
+/// 统一胶囊分段控件：一条胶囊轨道 + 一颗胶囊滑块，无竖线分隔。
+/// 取代系统原生 .segmented（方角 + 竖线），跟软件的液态玻璃药丸语言一致。
+struct CapsuleSegmented<T: Hashable>: View {
+    let options: [T]
+    let title: (T) -> String
+    @Binding var selection: T
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        GeometryReader { geo in
+            let count = CGFloat(max(options.count, 1))
+            let seg = geo.size.width / count
+            let idx = CGFloat(options.firstIndex(where: { $0 == selection }) ?? 0)
+            ZStack(alignment: .leading) {
+                // 轨道
+                Capsule().fill(Color.primary.opacity(scheme == .dark ? 0.08 : 0.06))
+                // 滑块：同款胶囊弧度，上下左右都铺满整格
+                Capsule().fill(Color.accentColor)
+                    .frame(width: seg, height: geo.size.height)
+                    .offset(x: idx * seg, y: 0)
+                // 选项文字
+                HStack(spacing: 0) {
+                    ForEach(options, id: \.self) { opt in
+                        Button {
+                            selection = opt
+                        } label: {
+                            Text(title(opt))
+                                .font(.system(size: 11, weight: opt == selection ? .semibold : .medium))
+                                .foregroundStyle(opt == selection
+                                                 ? Color.white
+                                                 : Color.primary.opacity(0.75))
+                                .frame(width: seg, height: geo.size.height)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                    }
+                }
+            }
+        }
+        .frame(height: 26)
+    }
+}
+
+/// 统一胶囊按钮样式：把系统 .bordered 方角按钮换成全圆弧胶囊。
+/// 三种变体覆盖面板页用到的：描边（普通）、强调（新建页）、破坏性（删除）。
+struct CapsuleButtonStyle: ButtonStyle {
+    enum Variant {
+        case bordered, filled, destructive
+    }
+    var variant: Variant = .bordered
+
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorScheme) private var scheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .lineLimit(1)                              // 文字始终单行，不被挤成上下两行
+            .fixedSize(horizontal: true, vertical: false) // 按理想宽度布局，Label 图标+文字不被压缩
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                Capsule().fill(fill)
+            )
+            .overlay(
+                Capsule().strokeBorder(border, lineWidth: 0.8)
+            )
+            .foregroundStyle(foreground)
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .contentShape(Capsule())
+    }
+
+    private var fill: Color {
+        switch variant {
+        case .bordered:
+            return Color.primary.opacity(scheme == .dark ? 0.07 : 0.04)
+        case .filled:
+            return Color.accentColor
+        case .destructive:
+            return Color.red.opacity(scheme == .dark ? 0.18 : 0.10)
+        }
+    }
+
+    private var border: Color {
+        switch variant {
+        case .bordered:
+            return Color.primary.opacity(scheme == .dark ? 0.14 : 0.12)
+        case .filled:
+            return Color.accentColor.opacity(0.9)
+        case .destructive:
+            return Color.red.opacity(0.45)
+        }
+    }
+
+    private var foreground: Color {
+        switch variant {
+        case .filled:
+            return .white
+        case .destructive:
+            return .red
+        case .bordered:
+            return .primary
+        }
+    }
+}
+
+/// 胶囊弹出菜单：取代系统原生 Picker（自带小圆角 + 系统按钮外观），
+/// 外观跟 CapsuleButtonStyle 一致，高度 26、宽度由外部 frame 定，
+/// 与「尺寸 / 动效样式」那几行 CapsuleSegmented 对齐。点按弹出选项、勾选当前值。
+struct CapsuleMenuPicker<T: Hashable>: View {
+    let options: [T]
+    let optionTitle: (T) -> String
+    @Binding var selection: T
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        // 胶囊底画在 Menu 外层：.borderlessButton 会接管 label 的渲染，
+        // 吞掉加在 label 上的 background/overlay，还会把 label 里的 Image
+        // 提到文字前面并自己补一个箭头 —— 所以底垫外面、label 只放文字，
+        // 箭头交给系统画一个，避免两个箭头 + 没底。
+        ZStack {
+            Capsule().fill(fill)
+            Capsule().strokeBorder(border, lineWidth: 0.8)
+            Menu {
+                ForEach(options, id: \.self) { opt in
+                    Button {
+                        selection = opt
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(optionTitle(opt))
+                            if opt == selection {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Text(optionTitle(selection))
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+            }
+            .menuStyle(.borderlessButton)
+        }
+        .frame(height: 26)
+        .contentShape(Capsule())
+    }
+
+    private var fill: Color {
+        Color.primary.opacity(scheme == .dark ? 0.07 : 0.04)
+    }
+    private var border: Color {
+        Color.primary.opacity(scheme == .dark ? 0.14 : 0.12)
     }
 }
 
@@ -106,6 +280,13 @@ final class SettingsStore: ObservableObject {
             controller?.dialAppearance.themeColor = themeColor
         }
     }
+    /// 动效样式（呼吸/流光）：选中药丸和拖放提示条共用，读写同一个 DialAppearance。
+    @Published var motionStyle: MotionStyle = .flow {
+        didSet {
+            guard ready else { return }
+            controller?.dialAppearance.motionStyle = motionStyle
+        }
+    }
     /// 全局热键：改了立刻注销旧的、注册新的，并落盘。
     @Published var hotKey: HotKeyPreset = .optionSpace {
         didSet {
@@ -143,6 +324,7 @@ final class SettingsStore: ObservableObject {
         dialBackdrop = controller.dialAppearance.backdrop
         dialTickGlass = controller.dialAppearance.tickGlass
         themeColor = controller.dialAppearance.themeColor
+        motionStyle = controller.dialAppearance.motionStyle
         // 外观在 bind 时应用一次（无动画、无需等设置面板打开）。
         let raw = UserDefaults.standard.string(forKey: PrefKey.appearance) ?? ""
         appearance = AppearanceMode(rawValue: raw) ?? .system
@@ -333,9 +515,11 @@ struct SettingsView: View {
     }
 
     /// Qark 式面板：顶部居中玻璃胶囊 + 居中大标题 + 内容区。
-    /// 卡片底：深色比窗口底稍亮，像一块浮起来的板。
+    /// 卡片底：整窗换成液态玻璃后，卡片退化成玻璃上的一层浅衬——
+    /// 浅色用半透明白而不是纯白不透明，否则会把底下的玻璃完全盖死；
+    /// 深色比玻璃底稍亮一点，让卡片从玻璃上微微浮起来。
     private var cardFill: Color {
-        colorScheme == .dark ? Color.white.opacity(0.045) : Color.white
+        colorScheme == .dark ? Color.white.opacity(0.055) : Color.white.opacity(0.55)
     }
 
     /// 顶栏选中态。
@@ -357,15 +541,34 @@ struct SettingsView: View {
         // 胶囊由 topBar 自己留出标题栏间距，既不被切也不浪费上方面积。
         .ignoresSafeArea()
         .background {
-            Group {
-                if colorScheme == .dark {
-                    LinearGradient(colors: [Color(white: 0.075), Color(white: 0.035)],
-                                   startPoint: .top, endPoint: .bottom)
-                } else {
-                    Rectangle().fill(.ultraThickMaterial)
+            // 整窗一块液态玻璃（macOS 26+）：透出后面的壁纸、边缘带高光。
+            // 跟拨盘 ChipBackdrop 同款处理——materialActiveAppearance + appearsActive
+            // 缺一不可，否则玻璃会降级成一块厚白磨砂。tint 只用来保证文字对比度：
+            // 深色压一点黑、浅色提一点白，都是半透，壁纸隐约可见。
+            if #available(macOS 26.0, *) {
+                Rectangle()
+                    .fill(.clear)
+                    .glassEffect(.regular
+                                    .tint(colorScheme == .dark
+                                          ? Color.black.opacity(0.30)
+                                          : Color.white.opacity(0.18))
+                                    .interactive(false),
+                                 in: Rectangle())
+                    .materialActiveAppearance(.active)
+                    .environment(\.appearsActive, true)
+                    .ignoresSafeArea()
+            } else {
+                // 低版本系统没有原生液态玻璃，回退到原来的渐变/厚磨砂。
+                Group {
+                    if colorScheme == .dark {
+                        LinearGradient(colors: [Color(white: 0.075), Color(white: 0.035)],
+                                       startPoint: .top, endPoint: .bottom)
+                    } else {
+                        Rectangle().fill(.ultraThickMaterial)
+                    }
                 }
+                .ignoresSafeArea()
             }
-            .ignoresSafeArea()
         }
     }
 
@@ -458,6 +661,13 @@ struct SettingsView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// 卡片分组标题：让「外观 / 交互 / 声音 / 系统」四组一眼可辨。
+    private func groupTitle(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Color.accentColor.opacity(0.9))
+    }
+
     private var rowDivider: some View {
         Rectangle().fill(hairline).frame(height: 0.5)
     }
@@ -487,8 +697,14 @@ struct SettingsView: View {
     private var detail: some View {
         switch nav.section {
         case .general:
-            // 通用页内容比窗口高，套一层滚动，别让底部卡片被裁掉。
-            ScrollView(.vertical, showsIndicators: false) { generalPage }
+            // 通用页：默认窗口高度下内容一屏铺平、两列最后一张卡拉伸填满到底部；
+            // 用 GeometryReader 把最小高度钉到视口，用户手动缩小窗口时仍可滚动。
+            GeometryReader { geo in
+                ScrollView(.vertical, showsIndicators: false) {
+                    generalPage
+                        .frame(minHeight: geo.size.height)
+                }
+            }
         case .panels: panelsPage
         case .about: aboutPage
         }
@@ -501,15 +717,25 @@ struct SettingsView: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(spacing: 12) {
                 sectionCard {
-                    settingRow("外观") {
-                        Picker("外观", selection: $store.appearance) {
-                            ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                                Text(mode.title).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 210)
+                    groupTitle("外观")
+                    settingRow("外观模式") {
+                        CapsuleSegmented(options: AppearanceMode.allCases,
+                                         title: { $0.title },
+                                         selection: $store.appearance)
+                            .frame(width: 210)
+                    }
+                    rowDivider
+                    settingRow("尺寸") {
+                        CapsuleSegmented(options: ["small", "medium", "large"],
+                                         title: { size in
+                                            switch size {
+                                            case "small": return "小"
+                                            case "large": return "大"
+                                            default: return "中"
+                                            }
+                                         },
+                                         selection: $store.sizeName)
+                            .frame(width: 190)
                     }
                     rowDivider
                     settingRow("整盘磨砂背景") {
@@ -527,6 +753,26 @@ struct SettingsView: View {
                             .controlSize(.small)
                     }
                     captionText("给刻度那圈单独垫一块同款液态玻璃，深浅混搭的壁纸上刻度更清楚。默认关闭；开启后会跟整盘磨砂叠在一起。")
+                    rowDivider
+                    settingRow("页面主题色") {
+                        Toggle("页面主题色", isOn: $store.themeColor)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                    captionText("开启：图标选中环、当前页小点和滚动条显示当前页颜色。关闭：统一回到黑白墨色。")
+                    rowDivider
+                    settingRow("动效样式") {
+                        CapsuleSegmented(options: MotionStyle.allCases,
+                                         title: { $0.title },
+                                         selection: $store.motionStyle)
+                            .frame(width: 190)
+                    }
+                    captionText("流光：一道光沿边框跑圈；呼吸：整块明暗起伏。选中的药丸和拖文件时的提示条同步显示这个动效。")
+                }
+
+                sectionCard {
+                    groupTitle("系统")
                     settingRow("开机启动") {
                         Toggle("开机启动", isOn: $store.launchAtLogin)
                             .labelsHidden()
@@ -534,63 +780,18 @@ struct SettingsView: View {
                             .controlSize(.small)
                     }
                     captionText("登录 Mac 时自动运行 Sidle。状态与系统设置 > 通用 > 登录项同步。")
-                    rowDivider
-                    settingRow("呼出热键") {
-                        Picker("呼出热键", selection: $store.hotKey) {
-                            ForEach(HotKeyPreset.allCases) { preset in
-                                Text(preset.title).tag(preset)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 190)
-                    }
-                    captionText("按下即呼出拨盘，再按一次收起。不需要辅助功能授权；⌃ 空格可能和系统输入法切换冲突，冲突时换其他组合。")
                 }
-                .frame(maxHeight: .infinity, alignment: .top)
-
-                sectionCard {
-                    settingRow("滚动音效") {
-                        Toggle("滚动音效", isOn: $store.soundEnabled)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                    }
-                    rowDivider
-                    HStack(spacing: 10) {
-                        settingLabel("音量")
-                            .foregroundStyle(store.soundEnabled ? Color.primary : Color.secondary)
-                        Slider(value: $store.soundVolume, in: 0...1, step: 0.05)
-                            .disabled(!store.soundEnabled)
-                        Text("\(Int(store.soundVolume * 100))%")
-                            .font(.system(size: 10.5))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .frame(width: 34, alignment: .trailing)
-                    }
-                    captionText("竖向滚动经过每一颗 app 时播放提示音。")
-                }
-                .frame(maxHeight: .infinity, alignment: .top)
+                // 最后一张卡吃掉左列的剩余高度，SectionCard 内部的 Spacer 把内容顶在上方、背景铺到底。
+                .frame(maxHeight: .infinity)
             }
+            .frame(maxHeight: .infinity, alignment: .top)
 
             VStack(spacing: 12) {
                 sectionCard {
+                    groupTitle("交互")
                     AnchorPicker(selection: $store.anchor)
                         .frame(height: 118)
                     captionText("鼠标甩到屏幕边缘，停一下就展开。")
-                }
-                .frame(maxHeight: .infinity, alignment: .top)
-
-                sectionCard {
-                    settingRow("尺寸") {
-                        Picker("尺寸", selection: $store.sizeName) {
-                            Text("小").tag("small")
-                            Text("中").tag("medium")
-                            Text("大").tag("large")
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 190)
-                    }
                     rowDivider
                     VStack(spacing: 4) {
                         HStack {
@@ -620,66 +821,48 @@ struct SettingsView: View {
                     }
                     captionText("开启：像 Dock 一样一直挂在屏幕上，不自动收起、点面板外也不关；可用热键 / 菜单栏临时收起。关闭：贴边停留自动展开、指针离开自动收起。")
                     rowDivider
-                    settingRow("页面主题色") {
-                        Toggle("页面主题色", isOn: $store.themeColor)
+                    settingRow("呼出热键") {
+                        CapsuleMenuPicker(options: HotKeyPreset.allCases,
+                                          optionTitle: { $0.title },
+                                          selection: $store.hotKey)
+                            .frame(width: 190)
+                    }
+                    captionText("按下即呼出拨盘，再按一次收起。不需要辅助功能授权；⌃ 空格可能和系统输入法切换冲突，冲突时换其他组合。")
+                }
+
+                sectionCard {
+                    groupTitle("声音")
+                    settingRow("滚动音效") {
+                        Toggle("滚动音效", isOn: $store.soundEnabled)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     }
-                    captionText("开启：图标选中环、当前页小点和滚动条显示当前页颜色。关闭：统一回到黑白墨色。")
+                    rowDivider
+                    HStack(spacing: 10) {
+                        settingLabel("音量")
+                            .foregroundStyle(store.soundEnabled ? Color.primary : Color.secondary)
+                        Slider(value: $store.soundVolume, in: 0...1, step: 0.05)
+                            .disabled(!store.soundEnabled)
+                        Text("\(Int(store.soundVolume * 100))%")
+                            .font(.system(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: 34, alignment: .trailing)
+                    }
+                    captionText("竖向滚动经过每一颗 app 时播放提示音。")
                 }
-                .frame(maxHeight: .infinity, alignment: .top)
+                // 最后一张卡吃掉右列的剩余高度，背景铺到底。
+                .frame(maxHeight: .infinity)
             }
+            .frame(maxHeight: .infinity, alignment: .top)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-
-            previewStrip
-                .frame(height: 72)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.horizontal, 14)
         .padding(.top, 2)
         .padding(.bottom, 14)
-    }
-
-    /// 对应 Qark 底部那张大预览卡：告诉用户去哪儿看效果，并给一个直接预览的入口。
-    private var previewStrip: some View {
-        sectionCard {
-            HStack(spacing: 14) {
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
-                        .frame(width: 64, height: 44)
-                    Capsule()
-                        .fill(Color.accentColor.opacity(0.85))
-                        .frame(width: 2.5, height: 26)
-                        .padding(.leading, 10)
-                    HStack(spacing: 3) {
-                        Circle().fill(Color.primary.opacity(0.35)).frame(width: 3, height: 3)
-                        Circle().fill(Color.primary.opacity(0.75)).frame(width: 3.5, height: 3.5)
-                        Circle().fill(Color.primary.opacity(0.35)).frame(width: 3, height: 3)
-                    }
-                    .padding(.leading, 20)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("看它在屏幕边缘展开")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("把指针甩到屏幕左边，停一下就能看到拨盘。")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 8)
-
-                Button { onPreview() } label: {
-                    Text("预览拨盘")
-                        .font(.system(size: 10.5, weight: .semibold))
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-            }
-        }
     }
 
     // MARK: 面板
@@ -832,8 +1015,7 @@ struct SettingsView: View {
                     Label("最近页", systemImage: "clock.arrow.circlepath")
                         .font(.system(size: 10.5))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(CapsuleButtonStyle())
                 .disabled(panels.panels.count >= PanelStore.maxPages)
             }
             if !panels.panels.contains(where: { $0.isFrequent }) {
@@ -846,16 +1028,14 @@ struct SettingsView: View {
                     Label("常用页", systemImage: "chart.bar.fill")
                         .font(.system(size: 10.5))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(CapsuleButtonStyle())
                 .disabled(panels.panels.count >= PanelStore.maxPages)
             }
             Button { addFolderPage() } label: {
                 Label("文件夹", systemImage: "folder.badge.plus")
                     .font(.system(size: 10.5))
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(CapsuleButtonStyle())
             .disabled(panels.panels.count >= PanelStore.maxPages)
             Button {
                 if let id = panels.addPanel() {
@@ -866,8 +1046,7 @@ struct SettingsView: View {
                 Label("新建页", systemImage: "plus")
                     .font(.system(size: 10.5))
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .buttonStyle(CapsuleButtonStyle(variant: .filled))
             .disabled(panels.panels.count >= PanelStore.maxPages)
 
             if let panel = currentPanel {
@@ -880,16 +1059,14 @@ struct SettingsView: View {
                         panels.clear(panel.id)
                         onPagesChanged()
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(CapsuleButtonStyle())
                 }
                 Button("删除", role: .destructive) {
                     panels.removePanel(id: panel.id)
                     editor.select(panels.panels.first?.id ?? "")
                     onPagesChanged()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(CapsuleButtonStyle(variant: .destructive))
                 // 保护页：始终保底一页，最后一页删不掉。
                 .disabled(panels.panels.count <= 1)
             }
@@ -966,8 +1143,7 @@ struct SettingsView: View {
                     Label("添加文件夹", systemImage: "plus")
                         .font(.system(size: 11))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(CapsuleButtonStyle())
 
                 captionText("这一页是一个收纳盘：顶层列出你添加的文件夹，点一个进入浏览它的文件和子文件夹。把文件拖到拨盘上会自动弹出这页，松在某个文件夹上就把文件存进去（按住 Option 为移动）。文件夹内容每次展开都会重新读取。")
                 Spacer(minLength: 0)
@@ -1084,8 +1260,7 @@ struct SettingsView: View {
                         Label("添加文件", systemImage: "plus")
                             .font(.system(size: 11))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(CapsuleButtonStyle())
                 }
 
                 captionText("这一页是混合收纳盘：文件夹在上、文件在下。只需一个「添加文件」入口——文件或文件夹都能加入，也会真移动到专属目录（~/Sidle 收藏/），药丸指向新位置；文件夹往上排，文件往下排。拖进来会自动分辨类型。点药丸用默认程序打开，右键可移出收藏。")
@@ -1684,14 +1859,15 @@ struct AnchorPicker: View {
     private func marker(_ anchor: Anchor, in size: CGSize) -> some View {
         let active = selection == anchor
         return Button { selection = anchor } label: {
-            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+            // 胶囊竖条：两端全圆弧，跟统一按钮语言一致。
+            Capsule()
                 .fill(active
                       ? AnyShapeStyle(LinearGradient(colors: [Color.accentColor,
                                                               Color.accentColor.opacity(0.72)],
                                                      startPoint: .top, endPoint: .bottom))
                       : AnyShapeStyle(Color.primary.opacity(0.16)))
                 .frame(width: active ? 9 : 5, height: active ? 52 : 24)
-                .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                .overlay(Capsule()
                     .strokeBorder(Color.white.opacity(active ? 0.4 : 0), lineWidth: 0.8))
                 .shadow(color: active ? Color.accentColor.opacity(0.5) : .clear, radius: 5)
                 .frame(width: 28, height: 64)
@@ -1802,7 +1978,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         case "dark": window.appearance = NSAppearance(named: .darkAqua)
         default: window.appearance = nil
         }
-        window.setContentSize(NSSize(width: 900, height: 560))
+        // 默认高度按通用页两列卡片的实际内容高度给足（约 670），打开即铺平、无需滚动；
+        // 最小尺寸仍保留 480，用户手动缩小窗口时才回退到滚动。
+        window.setContentSize(NSSize(width: 900, height: 690))
         window.contentMinSize = NSSize(width: 780, height: 480)
         window.center()
         self.window = window

@@ -464,8 +464,11 @@ final class RingController {
     private var fileDropMode = false
     private var fileDropSavedItems: [RingItem] = []
     private var fileDropSavedCursor: CGFloat = 0
-    /// 拨盘内搜索态：从最近使用页第一颗「搜索」药丸进入，盘上摆全app过滤结果。
+    /// 拨盘内搜索态：从最近页搜 app、从文件页搜全部收藏文件，盘上摆过滤结果。
     private var searchActive = false
+    /// 搜索范围：.apps=全部 app（最近页入口）；.files=所有文件页收藏的文件（文件页入口）。
+    private enum SearchScope { case apps, files }
+    private var searchScope: SearchScope = .apps
     private var searchSavedItems: [RingItem] = []
     private var searchSavedCursor: CGFloat = 0
     private var searchText = ""
@@ -926,21 +929,40 @@ final class RingController {
 
     // MARK: 拨盘内全局搜索
 
-    /// 从「最近使用」页的搜索药丸进入：盘面临时换成全app过滤结果，
-    /// 面板夺键盘焦点，打字实时筛，回车启动、Esc 退出。
-    private func enterSearchMode() {
+    /// 从搜索药丸进入：最近页=搜全部 app，文件页=搜所有收藏文件。
+    /// 盘面临时换成过滤结果，面板夺键盘焦点，打字实时筛，回车启动/打开、Esc 退出。
+    private func enterSearchMode(scope: SearchScope? = nil) {
         guard panel != nil, !searchActive else { return }
+        // 没显式传就按当前页判断：文件页 / 收纳盘顶层搜文件，其余（最近页）搜 app。
+        searchScope = scope ?? (panels.panels.indices.contains(pageIndex)
+                                && (panels.panels[pageIndex].isFilePage
+                                    || panels.panels[pageIndex].isFolder) ? .files : .apps)
         searchSavedItems = pageItems
         searchSavedCursor = wheel.cur
         searchActive = true
         searchText = ""
         page.searchActive = true
         page.searchText = ""
+        page.searchHint = searchScope == .files ? "搜索文件…" : "搜索 App…"
         cancelHide()
         becomeSearchKey()
         installSearchInput()
         applySearchFilter()
         installSearchKeyboard()
+    }
+
+    /// 所有文件收藏页里收录的文件，跨页汇总、按路径去重、按名字排。
+    /// 只取 filePaths（文件收藏页），不递归文件夹页里的目录内容。
+    private func allFavoritedFiles() -> [RingItem] {
+        var seen = Set<String>()
+        var items: [RingItem] = []
+        for panel in panels.panels where panel.isFilePage {
+            for item in catalog.favoriteFileItems(paths: panel.filePaths ?? []) where seen.insert(item.id).inserted {
+                items.append(item)
+            }
+        }
+        items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return items
     }
 
     /// 把隐藏输入框挂到面板上当 first responder，中文输入法才能工作。
@@ -984,18 +1006,19 @@ final class RingController {
         if rescheduleHide { scheduleHide() }
     }
 
-    /// 按 searchText 过滤「所有面板里的 app」：自定义页 appIDs + 自动页(全部/最近/常用)
-    /// + 文件页里的 app 都算，按 bundle id 去重。结果摆上盘面。
+    /// 按 searchText 过滤：.apps=全部 app；.files=所有文件收藏页里的文件。
+    /// 结果摆上盘面，点击按各自 kind 启动 / 打开。
     private func applySearchFilter() {
         guard searchActive else { return }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = searchScope == .files ? allFavoritedFiles() : catalog.all
         var result: [RingItem]
         if query.isEmpty {
-            // 空词：显示所有 app（按名字排），让用户有得选。
-            result = catalog.all
+            // 空词：显示全部候选（按名字排），让用户有得选。
+            result = source
         } else {
-            result = catalog.all.filter { item in
-                // 拨盘上看到的是显示名（可能被改名），真名也要能搜到——
+            result = source.filter { item in
+                // app 拨盘上看到的是显示名（可能被改名），真名也要能搜到——
                 // 否则把 Safari 改成「浏览器」后，搜新名字反而没结果。
                 catalog.displayName(for: item).localizedCaseInsensitiveContains(query)
                     || item.name.localizedCaseInsensitiveContains(query)
@@ -1073,11 +1096,14 @@ final class RingController {
 
         // Esc：退出搜索，恢复原盘面。
         if event.keyCode == 53 { exitSearchMode(); return true }
-        // 回车 / 小键盘回车：启动当前选中的结果。
+        // 回车 / 小键盘回车：启动当前选中的结果（app 启动 / 文件用默认程序打开）。
         if event.keyCode == 36 || event.keyCode == 76 {
             let idx = Int(wheel.cur.rounded())
-            if pageItems.indices.contains(idx), pageItems[idx].kind == .app {
-                launch(pageItems[idx])
+            if pageItems.indices.contains(idx) {
+                let kind = pageItems[idx].kind
+                if kind == .app || (searchScope == .files && kind == .file) {
+                    launch(pageItems[idx])
+                }
             }
             return true
         }
@@ -1142,7 +1168,8 @@ final class RingController {
                                                         pageIndex: pageIndex,
                                                         vertical: vertical,
                                                         themeColor: dialAppearance.themeColor,
-                                                        breatheGuideDot: true)
+                                                        guideMotion: true,
+                                                        motionStyle: dialAppearance.motionStyle)
             .frame(width: size.width, height: size.height))
         guide.contentView = host
         guide.orderFrontRegardless()
@@ -2728,15 +2755,18 @@ final class RingController {
         // 混合页和文件夹页一样能「点文件夹钻进去」——之前只有文件夹页认 folderBrowseRoot，
         // 混合页点文件夹看似没反应（列表还是顶层），小夭说的「打不开」就是这个。
         if panel.isFilePage || panel.isFolder {
+            // 文件页第一颗统一放「搜索文件」：跨所有文件收藏页汇总搜索，回车用默认程序打开。
+            // 虚拟项，不拖走、不改名、不当作文件启动。
             guard let root = folderBrowseRoot else {
                 if panel.isFilePage {
                     // 混合页顶层：文件夹在上、两颗入口在中、文件在下。
-                    return catalog.folderTopItems(paths: panel.effectivePaths,
-                                                  browsing: false,
-                                                  filePaths: panel.filePaths ?? [])
+                    return [RingItem.searchEntry] + catalog.folderTopItems(
+                        paths: panel.effectivePaths, browsing: false,
+                        filePaths: panel.filePaths ?? [])
                 }
                 // 收纳盘顶层：列各根文件夹 + 两颗入口。
-                return catalog.folderTopItems(paths: panel.effectivePaths, browsing: false)
+                return [RingItem.searchEntry] + catalog.folderTopItems(
+                    paths: panel.effectivePaths, browsing: false)
             }
             // 已进入某根文件夹：列它的直接子项。
             var items = catalog.folderItems(root: root, subPath: subPath)
@@ -2747,6 +2777,7 @@ final class RingController {
                                       url: URL(fileURLWithPath: root), hue: 0.6,
                                       icon: nil, kind: .goUp), at: 0)
             }
+            // 子目录不放搜索：只有文件页顶层有入口，钻进文件夹后靠「返回」回到顶层再搜。
             return items
         }
         return catalog.items(for: panel,
@@ -3159,6 +3190,7 @@ private struct RingRoot: View {
                  dropHovering: page.dropHovering,
                  searchActive: page.searchActive,
                  searchText: page.searchText,
+                 searchHint: page.searchHint,
                  onOpenSettings: onOpenSettings,
                  onAddFiles: onAddFiles)
     }

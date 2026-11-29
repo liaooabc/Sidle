@@ -237,6 +237,10 @@ final class DialAppearance: ObservableObject {
     @Published var themeColor: Bool {
         didSet { UserDefaults.standard.set(themeColor, forKey: PrefKey.themeColor) }
     }
+    /// 动效样式：选中药丸 / 拖放提示条共用。缺省=流光（没存过时按这个来）。
+    @Published var motionStyle: MotionStyle {
+        didSet { UserDefaults.standard.set(motionStyle.rawValue, forKey: PrefKey.motionStyle) }
+    }
     init() {
         let defaults = UserDefaults.standard
         // 没存过 = 默认开；只有显式关掉才写 false。
@@ -248,6 +252,9 @@ final class DialAppearance: ObservableObject {
         // 主题色：没存过 = 默认开。
         themeColor = defaults.object(forKey: PrefKey.themeColor) != nil
             ? defaults.bool(forKey: PrefKey.themeColor) : true
+        // 动效样式：没存过 = 流光。
+        motionStyle = MotionStyle(rawValue: defaults.string(forKey: PrefKey.motionStyle) ?? "")
+            ?? .flow
     }
 
     /// 从 UserDefaults 重新载入（导入配置后调用）。直接赋值会触发 didSet 回写，
@@ -260,6 +267,9 @@ final class DialAppearance: ObservableObject {
             ? defaults.bool(forKey: PrefKey.dialTickGlass) : false
         themeColor = defaults.object(forKey: PrefKey.themeColor) != nil
             ? defaults.bool(forKey: PrefKey.themeColor) : true
+        // 动效样式：没存过 = 流光。
+        motionStyle = MotionStyle(rawValue: defaults.string(forKey: PrefKey.motionStyle) ?? "")
+            ?? .flow
     }
 }
 
@@ -319,11 +329,12 @@ private struct DialBackdrop: View, Equatable {
             .allowsHitTesting(false)
     }
 
-    /// 整盘背景：跟 hitBand 同一条扇环，画成液态玻璃（macOS 26+），两端按弧角渐隐。
-    /// 老系统退回 ultraThinMaterial。钉住活跃态，避免被系统降级成厚白磨砂。
+    /// 整盘背景：扇环比 hitBand 窄（小夭 11-29 反馈左右太宽），画成液态玻璃（macOS 26+），
+    /// 两端按弧角渐隐。内边界贴刻度外侧、外边界贴最长药丸尾端；hitBand 仍保持原宽度，
+    /// 不可见，滚轮命中区域不受影响。老系统退回 ultraThinMaterial。钉住活跃态。
     private var panelBackdrop: some View {
-        let rIn = metrics.tickRadius - 60
-        let rOut = metrics.arcRadius + metrics.chipWidth + metrics.cardPadding
+        let rIn = metrics.tickRadius - 28
+        let rOut = metrics.arcRadius + metrics.chipWidth + 2
         let span = metrics.tickSpan + 0.03
         let band = ArcBandShape(center: center, angle: angle, rIn: rIn, rOut: rOut, span: span)
         let fade = LinearGradient(
@@ -458,6 +469,7 @@ struct RingView: View {
     /// 拨盘内搜索态：显示搜索框（文字 + 光标），盘上是过滤结果。
     let searchActive: Bool
     let searchText: String
+    let searchHint: String
     /// 空状态下点「去设置添加」用——打开设置面板。
     let onOpenSettings: () -> Void
     /// 混合页提示卡片点击：打开文件/文件夹选择器。
@@ -598,7 +610,7 @@ struct RingView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(ink.opacity(0.75))
             if searchText.isEmpty {
-                Text("搜索 App…")
+                Text(searchHint)
                     .font(.system(size: 14.5))
                     .foregroundStyle(ink.opacity(0.45))
             } else {
@@ -1060,9 +1072,15 @@ struct RingView: View {
             .environment(\.layoutDirection, layout.edge == .right ? .rightToLeft : .leftToRight)
             .scaleEffect(isSelected ? 1.02 : 0.98)
             .opacity(vis)
-            // 选中的药丸做亮度呼吸（不改大小、不上色）：整颗明暗缓慢起伏，像在轻轻喘气。
-            // 用 TimelineView 逐帧算正弦波——本机裸 swiftc 下声明式动画不插值，逐帧最稳。
-            .modifier(ChipBreathModifier(active: isSelected, radius: metrics.chipRadius))
+            // 选中的药丸做动效（不改大小）：跟全局开关走呼吸或流光。
+            // 浅色模式主题色开=当前页饱和深色彩光、关=墨色光；深色开=亮色光、关=白光。
+            .modifier(ChipMotionModifier(active: isSelected,
+                                         radius: metrics.chipRadius,
+                                         style: dialAppearance.motionStyle,
+                                         light: dialAppearance.themeColor
+                                            ? PagePalette.color(for: pageIndex, scheme: scheme)
+                                            : Color.white,
+                                         themeOn: dialAppearance.themeColor))
         }
         .rotationEffect(chipRotation)
         .position(pos)
@@ -1081,10 +1099,9 @@ struct RingView: View {
         // 反而比刻度还抢眼；收进中段才像「一段指示」。
         let travel: CGFloat = 0.60
         let tSpan = span * travel
-        // 贴在刻度带内侧（往药丸那边挪一点），半径比刻度大一档。
-        // 偏移 16：跟药丸一起整体贴近刻度（gap 也从 64 收到 48），保持滚动条
-        // 仍在刻度与药丸之间、又不至于挤到刻度线上。
-        let rBar = metrics.tickRadius + metrics.tickLength / 2 + 16
+        // 居中放在刻度外沿与 app 药丸内侧的正中：三档尺寸都自动居中，不写死偏移。
+        // 刻度外沿 = tickRadius + tickLength/2，药丸内侧 = arcRadius。
+        let rBar = (metrics.tickRadius + metrics.tickLength / 2 + metrics.arcRadius) / 2
         let progress = min(max(cur / CGFloat(max(total - 1, 1)), 0), 1)
         // 长度 / 粗细只比刻度多一点点：完全等长等粗时，位置条会混进刻度带里
         // 认不出来。长度 ×1.25、线宽 +0.4 都是轻微区分，不回到早先 34pt/4 那么抢眼。
@@ -1141,11 +1158,13 @@ struct PageDotsView: View {
     var themeColor: Bool = true
     /// 面板里点圆点可以切页；落点指示窗口忽略鼠标，传 nil 即可。
     var onPick: ((Int) -> Void)? = nil
-    /// 拖文件时屏幕边那个提前提示条专用：让**整块玻璃背板**做亮度呼吸，
+    /// 拖文件时屏幕边那个提前提示条专用：让**整块玻璃背板**做动效，
     /// 便于用户在别的窗口拖动时一眼发现「落点在边缘这条线上」。
-    /// 注意不是让某一颗小点动——里面的圆点保持静态，用 ChipBreathModifier 盖住整块。
-    /// 拨盘里不传、保持静态（拨盘的呼吸由选中药丸自己负责）。
-    var breatheGuideDot = false
+    /// 注意不是让某一颗小点动——里面的圆点保持静态，动效盖住整块。
+    /// 拨盘里不传、保持静态（拨盘的动效由选中药丸自己负责）。
+    var guideMotion = false
+    /// 动效样式：跟选中药丸共用同一个全局开关。
+    var motionStyle: MotionStyle = .flow
 
     @Environment(\.colorScheme) private var scheme
     private var ink: Color { scheme == .dark ? .white : .black }
@@ -1184,10 +1203,15 @@ struct PageDotsView: View {
                     .strokeBorder(ink.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.6)
             }
             .shadow(color: .black.opacity(scheme == .dark ? 0.14 : 0.08), radius: 5, y: 2)
-            // 拖动提前提示条：让**整块背板**明暗呼吸（不是某一颗点）。
-            // ChipBreathModifier 的 overlay 铺满整条，圆角 9 跟背板一致，
-            // 所以用户从别的窗口拖东西过来时，看到的是整条一起缓慢起伏。
-            .modifier(ChipBreathModifier(active: breatheGuideDot, radius: 9))
+            // 拖动提前提示条：整块跟着全局开关走呼吸或流光（不是某一颗点）。
+            // 流光配色跟药丸那套一致：浅色开=彩光/关=墨光，深色开=亮光/关=白光。
+            .modifier(ChipMotionModifier(active: guideMotion,
+                                         radius: 9,
+                                         style: motionStyle,
+                                         light: themeColor
+                                            ? PagePalette.color(for: pageIndex, scheme: scheme)
+                                            : Color.white,
+                                         themeOn: themeColor))
             .animation(.easeOut(duration: 0.16), value: pageCount)
         }
     }
@@ -1200,8 +1224,8 @@ struct PageDotsView: View {
         // 纵向 11 让三颗排开后有 5.5pt 的视觉间隙。
         // 只有当前页那颗用主题色（跟图标预选框、滚动条同色），其余页回到墨点不上色。
         // 当前页实心稍大，位置一眼可见。小点保持静态——不做缩放呼吸。
-        // 拖动提前提示条里的呼吸交给整块背板（breatheGuideDot + ChipBreathModifier），
-        // 跟这里的圆点无关；拨盘里的呼吸由选中药丸自己负责。
+        // 拖动提前提示条里的动效交给整块背板（guideMotion + ChipMotionModifier），
+        // 跟这里的圆点无关；拨盘里的动效由选中药丸自己负责。
         let fill: Color = active
             ? (themeColor ? PagePalette.color(for: index, scheme: scheme) : ink.opacity(0.9))
             : ink.opacity(0.42)
@@ -1291,6 +1315,86 @@ private struct ChipBreathModifier: ViewModifier {
             }
         } else {
             content
+        }
+    }
+}
+
+/// 流光：一道亮光沿圆角矩形边框跑圈。用一条窄的锥形渐变（angular gradient）
+/// 铺在描边上，随时间旋转；只有渐变亮的那一段可见，看起来就是光点绕框走。
+/// 用 TimelineView 逐帧推角度——本机裸 swiftc 下声明式动画不插值，逐帧最稳。
+/// 亮源色走当前页主题色（主题色关掉时传中性白），拿不到环境色由调用方传进来。
+private struct ChipFlowModifier: ViewModifier {
+    let active: Bool
+    let radius: CGFloat
+    let light: Color
+    /// 主题色开关：浅色模式下开着时用 light（PagePalette 浅色版是饱和深色，白底上够明显）；
+    /// 关掉时 light 是白色，白上加白看不见，回退到墨色暗光。
+    let themeOn: Bool
+
+    @Environment(\.colorScheme) private var scheme
+
+    private var beam: Color {
+        if scheme == .light && !themeOn { return Color(white: 0.14) }
+        return light
+    }
+
+    /// 浅色底白玻璃上光对比弱，亮段放宽、描边加粗、加一丢丢辉光才明显；深色沿用原来的窄亮段。
+    private var stops: [Gradient.Stop] {
+        if scheme == .light {
+            return [
+                .init(color: beam.opacity(0), location: 0),
+                .init(color: beam.opacity(0), location: 0.80),
+                .init(color: beam.opacity(0.5), location: 0.89),
+                .init(color: beam, location: 0.955),
+                .init(color: beam.opacity(0), location: 1),
+            ]
+        }
+        return [
+            .init(color: beam.opacity(0), location: 0),
+            .init(color: beam.opacity(0), location: 0.86),
+            .init(color: beam.opacity(0.55), location: 0.93),
+            .init(color: beam, location: 0.975),
+            .init(color: beam.opacity(0), location: 1),
+        ]
+    }
+
+    func body(content: Content) -> some View {
+        if active {
+            TimelineView(.animation) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                let angle = Angle(degrees: (t * 90).truncatingRemainder(dividingBy: 360))
+                return content.overlay {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(
+                            AngularGradient(stops: stops, center: .center, angle: angle),
+                            lineWidth: scheme == .light ? 2.8 : 2.4
+                        )
+                        .shadow(color: beam.opacity(scheme == .light ? 0.35 : 0.5),
+                                radius: scheme == .light ? 4 : 6)
+                        .allowsHitTesting(false)
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// 动效统一入口：两处（选中药丸 / 拖放提示条）都挂这个，
+/// 按全局 motionStyle 调度到呼吸或流光，避免出现一处呼吸一处流光的混搭。
+private struct ChipMotionModifier: ViewModifier {
+    let active: Bool
+    let radius: CGFloat
+    let style: MotionStyle
+    let light: Color
+    let themeOn: Bool
+
+    func body(content: Content) -> some View {
+        if style == .flow {
+            content.modifier(ChipFlowModifier(active: active, radius: radius,
+                                              light: light, themeOn: themeOn))
+        } else {
+            content.modifier(ChipBreathModifier(active: active, radius: radius))
         }
     }
 }

@@ -800,12 +800,9 @@ final class AppCatalog: ObservableObject {
                frequentIDs: [String] = []) -> [RingItem] {
         if panel.isRecent {
             // 第一颗固定为「搜索」入口：点它进拨盘内全局搜索（所有面板的 app）。
-            let search = RingItem(id: "__search_entry__", name: "搜索 App",
-                                  url: URL(fileURLWithPath: "/"), hue: 0.58,
-                                  icon: nil, kind: .search)
             // 先按目录过滤掉系统工具 / 已卸载 app，再截到一页长度。
             let recents = Array(recentIDs.compactMap { byID[$0] }.prefix(RecentStore.pageLimit))
-            return [search] + recents
+            return [RingItem.searchEntry] + recents
         }
         if panel.isFrequent {
             return Array(frequentIDs.compactMap { byID[$0] }.prefix(RecentStore.pageLimit))
@@ -848,6 +845,8 @@ final class PageState: ObservableObject {
     /// 拨盘内搜索态：显示搜索框（文字 + 光标），盘上是过滤结果。
     @Published var searchActive = false
     @Published var searchText = ""
+    /// 搜索框占位提示：文件页搜文件显示「搜索文件…」，其余「搜索 App…」。
+    @Published var searchHint = "搜索 App…"
 }
 
 // MARK: - 设置面板的临时状态

@@ -325,6 +325,12 @@ struct RingItem: Identifiable, Equatable {
     /// 图标是 NSImage，不能直接参与比较；列表本身只按 id 认身份。
     static func == (lhs: RingItem, rhs: RingItem) -> Bool { lhs.id == rhs.id }
 
+    /// 全局搜索入口药丸：最近使用页与文件页第一颗共用，id 固定，
+    /// 点击由 RingController 按 kind == .search 分发到 enterSearchMode。
+    static let searchEntry = RingItem(id: "__search_entry__", name: "搜索 App",
+                                      url: URL(fileURLWithPath: "/"), hue: 0.58,
+                                      icon: nil, kind: .search)
+
     var glyph: String { String(name.prefix(1)).uppercased() }
 
     /// app 兜底圆底用 Apple 强调色，文件夹/文件图标走同一套（见 AccentPalette）。
