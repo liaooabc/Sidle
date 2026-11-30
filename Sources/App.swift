@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let controller = RingController()
     private let store = SettingsStore()
     private lazy var settingsWindow = SettingsWindowController(store: store, controller: controller)
+    private lazy var onboardingWindow = OnboardingWindowController()
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
 
@@ -71,6 +72,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if args.contains("--settings") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                 self?.openSettings()
+            }
+        }
+        // 首次启动引导：没看过就弹一次；看完写标记，以后不再打扰。
+        // 演示/调试参数下不弹，免得挡截图。
+        if env["ORBIT_DEMO"] == nil && !args.contains("--demo")
+            && !UserDefaults.standard.bool(forKey: OnboardingKey.done) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                self?.onboardingWindow.onFinish = { [weak self] in
+                    // 引导看完立刻弹一下拨盘，让人马上知道东西在哪。
+                    self?.controller.flashPreview()
+                }
+                self?.onboardingWindow.show(firstRun: true)
             }
         }
     }
@@ -144,6 +157,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let vol = defaults.float(forKey: PrefKey.soundVolume)
         controller.soundVolume = vol > 0 ? vol : 0.5
+        // 滚动音色：没存过 / 无效值都回默认 Pop。
+        controller.soundName = ScrollSound.named(defaults.string(forKey: PrefKey.soundName) ?? "").rawValue
         // 常驻显示：没存过默认关，走贴边自动弹收；显式开过才一直挂着。
         if defaults.object(forKey: PrefKey.persistent) != nil {
             controller.persistent = defaults.bool(forKey: PrefKey.persistent)
@@ -173,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(menuItem("关于 Sidle", action: #selector(showAbout)))
+        menu.addItem(menuItem("使用指南", action: #selector(openGuide)))
         menu.addItem(menuItem("设置 Sidle", action: #selector(openSettings), key: ","))
         menu.addItem(menuItem("重新扫描", action: #selector(rescan)))
         menu.addItem(menuItem("检测更新", action: #selector(checkForUpdates)))
@@ -322,6 +338,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() {
         settingsWindow.show()
+    }
+
+    /// 菜单栏「使用指南」：复用引导窗，但不写首次标记、看完也不弹预览。
+    @objc private func openGuide() {
+        onboardingWindow.onFinish = nil
+        onboardingWindow.show(firstRun: false)
     }
 
     /// 空页提示按钮用：打开设置并定位到「面板」页，方便直接勾选 app。

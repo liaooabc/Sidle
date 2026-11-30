@@ -844,9 +844,8 @@ final class PageState: ObservableObject {
     @Published var dropHovering = false
     /// 拨盘内搜索态：显示搜索框（文字 + 光标），盘上是过滤结果。
     @Published var searchActive = false
-    @Published var searchText = ""
-    /// 搜索框占位提示：文件页搜文件显示「搜索文件…」，其余「搜索 App…」。
-    @Published var searchHint = "搜索 App…"
+    /// 搜索框占位提示：一次搜全部 app + 收藏文件。
+    @Published var searchHint = "搜索…"
 }
 
 // MARK: - 设置面板的临时状态

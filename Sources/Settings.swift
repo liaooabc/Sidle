@@ -18,6 +18,8 @@ enum PrefKey {
     static let appearance = "orbit.appearance"
     static let soundEnabled = "orbit.soundEnabled"
     static let soundVolume = "orbit.soundVolume"
+    /// 滚动音效音色：存系统音效名（如 Tink），缺省 Tink。
+    static let soundName = "orbit.soundName"
     /// 拨盘玻璃背景开关。缺省=开；只有显式关掉才写 false。
     static let dialBackdrop = "orbit.dialBackdrop"
     /// 刻度弧底下的玻璃底开关。缺省=关（新功能，默认不垫）。
@@ -30,6 +32,52 @@ enum PrefKey {
     static let persistent = "orbit.persistent"
     /// 全局动效样式：选中药丸与拖放提示条共用。缺省=流光。
     static let motionStyle = "orbit.motionStyle"
+}
+
+/// 滚动音效音色：直接用系统自带音效，rawValue 是 /System/Library/Sounds 下的文件名（不含扩展名）。
+enum ScrollSound: String, CaseIterable {
+    case pop = "Pop"
+    case tink = "Tink"
+    case ping = "Ping"
+    case glass = "Glass"
+    case blow = "Blow"
+    case bottle = "Bottle"
+    case frog = "Frog"
+    case funk = "Funk"
+    case hero = "Hero"
+    case morse = "Morse"
+    case purr = "Purr"
+    case sosumi = "Sosumi"
+    case submarine = "Submarine"
+    case basso = "Basso"
+
+    var title: String {
+        switch self {
+        case .pop: return "气泡"
+        case .tink: return "叮咚（默认）"
+        case .ping: return "乒乓"
+        case .glass: return "玻璃"
+        case .blow: return "吹气"
+        case .bottle: return "瓶声"
+        case .frog: return "青蛙"
+        case .funk: return "放克"
+        case .hero: return "号角"
+        case .morse: return "摩斯"
+        case .purr: return "呼噜"
+        case .sosumi: return "经典提示"
+        case .submarine: return "声呐"
+        case .basso: return "低音"
+        }
+    }
+
+    /// 每次取新实例：NSSound 复用同一实例时连续播放会互相打断，短音效按次 new 更干净。
+    func makeSound() -> NSSound? {
+        NSSound(contentsOfFile: "/System/Library/Sounds/\(rawValue).aiff", byReference: true)
+    }
+
+    static func named(_ raw: String) -> ScrollSound {
+        ScrollSound(rawValue: raw) ?? .tink
+    }
 }
 
 /// 动效样式：选中的 app 药丸、拖文件时的页码提示条，两处共用同一套。
@@ -253,9 +301,18 @@ final class SettingsStore: ObservableObject {
             setLaunchAtLogin(launchAtLogin)
         }
     }
-    /// 滚动音效：开关 + 音量（0...1），改了立刻传给拨盘并落盘。
+    /// 滚动音效：开关 + 音量（0...1）+ 音色，改了立刻传给拨盘并落盘。
     @Published var soundEnabled: Bool = true { didSet { push() } }
     @Published var soundVolume: Float = 0.5 { didSet { push() } }
+    /// 滚动音色：存 ScrollSound.rawValue，切换时试听一声（开关关着就不响）。
+    @Published var soundName: String = ScrollSound.tink.rawValue {
+        didSet {
+            push()
+            guard ready, soundEnabled, let preview = ScrollSound.named(soundName).makeSound() else { return }
+            preview.volume = soundVolume
+            preview.play()
+        }
+    }
     /// 常驻显示开关（像 Dock 一样一直挂着）：改了立刻传给拨盘并落盘。
     @Published var persistent: Bool = false { didSet { push() } }
     /// 拨盘玻璃背景：直接读写 controller 的 DialAppearance（它自己落盘），
@@ -319,6 +376,7 @@ final class SettingsStore: ObservableObject {
         // 音效偏好：controller 已在 App.restorePreferences 里读过，这里取真值回填。
         soundEnabled = controller.soundEnabled
         soundVolume = controller.soundVolume
+        soundName = controller.soundName
         persistent = controller.persistent
         // 玻璃背景：DialAppearance 自己从 UserDefaults 读过，这里取真值回填。
         dialBackdrop = controller.dialAppearance.backdrop
@@ -358,13 +416,14 @@ final class SettingsStore: ObservableObject {
         guard ready, let controller else { return }
         controller.apply(anchor: anchor, sizeName: sizeName, dwell: dwell,
                          soundEnabled: soundEnabled, soundVolume: soundVolume,
-                         persistent: persistent)
+                         soundName: soundName, persistent: persistent)
         let defaults = UserDefaults.standard
         defaults.set(anchor.rawValue, forKey: PrefKey.anchor)
         defaults.set(sizeName, forKey: PrefKey.size)
         defaults.set(dwell, forKey: PrefKey.dwell)
         defaults.set(soundEnabled, forKey: PrefKey.soundEnabled)
         defaults.set(soundVolume, forKey: PrefKey.soundVolume)
+        defaults.set(soundName, forKey: PrefKey.soundName)
         defaults.set(persistent, forKey: PrefKey.persistent)
     }
 }
@@ -416,6 +475,8 @@ struct SettingsView: View {
     @ObservedObject var editor: PanelEditor
     @ObservedObject var nav: SettingsNav
     var onPreview: () -> Void
+    /// 右上角「预览拨盘」：开关式，点开保持、再点关掉（不同于「预览一次」的自动收起）。
+    var onTogglePreview: () -> Void
     var onRescan: () -> Void
     var onPagesChanged: () -> Void
     var onExportConfig: () -> Void
@@ -583,7 +644,7 @@ struct SettingsView: View {
 
             HStack {
                 Spacer(minLength: 0)
-                Button { onPreview() } label: {
+                Button { onTogglePreview() } label: {
                     Text("预览拨盘")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.primary.opacity(0.85))
@@ -839,6 +900,16 @@ struct SettingsView: View {
                             .controlSize(.small)
                     }
                     rowDivider
+                    settingRow("音色") {
+                        CapsuleMenuPicker(options: ScrollSound.allCases,
+                                          optionTitle: { $0.title },
+                                          selection: Binding(
+                                            get: { ScrollSound.named(store.soundName) },
+                                            set: { store.soundName = $0.rawValue }))
+                            .frame(width: 190)
+                            .disabled(!store.soundEnabled)
+                    }
+                    rowDivider
                     HStack(spacing: 10) {
                         settingLabel("音量")
                             .foregroundStyle(store.soundEnabled ? Color.primary : Color.secondary)
@@ -850,7 +921,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 34, alignment: .trailing)
                     }
-                    captionText("竖向滚动经过每一颗 app 时播放提示音。")
+                    captionText("竖向滚动经过每一颗 app 时播放提示音。音色切换时会试听一声。")
                 }
                 // 最后一张卡吃掉右列的剩余高度，背景铺到底。
                 .frame(maxHeight: .infinity)
@@ -917,7 +988,7 @@ struct SettingsView: View {
     }
 
     /// 自定义页签：单击切页、双击就地改名、按住拖动排序。
-    /// 选中态画成白色胶囊，对应 Qark 里的子页签。
+    /// 选中态直接用系统强调色的蓝色胶囊 + 白字，不再自绘白底/阴影/蓝点。
     private var pagesStrip: some View {
         // 页签并进工具条后不再单独占一整行；页多（最多 8 页）时横向滚动，
         // 不跟右边的操作按钮抢宽度。页签仍是固定宽度，拖动的左右半判定不变。
@@ -933,17 +1004,10 @@ struct SettingsView: View {
                         .textFieldStyle(.roundedBorder)
                         .frame(height: 20)
                     } else {
-                        HStack(spacing: 4) {
-                            Text(panel.name)
-                                .font(.system(size: 11.5, weight: isCurrent ? .semibold : .regular))
-                                .foregroundStyle(isCurrent ? Color.black.opacity(0.85) : Color.secondary)
-                                .lineLimit(1)
-                            if isCurrent {
-                                Circle()
-                                    .fill(Color.accentColor)
-                                    .frame(width: 4, height: 4)
-                            }
-                        }
+                        Text(panel.name)
+                            .font(.system(size: 11.5, weight: isCurrent ? .semibold : .regular))
+                            .foregroundStyle(isCurrent ? Color.white : Color.secondary)
+                            .lineLimit(1)
                     }
                 }
                 .frame(width: panelTabWidth, height: 26)
@@ -962,8 +1026,7 @@ struct SettingsView: View {
                     .disabled(panel.automatic)
                 }
                 .background(
-                    Capsule().fill(isCurrent ? Color.white : Color.clear)
-                        .shadow(color: .black.opacity(isCurrent ? 0.18 : 0), radius: 3, y: 1)
+                    Capsule().fill(isCurrent ? Color.accentColor : Color.clear)
                 )
                 // 插入指示线：落在左半画在左边、右半画在右边。
                 .overlay(alignment: .leading) {
@@ -1939,6 +2002,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                                 editor: editor,
                                 nav: nav,
                                 onPreview: { [weak self] in self?.controller.flashPreview() },
+                                onTogglePreview: { [weak self] in self?.controller.togglePreview() },
                                 onRescan: { [weak self] in
                                     self?.controller.reloadApps(force: true)
                                     self?.store.refreshCount()

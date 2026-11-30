@@ -5,7 +5,7 @@
 ## 1. 运行形态
 
 - `LSUIElement = true`，accessory app：没有 Dock 图标、没有主窗口，常驻的是 `NSStatusItem`
-- 单进程、单模块（`-module-name Orbit`，9 个文件，约 9.0k 行 Swift），没有 SPM 依赖、也没有第三方库
+- 单进程、单模块（`-module-name Orbit`，10 个文件，约 9.9k 行 Swift），没有 SPM 依赖、也没有第三方库
 - 全部 UI 是 SwiftUI，宿主在自建的 `NSPanel` 里（`RingPanel` / `NativeGlassWindow`），不是 `WindowGroup`
 - bundle id 仍是内部名 `com.hushixiong.Orbit`（历史原因，见 §10），偏好键一律 `orbit.*`
 
@@ -43,6 +43,7 @@
 - **贴边**：30 Hz 轮询指针位置，命中「贴着屏幕边的窄带 × 沿边中段」后在 `dwell` 内不移开就展开。触发区两个维度独立可调（进深统一、沿边长度取面板中段）
 - **滚轮**：本地监听（`addLocalMonitorForEvents`）+ 全局监听（`addGlobalMonitorForEvents`）双路。本地那条解决 SwiftUI 命中测试偶尔吃掉事件的问题，用事件对象本身去重；全局那条只在指针落在面板矩形内时处理。两者都**不吞事件**（原样放行）
 - **热键**：Carbon `RegisterEventHotKey`，不申请辅助功能权限，不弹系统授权窗
+- **搜索键盘**：accessory app 拿不到系统键盘焦点，搜索态用一个 `CGEventTap`（`.defaultTap`，keyDown）抓按键，Esc / 回车 / 方向键自己处理，其余字符直接喂给药丸里嵌的 `NSTextField`（`NSViewRepresentable` 挂进 SwiftUI 树，输入法组合完整）。tap 创建失败时目前没有兜底路径
 - **URL scheme**：`sidle://open|page/<id|名>|launch/<bundleID|名>`，在 `App.swift` 里路由，找不到目标静默
 - **拖放**：`NSDraggingSource` / `NSDraggingDestination` 组合，App、文件、文件夹三类载荷分别处理
 
@@ -85,6 +86,7 @@
 
 - **bundle id 仍是 `com.hushixiong.Orbit`**、偏好键仍是 `orbit.*`：改名要迁移偏好与 `~/Sidle 收藏/` 的引用，还没做
 - **没有测试**：几何（`Geometry.swift`）与滚动换算最值得补单元测试，目前只靠 `ORBIT_*` 环境变量钩子手工验（`ORBIT_PAGE` / `ORBIT_APPEARANCE`）
-- **`RingController` 3.1k 行**偏胖：贴边轮询、面板生命周期、滚动物理、拖放、右键菜单都在一起，值得按职责拆成 3–4 个 object
+- **搜索依赖 `CGEventTap`**：`tapCreate` 返回 nil（系统未授权键盘事件捕获）时静默失效，没有降级提示，也没在界面上引导授权
+- **`RingController` 3.3k 行**偏胖：贴边轮询、面板生命周期、滚动物理、拖放、右键菜单都在一起，值得按职责拆成 3–4 个 object
 - **更新检查只比 tag 字符串**（`releases/latest` + 数值比较），没有签名校验、也不做增量，只给一个「去看看」按钮
 - `LSMinimumSystemVersion` 写 14.0，玻璃分支需要 26.0，靠运行时可用来回退

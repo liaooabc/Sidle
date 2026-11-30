@@ -99,6 +99,10 @@ struct RingMetrics: Equatable {
     var chipMinWidth: CGFloat = 100
     var chipHeight: CGFloat = 43
     var chipRadius: CGFloat = 21
+    /// 搜索药丸的固定宽度：静息态和输入态共用同一个值，点击时不会突然变长。
+    /// 比满宽短一截，又留得下「搜索…」占位文字 + 几个汉字的输入区。
+    /// 由 chipWidth 派生，三档尺寸自动跟着缩放。
+    var searchWidth: CGFloat { chipWidth * 0.79 }
 
     /// 刻度弧半径（弦长决定卡片高度）。
     var tickRadius: CGFloat = 400
@@ -325,9 +329,9 @@ struct RingItem: Identifiable, Equatable {
     /// 图标是 NSImage，不能直接参与比较；列表本身只按 id 认身份。
     static func == (lhs: RingItem, rhs: RingItem) -> Bool { lhs.id == rhs.id }
 
-    /// 全局搜索入口药丸：最近使用页与文件页第一颗共用，id 固定，
-    /// 点击由 RingController 按 kind == .search 分发到 enterSearchMode。
-    static let searchEntry = RingItem(id: "__search_entry__", name: "搜索 App",
+    /// 全局搜索入口药丸：每页（除文件子目录）第一颗共用，id 固定，
+    /// 一次搜全部 app + 收藏文件；点击由 RingController 按 kind == .search 分发到 enterSearchMode。
+    static let searchEntry = RingItem(id: "__search_entry__", name: "搜索…",
                                       url: URL(fileURLWithPath: "/"), hue: 0.58,
                                       icon: nil, kind: .search)
 

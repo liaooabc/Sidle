@@ -1,9 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// 搜索输入框的代理：本地 keyDown 监视器拿不到输入法候选上屏后的字，
-/// 必须让一个真正的 NSTextField 当 first responder 走完整的 IME 流程，
-/// 再把上屏后的文本回传给控制器做过滤。
+/// 搜索输入框的代理：真正的 NSTextField 走完整 IME 流程后，
+/// 把上屏后的文本回传给控制器做过滤。键盘只负责 Esc / 回车 / 方向键。
 private final class SearchInputDelegate: NSObject, NSTextFieldDelegate {
     var onTextChanged: ((String) -> Void)?
     func controlTextDidChange(_ note: Notification) {
@@ -464,25 +463,37 @@ final class RingController {
     private var fileDropMode = false
     private var fileDropSavedItems: [RingItem] = []
     private var fileDropSavedCursor: CGFloat = 0
-    /// 拨盘内搜索态：从最近页搜 app、从文件页搜全部收藏文件，盘上摆过滤结果。
+    /// 拨盘内搜索态：一次搜全部 app + 全部收藏文件，盘上摆过滤结果。
     private var searchActive = false
-    /// 搜索范围：.apps=全部 app（最近页入口）；.files=所有文件页收藏的文件（文件页入口）。
-    private enum SearchScope { case apps, files }
-    private var searchScope: SearchScope = .apps
     private var searchSavedItems: [RingItem] = []
-    private var searchSavedCursor: CGFloat = 0
+    /// 退出搜索后要回到的原盘面位置。
+    private var searchReturnCursor: CGFloat = 0
+    /// 搜索药丸在「搜索结果 + 搜索药丸」这条临时盘面上的槽位（恒为 0，但按实际条目算）。
+    private var searchChipIndex: CGFloat = 0
     private var searchText = ""
-    private var searchKeyboardMonitor: Any?
-    private var searchClickMonitor: Any?
-    /// 隐藏的输入框：中文等输入法要靠它完成候选组合，本地 keyDown 拿不到组合后的字。
+    /// accessory app 拿不到系统键盘焦点，用全局事件捕获把 keyDown 直接喂给药丸里的真输入框。
+    private var searchKeyTap: CFMachPort?
+    private var searchKeyTapSource: CFRunLoopSource?
+    /// 真正的输入框：由 SwiftUI 通过 NSViewRepresentable 嵌进搜索药丸内部。
+    /// 控制器持有同一实例，全局键盘事件直接喂它（accessory app 拿不到系统焦点）。
+    /// 位置/淡出/缩放全部交给 SwiftUI 药丸，控制器不再自己摆 frame。
     private lazy var searchInput: NSTextField = {
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
         field.isBezeled = false
         field.drawsBackground = false
+        field.isBordered = false
+        field.focusRingType = .none
+        field.cell?.focusRingType = .none
         field.isEditable = true
-        field.isSelectable = false
-        field.font = .systemFont(ofSize: 1)
-        field.textColor = .clear
+        field.isSelectable = true
+        field.usesSingleLineMode = true
+        field.maximumNumberOfLines = 1
+        field.lineBreakMode = .byTruncatingTail
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        field.font = .systemFont(ofSize: 14.5, weight: .medium)
+        field.textColor = .textColor
+        field.alignment = .left
         field.stringValue = ""
         field.delegate = self.searchInputDelegate
         return field
@@ -540,9 +551,10 @@ final class RingController {
     /// 上一次发声时对准的格子；切页/重摆时同步它，避免 cur 被重置时误响一声。
     private var lastTickIndex = 0
     private var lastTickTime = Date.distantPast
-    /// 滚动音效开关与音量，由设置面板写入；默认开、音量 0.5。
+    /// 滚动音效开关、音量与音色，由设置面板写入；默认开、音量 0.5、Tink。
     var soundEnabled = true
     var soundVolume: Float = 0.5
+    var soundName: String = ScrollSound.tink.rawValue
     /// 拨盘外观（玻璃背景开关）。ObservableObject：设置面板直接改它，拨盘即时重绘。
     let dialAppearance = DialAppearance()
     /// 拖动换边的视图状态，跟 RingView 共享同一个实例。
@@ -566,10 +578,8 @@ final class RingController {
     /// 单击启动要等一个双击判定窗口：双击第二击到来时取消它，改弹改名窗口。
     private var pendingLaunch: DispatchWorkItem?
     private let doubleClickDelay: TimeInterval = 0.26
-    /// 系统音效，复用一个实例；播前 stop 才能连续触发。
-    private lazy var tickSound: NSSound? = {
-        NSSound(contentsOfFile: "/System/Library/Sounds/Pop.aiff", byReference: true)
-    }()
+    /// 滚动音按当前音色取系统音效；每次新建实例，连续滚动才不会互相打断。
+    private var tickSound: NSSound? { ScrollSound.named(soundName).makeSound() }
     /// 文件落进拨盘的确认音（跟滚动的 Pop 分开，听感上一听就知道存好了）。
     private lazy var dropSound: NSSound? = {
         NSSound(contentsOfFile: "/System/Library/Sounds/Glass.aiff", byReference: true)
@@ -649,6 +659,12 @@ final class RingController {
     private func poll() {
         if previewMode { return }
         let point = NSEvent.mouseLocation
+        // 搜索态：点面板有效交互带以外 = 用户不再需要输入，直接收起。
+        // 走 poll（每 1/30 秒）而不是 CGEventTap：accessory app 下 tap 不可靠。
+        if searchActive, NSEvent.pressedMouseButtons & 1 != 0, !pointIsOnDial(point) {
+            DispatchQueue.main.async { self.hide() }
+            return
+        }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
         else { return }
         updateFileDragState()
@@ -672,7 +688,9 @@ final class RingController {
             // 之后交给正常判定：停在面板上不收、离开就收。
             let inPanel = panel.frame.insetBy(dx: -24, dy: -24).contains(point)
             if menuBarPin && inPanel { menuBarPin = false }
-            if searchActive || menuBarPin || isPanning || isDraggingOut || previewUntil != nil
+            // 搜索态也不钉住：打字时手在键盘、鼠标停在面板上不会动，
+            // 一旦鼠标离开 panel 就是明确的「不需要了」，直接收。
+            if menuBarPin || isPanning || isDraggingOut || previewUntil != nil
                 || actionMenu != nil || appPicker != nil || inPanel {
                 cancelHide()
             } else if persistent {
@@ -929,26 +947,47 @@ final class RingController {
 
     // MARK: 拨盘内全局搜索
 
-    /// 从搜索药丸进入：最近页=搜全部 app，文件页=搜所有收藏文件。
+    /// 从搜索药丸进入：一次搜全部 app + 全部收藏文件，不再按当前页分范围。
     /// 盘面临时换成过滤结果，面板夺键盘焦点，打字实时筛，回车启动/打开、Esc 退出。
-    private func enterSearchMode(scope: SearchScope? = nil) {
+    private func enterSearchMode() {
         guard panel != nil, !searchActive else { return }
-        // 没显式传就按当前页判断：文件页 / 收纳盘顶层搜文件，其余（最近页）搜 app。
-        searchScope = scope ?? (panels.panels.indices.contains(pageIndex)
-                                && (panels.panels[pageIndex].isFilePage
-                                    || panels.panels[pageIndex].isFolder) ? .files : .apps)
         searchSavedItems = pageItems
-        searchSavedCursor = wheel.cur
+        searchReturnCursor = wheel.cur
+        // 搜索药丸固定在自己原来的槽位，过滤结果排在它后面。
+        let chipIdx = pageItems.firstIndex { $0.id == Self.searchChipID } ?? 0
+        searchChipIndex = CGFloat(chipIdx)
         searchActive = true
         searchText = ""
         page.searchActive = true
-        page.searchText = ""
-        page.searchHint = searchScope == .files ? "搜索文件…" : "搜索 App…"
+        page.searchHint = "搜索…"
         cancelHide()
         becomeSearchKey()
-        installSearchInput()
+        // 输入框本身由 SwiftUI 嵌进药丸视图树（page.searchActive 已置 true），
+        // 控制器只负责清空内容、接上文本回调、抢焦点。位置/淡出一律不管。
+        searchInput.stringValue = ""
+        searchInputDelegate.onTextChanged = { [weak self] text in
+            guard let self, self.searchActive else { return }
+            self.searchText = text
+            self.applySearchFilter()
+        }
         applySearchFilter()
         installSearchKeyboard()
+        grabSearchFocus()
+    }
+
+    /// 让嵌在 SwiftUI 药丸里的输入框成为第一响应者。
+    /// nonactivatingPanel 下 makeFirstResponder 常常失败，所以再手动拉一次 field editor；
+    /// activate / makeKeyAndOrderFront 到下一 run loop 才生效，AppKit 可能把焦点
+    /// 重置回宿主视图，因此延迟一帧再抢一次（此时 SwiftUI 也已把输入框挂进层级）。
+    private func grabSearchFocus() {
+        panel?.makeFirstResponder(searchInput)
+        _ = searchInput.becomeFirstResponder()
+        searchInput.selectText(nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.searchActive else { return }
+            self.panel?.makeFirstResponder(self.searchInput)
+            _ = self.searchInput.becomeFirstResponder()
+        }
     }
 
     /// 所有文件收藏页里收录的文件，跨页汇总、按路径去重、按名字排。
@@ -965,79 +1004,77 @@ final class RingController {
         return items
     }
 
-    /// 把隐藏输入框挂到面板上当 first responder，中文输入法才能工作。
-    /// 组合中的字不走 keyDown 监视器，等输入法上屏后由 delegate 回传文本。
-    private func installSearchInput() {
-        guard let panel else { return }
-        searchInput.frame = NSRect(x: 0, y: 0, width: 1, height: 1)
-        if searchInput.superview == nil { panel.contentView?.addSubview(searchInput) }
-        searchInput.stringValue = ""
-        searchInputDelegate.onTextChanged = { [weak self] text in
-            guard let self, self.searchActive else { return }
-            self.searchText = text
-            self.page.searchText = text
-            self.applySearchFilter()
-        }
-        panel.makeFirstResponder(searchInput)
-    }
-
-    private func removeSearchInput() {
+    /// 退出搜索时清空输入框并归还焦点。视图本身由 SwiftUI 撤掉，
+    /// 控制器不再管它的层级和 frame。
+    private func resetSearchInput() {
         searchInputDelegate.onTextChanged = nil
         searchInput.stringValue = ""
-        searchInput.removeFromSuperview()
+        if let panel, let content = panel.contentView {
+            panel.makeFirstResponder(content)
+        }
     }
 
     private func exitSearchMode(rescheduleHide: Bool = true) {
         guard searchActive else { return }
         searchActive = false
         removeSearchKeyboard()
-        removeSearchInput()
+        resetSearchInput()
         // Esc / 点外面退出也要归还 key 行为，不能只在 hide() 里恢复：
         // 否则面板会一直当强制 key window，把后续按键吞掉，除非用户手动点回原 app。
         restorePanelKeyBehavior()
         page.searchActive = false
-        page.searchText = ""
         pageItems = searchSavedItems
         page.items = pageItems
         page.dropTargetIndex = nil
         wheel.reset(count: pageItems.count)
-        wheel.seed(searchSavedCursor)
+        wheel.seed(searchReturnCursor)
         resyncTick()
         if rescheduleHide { scheduleHide() }
     }
 
-    /// 按 searchText 过滤：.apps=全部 app；.files=所有文件收藏页里的文件。
-    /// 结果摆上盘面，点击按各自 kind 启动 / 打开。
+    /// 按 searchText 过滤：一次搜全部 app + 全部收藏文件。
+    /// 结果摆上盘面，app 在前、文件在后，组内按名字排；点击按各自 kind 启动 / 打开。
     private func applySearchFilter() {
         guard searchActive else { return }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let source = searchScope == .files ? allFavoritedFiles() : catalog.all
-        var result: [RingItem]
         if query.isEmpty {
-            // 空词：显示全部候选（按名字排），让用户有得选。
-            result = source
+            // 空词（尤其刚点进来还没打字）：盘面保持进入搜索前的原样，
+            // 不能把全部 app + 文件一口气铺上来。searchSavedItems 里已经
+            // 包含第 0 槽的搜索药丸，不要重复插入。
+            pageItems = searchSavedItems
         } else {
-            result = source.filter { item in
+            // catalog.all 来自扫描、顺序不定；allFavoritedFiles 已按名字排。合并后统一排序。
+            let source = catalog.all + allFavoritedFiles()
+            var result = source.filter { item in
                 // app 拨盘上看到的是显示名（可能被改名），真名也要能搜到——
                 // 否则把 Safari 改成「浏览器」后，搜新名字反而没结果。
                 catalog.displayName(for: item).localizedCaseInsensitiveContains(query)
                     || item.name.localizedCaseInsensitiveContains(query)
                     || item.id.localizedCaseInsensitiveContains(query)
             }
+            // app 在前、文件在后；组内按显示名排（改过名的 app 按新名排）。
+            result.sort { a, b in
+                let aApp = a.kind == .app
+                let bApp = b.kind == .app
+                if aApp != bApp { return aApp }
+                return catalog.displayName(for: a).localizedStandardCompare(catalog.displayName(for: b)) == .orderedAscending
+            }
+            // 药丸本身就是输入框：搜索入口始终占第 0 槽，结果排在后面。
+            // 这样它不会被结果挤走，也不会冒出第二个框。
+            pageItems = [RingItem.searchEntry] + result
         }
-        pageItems = result
-        page.items = result
+        page.items = pageItems
         page.dropTargetIndex = nil
-        wheel.reset(count: result.count)
-        if !result.isEmpty { wheel.seed(0) }
+        wheel.reset(count: pageItems.count)
+        // 选中态留在搜索药丸上，文字框和它完全重合；回车会落到第一条结果。
+        wheel.seed(searchChipIndex)
         resyncTick()
     }
 
-    /// 让面板临时成为 key window 才能收到键盘事件。
+    /// 面板是 nonactivatingPanel，点击它不会激活 App，原生输入框也拿不到系统焦点。
+    /// 键盘改由全局事件捕获直接喂给输入框，这里只负责尽量让它成为 key window。
     private func becomeSearchKey() {
         guard let panel else { return }
-        // LSUIElement 后台 app 的 key window 收不到 keyDown：先把 app 激活，
-        // 再让面板成为 key。搜索态理应抢前台——用户正要打字。
         NSApp.activate(ignoringOtherApps: true)
         panel.becomesKeyOnlyIfNeeded = false
         panel.makeKeyAndOrderFront(nil)
@@ -1048,77 +1085,129 @@ final class RingController {
         panel.becomesKeyOnlyIfNeeded = true
     }
 
-    /// 本地键盘监视：捕获字符输入 / 退格 / 回车 / Esc。用监视器而不是 NSTextField，
-    /// 是因为拨盘的 key window 是 nonactivating，TextField 拿不到稳定的 first responder。
+    /// accessory app 拿不到系统键盘焦点，本地监视器收不到别的 App 的按键。
+    /// 用 CGEventTap 在系统层截 keyDown：快捷键自己处理，字符/退格/IME
+    /// 一律送给药丸里的 NSTextField，让它自己走完整输入流程。
     private func installSearchKeyboard() {
-        guard searchKeyboardMonitor == nil else { return }
-        searchKeyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            guard let self, self.searchActive else { return event }
-            if self.handleSearchKey(event) { return nil }  // 吃掉已处理的键
-            return event
+        guard searchKeyTap == nil else { return }
+        let mask: CGEventMask = 1 << CGEventType.keyDown.rawValue
+        guard let tap = CGEvent.tapCreate(tap: .cghidEventTap,
+                                          place: .headInsertEventTap,
+                                          options: .defaultTap,
+                                          eventsOfInterest: mask,
+                                          callback: Self.keyTapCallback,
+                                          userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return }
+        searchKeyTap = tap
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        searchKeyTapSource = source
+        CGEvent.tapEnable(tap: tap, enable: true)
+
+    }
+
+    /// 点击是否落在拨盘的「有效交互带」上（药丸弧带 + 页码条），而不是窗口那块透明矩形。
+    /// 透明空白处看着像面板、事件却穿到桌面，点在那种地方 = 点外面，该收起。
+    private func pointIsOnDial(_ screenPoint: NSPoint) -> Bool {
+        guard let panel else { return false }
+        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
+        // 屏幕坐标（左下原点）→ 视图坐标（左上原点，y 向下）
+        let vx = screenPoint.x - panel.frame.minX
+        let vy = panel.frame.maxY - screenPoint.y
+        if let grip = Self.pageGripRect(layout: layout, metrics: metrics,
+                                        pageCount: panels.panels.count),
+           grip.contains(CGPoint(x: vx, y: vy)) { return true }
+        // 药丸弧带：跟 RingView.hitBand 同一套几何
+        let dx = vx - layout.center.x
+        let dy = vy - layout.center.y
+        let r = hypot(dx, dy)
+        let rIn = metrics.tickRadius - 60
+        let rOut = metrics.arcRadius + metrics.chipWidth + metrics.cardPadding
+        let tol: CGFloat = 10
+        guard r >= rIn - tol, r <= rOut + tol else { return false }
+        let a = atan2(dy, dx)
+        let raw = layout.edge == .right ? layout.angle - a : a - layout.angle
+        let offset = atan2(sin(raw), cos(raw))   // 归一化到 [-π, π]
+        return abs(offset) <= metrics.tickSpan + 0.08
+    }
+
+    private static let keyTapCallback: CGEventTapCallBack = { _, _, event, refcon in
+        guard let refcon else { return Unmanaged.passRetained(event) }
+        let controller = Unmanaged<RingController>.fromOpaque(refcon).takeUnretainedValue()
+        guard controller.searchActive, let nsEvent = NSEvent(cgEvent: event) else {
+            return Unmanaged.passRetained(event)
         }
-        // 点面板外面就退出搜索（跟右键菜单/选页窗一致）。延迟一帧装，
-        // 免得进入搜索那一下的点击被当成「点外面」立刻退出。
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.searchActive else { return }
-            self.searchClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
-                [weak self] _ in
-                guard let self, self.searchActive, let panel = self.panel else { return }
-                if !panel.frame.contains(NSEvent.mouseLocation) {
-                    self.exitSearchMode()
-                }
-            }
+        // 先走快捷键；返回 true = 已消费，系统里这一下不再送给别的 App。
+        if controller.handleSearchKey(nsEvent) { return nil }
+        // 其余键（含 IME 候选键、退格、粘贴）直接喂给药丸里的真输入框。
+        // 药丸滚出可见区时 SwiftUI 会把它连带输入框一起撤掉，滚回来时第一响应者
+        // 可能丢了：这里重新抢一次，保证 field editor 总在。
+        if controller.searchInput.currentEditor() == nil {
+            controller.panel?.makeFirstResponder(controller.searchInput)
+            _ = controller.searchInput.becomeFirstResponder()
+            controller.searchInput.selectText(nil)
         }
+        // 面板不是 key window，NSTextField.keyDown 会直接忽略；把事件交给它的
+        // field editor 解释，insertText 会经 delegate 回写 stringValue。
+        if let editor = controller.searchInput.currentEditor() {
+            editor.interpretKeyEvents([nsEvent])
+        } else {
+            controller.searchInput.keyDown(with: nsEvent)
+        }
+        return nil
     }
 
     private func removeSearchKeyboard() {
-        if let m = searchKeyboardMonitor {
-            NSEvent.removeMonitor(m)
-            searchKeyboardMonitor = nil
-        }
-        if let m = searchClickMonitor {
-            NSEvent.removeMonitor(m)
-            searchClickMonitor = nil
+        if let tap = searchKeyTap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            if let source = searchKeyTapSource {
+                CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            }
+            CFMachPortInvalidate(tap)
+            searchKeyTap = nil
+            searchKeyTapSource = nil
         }
     }
 
     /// 输入法是否正在组合候选词。组合中不能抢 Esc / 回车 / 方向键，
-    /// 否则候选无法选字、拼音被打断——这是中文搜索原来不可用的根因。
+    /// 否则候选无法选字、拼音被打断——交给真输入框自己处理。
     private var imeComposing: Bool {
         (searchInput.currentEditor() as? NSTextInputClient)?.hasMarkedText() ?? false
     }
 
     /// 返回 true 表示这个键已被搜索态消费（吃掉、不传给输入框）。
     private func handleSearchKey(_ event: NSEvent) -> Bool {
-        // 中文等输入法组合中：一律放行给隐藏输入框，让候选正常选字上屏。
+        // 中文等输入法组合中：一律放行给真输入框，让候选正常选字上屏。
         // 上屏后 NSTextField 的 delegate 会回传完整文本触发过滤。
         if imeComposing { return false }
 
-        // Esc：退出搜索，恢复原盘面。
-        if event.keyCode == 53 { exitSearchMode(); return true }
+        // Esc：退出搜索，恢复原盘面。不在这里排收起倒计时——面板留着，
+        // 交给 poll 按指针是否离开面板来收（离开即收，跟普通态一致）。
+        if event.keyCode == 53 { exitSearchMode(rescheduleHide: false); return true }
         // 回车 / 小键盘回车：启动当前选中的结果（app 启动 / 文件用默认程序打开）。
         if event.keyCode == 36 || event.keyCode == 76 {
-            let idx = Int(wheel.cur.rounded())
+            // 光标停在搜索药丸上时，回车落到第一条结果；不会「回车启动搜索框」。
+            let idx = max(Int(wheel.cur.rounded()), Int(searchChipIndex) + 1)
             if pageItems.indices.contains(idx) {
                 let kind = pageItems[idx].kind
-                if kind == .app || (searchScope == .files && kind == .file) {
+                if kind == .app || kind == .file {
                     launch(pageItems[idx])
                 }
             }
             return true
         }
-        // 退格：交给输入框自己删（中文要按组合字符删，不能简单 removeLast）。
         // 方向键左右 / 上下：复用滚动逻辑翻结果。
         if event.keyCode == 123 || event.keyCode == 125 { nudgeSearch(1); return true }
         if event.keyCode == 126 || event.keyCode == 124 { nudgeSearch(-1); return true }
-        // 普通字符（含退格）不在这里追加——交给输入框，由 delegate 统一回传，
-        // 否则英文会输入两遍、中文候选会被逐字母塞进查询。
-        _ = event
+        // 字符 / 退格 / 中文候选 / ⌘V 粘贴：全部放行给真输入框。
+        // 输入结果由 SearchInputDelegate.controlTextDidChange 回传后过滤。
         return false
     }
 
     private func nudgeSearch(_ delta: CGFloat) {
-        wheel.nudge(delta, precise: false)
+        // 不让选中态退回搜索药丸：它是输入框，不是待启动的条目。
+        let floor = searchChipIndex + 1
+        let d = wheel.target + delta < floor ? floor - wheel.target : delta
+        wheel.nudge(d, precise: false)
     }
 
     // MARK: 拖文件时的落点指示
@@ -1342,7 +1431,8 @@ final class RingController {
                                                          },
                                                          onAddFiles: { [weak self] in
                                                              self?.addFilesViaPicker()
-                                                         }))
+                                                         },
+                                                         searchField: searchInput))
         // 只有按在「页面按钮」（页码圆点条）上才允许拖动换边；别处按下照旧是滚动/点击。
         // 命中矩形按版面几何算，跟 RingView.dotsAnchor 一一对应（见 pageGripRect）。
         hosting.panGripRect = Self.pageGripRect(layout: layout, metrics: metrics,
@@ -1593,6 +1683,10 @@ final class RingController {
         panel.animationBehavior = .none
         panel.isMovable = false
         applyPanelBehavior(panel)
+        // 搜索输入框现在是药丸内部的 SwiftUI 子视图，不需要额外容器层；
+        // hosting 直接当 contentView，整棵视图树由 SwiftUI 自己管。
+        hosting.frame = panel.contentLayoutRect
+        hosting.autoresizingMask = [.width, .height]
         panel.contentView = hosting
         panel.alphaValue = 1
         panel.orderFrontRegardless()
@@ -1758,6 +1852,8 @@ final class RingController {
 
     func hide() {
         menuBarPin = false
+        previewMode = false
+        previewUntil = nil
         dismissActionMenu(rescheduleHide: false)
         hideWork?.cancel()
         hideWork = nil
@@ -2374,12 +2470,13 @@ final class RingController {
 
     /// 一次性改写各项偏好，设置面板和菜单栏共用。
     func apply(anchor: Anchor, sizeName: String, dwell: Double,
-               soundEnabled: Bool, soundVolume: Float, persistent: Bool) {
+               soundEnabled: Bool, soundVolume: Float, soundName: String, persistent: Bool) {
         self.anchor = anchor
         self.metrics = RingMetrics.preset(sizeName)
         self.dwell = dwell
         self.soundEnabled = soundEnabled
         self.soundVolume = soundVolume
+        self.soundName = soundName
         self.persistent = persistent
     }
 
@@ -2401,6 +2498,17 @@ final class RingController {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             self?.previewUntil = nil
             self?.hide()
+        }
+    }
+
+    /// 设置面板右上角「预览拨盘」：开关式。点开后一直挂着（previewMode 让 poll 不自动收），
+    /// 再点一次关掉。跟「预览一次」的几秒自动收是两回事。
+    func togglePreview() {
+        if panel != nil {
+            hide()   // hide 里会清掉 previewMode / previewUntil
+        } else {
+            previewUntil = nil
+            presentForPreview()
         }
     }
 
@@ -2755,7 +2863,7 @@ final class RingController {
         // 混合页和文件夹页一样能「点文件夹钻进去」——之前只有文件夹页认 folderBrowseRoot，
         // 混合页点文件夹看似没反应（列表还是顶层），小夭说的「打不开」就是这个。
         if panel.isFilePage || panel.isFolder {
-            // 文件页第一颗统一放「搜索文件」：跨所有文件收藏页汇总搜索，回车用默认程序打开。
+            // 顶层第一颗统一放搜索入口：一次搜全部 app + 收藏文件。
             // 虚拟项，不拖走、不改名、不当作文件启动。
             guard let root = folderBrowseRoot else {
                 if panel.isFilePage {
@@ -2780,9 +2888,16 @@ final class RingController {
             // 子目录不放搜索：只有文件页顶层有入口，钻进文件夹后靠「返回」回到顶层再搜。
             return items
         }
-        return catalog.items(for: panel,
-                             recentIDs: recents.orderedIDs,
-                             frequentIDs: recents.frequentIDs)
+        // app 页（最近 / 常用 / 自定义）第一颗统一放搜索入口。
+        // 最近页在 catalog.items 里已带一颗，别重复；常用页和自定义页这里补。
+        // 设置面板预览仍直接读 catalog.items，不受影响。
+        var items = catalog.items(for: panel,
+                                  recentIDs: recents.orderedIDs,
+                                  frequentIDs: recents.frequentIDs)
+        if items.first?.kind != .search {
+            items.insert(RingItem.searchEntry, at: 0)
+        }
+        return items
     }
 
     /// 把当前页的类型标记（自动/常用/文件夹）同步给视图，供空提示 / 返回药丸用。
@@ -2892,6 +3007,10 @@ final class RingController {
     // MARK: 启动应用
 
     private func launch(_ item: RingItem) {
+        // 从搜索结果启动：先把搜索态收干净（键盘捕获 / 鼠标 tap / 恢复盘面），
+        // 再走下面的 hide()。hide() 里虽也调 exitSearchMode，但显式放这里
+        // 保证「搜索结束 = 不再输入」这件事不依赖 hide 的内部顺序。
+        if searchActive { exitSearchMode(rescheduleHide: false) }
         switch item.kind {
         case .app:
             let config = NSWorkspace.OpenConfiguration()
@@ -3162,6 +3281,8 @@ private struct RingRoot: View {
     let onPickPage: (Int) -> Void
     let onOpenSettings: () -> Void
     let onAddFiles: () -> Void
+    /// 搜索药丸里的真输入框，由控制器持有同一实例。
+    let searchField: NSTextField
 
     var body: some View {
         RingView(dialAppearance: dialAppearance,
@@ -3189,8 +3310,8 @@ private struct RingRoot: View {
                  dropTargetIndex: page.dropTargetIndex,
                  dropHovering: page.dropHovering,
                  searchActive: page.searchActive,
-                 searchText: page.searchText,
                  searchHint: page.searchHint,
+                 searchField: searchField,
                  onOpenSettings: onOpenSettings,
                  onAddFiles: onAddFiles)
     }

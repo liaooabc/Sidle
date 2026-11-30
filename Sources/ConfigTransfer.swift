@@ -30,7 +30,7 @@ enum ConfigTransfer {
     /// 参与导出的偏好：只有字符串型。布尔 / 数值存成字符串，导入时按各 PrefKey 的类型还原。
     private static let prefKeys = [
         PrefKey.anchor, PrefKey.size, PrefKey.dwell, PrefKey.appearance,
-        PrefKey.soundEnabled, PrefKey.soundVolume,
+        PrefKey.soundEnabled, PrefKey.soundVolume, PrefKey.soundName,
         PrefKey.dialBackdrop, PrefKey.dialTickGlass, PrefKey.hotKey,
         PrefKey.persistent, PrefKey.themeColor, PrefKey.motionStyle,
     ]
@@ -141,6 +141,7 @@ enum ConfigTransfer {
         }
         let vol = defaults.float(forKey: PrefKey.soundVolume)
         controller.soundVolume = vol > 0 ? vol : 0.5
+        controller.soundName = ScrollSound.named(defaults.string(forKey: PrefKey.soundName) ?? "").rawValue
         if defaults.object(forKey: PrefKey.persistent) != nil {
             controller.persistent = defaults.bool(forKey: PrefKey.persistent)
         }

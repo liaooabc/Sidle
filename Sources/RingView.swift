@@ -468,8 +468,11 @@ struct RingView: View {
     let dropHovering: Bool
     /// 拨盘内搜索态：显示搜索框（文字 + 光标），盘上是过滤结果。
     let searchActive: Bool
-    let searchText: String
     let searchHint: String
+    /// 搜索药丸里的真输入框。由控制器持有同一实例（键盘事件要直接喂它），
+    /// 这里通过 NSViewRepresentable 把它嵌进药丸自己的视图树：
+    /// 药丸移动 / 淡出 / 缩放 / 旋转时，文字和光标一起走，不再是一层独立贴纸。
+    let searchField: NSTextField
     /// 空状态下点「去设置添加」用——打开设置面板。
     let onOpenSettings: () -> Void
     /// 混合页提示卡片点击：打开文件/文件夹选择器。
@@ -546,9 +549,8 @@ struct RingView: View {
             scrollBar
             ticks
             // 药丸照常显示；文件拖入时盘上临时摆的「添加文件」落点也是一颗普通药丸。
+            // 搜索态不再另画浮层：搜索药丸本身就是原生输入框的位置。
             chips
-            // 搜索态：在弧顶盖一块输入框，显示已输入的文字 + 闪烁光标。
-            if searchActive { searchBox }
             // 空页时在药丸该在的位置画一行引导（不再有拖入提示卡）。
             emptyHint
             // 下拉刷新式翻页提示：贴着被拉出的那一端，拉够变「松开翻页」。
@@ -581,70 +583,18 @@ struct RingView: View {
         }
     }
 
-    /// 搜索态输入框：盖在弧顶那颗药丸的位置，放大镜 + 已输入文字 + 闪烁光标。
-    /// 跟药丸同款玻璃底、同款贴弧旋转，看着像「把第一颗药丸拉成了输入框」。
-    /// 搜索框弧顶中心位置 + 贴弧旋转（贴左右往屏幕内挪半个身位，跟药丸一致）。
-    private func searchBoxPlacement() -> (CGPoint, Angle) {
-        let p = arcPoint(angle)
-        let w = metrics.chipWidth
-        let pos: CGPoint
-        switch layout.edge {
-        case .left:  pos = CGPoint(x: p.x + w / 2, y: p.y)
-        case .right: pos = CGPoint(x: p.x - w / 2, y: p.y)
-        case .top, .bottom: pos = p
-        }
-        let rotation: Angle = layout.edge == .top ? .degrees(90)
-                            : layout.edge == .bottom ? .degrees(-90) : .zero
-        return (pos, rotation)
-    }
-
-    @ViewBuilder
-    private var searchBox: some View {
-        let placement = searchBoxPlacement()
-        let pos = placement.0
-        let rotation = placement.1
-        let w = metrics.chipWidth
-        let h = metrics.chipHeight
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(ink.opacity(0.75))
-            if searchText.isEmpty {
-                Text(searchHint)
-                    .font(.system(size: 14.5))
-                    .foregroundStyle(ink.opacity(0.45))
-            } else {
-                Text(searchText)
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(ink)
-                    .lineLimit(1)
-            }
-            // 闪烁光标：用 timeline 驱动，只在此视图存活时跑。
-            SearchCursor()
-                .frame(width: 1.5, height: 16)
-                .foregroundStyle(Color.accentColor)
-            Spacer(minLength: 0)
-        }
-        .padding(.leading, chipIconInset + 2)
-        .padding(.trailing, 10)
-        .frame(width: w, height: h)
-        .background { ChipBackdrop(radius: metrics.chipRadius) }
-        .overlay {
-            RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(0.7), lineWidth: 2)
-        }
-        .rotationEffect(rotation)
-        .position(pos)
-        .allowsHitTesting(false)
-    }
-
     /// 空页提示：始终保底一页，所以当这页没勾任何 app 时，在药丸该在的位置
     /// 画一行字 + 按钮，点一下打开设置的「面板」页去勾选 app。刻度是盘的一部分照常画。
     /// 文字块和 app 药丸用同一套玻璃底（ChipBackdrop），不直接浮在空里。
     @ViewBuilder
     private var emptyHint: some View {
-        if items.isEmpty {
-            let p = arcPoint(angle)
+        // 每页第 0 槽是搜索药丸，所以「只剩它」就等于没有内容（空页 / 搜索无结果）。
+        // 子目录例外：那里没有搜索药丸，空目录就是 items 为空。
+        let onlySearch = items.count == 1 && items.first?.kind == .search
+        if items.isEmpty || onlySearch {
+            // 避开第 0 槽的搜索药丸，画在第 1 颗之后。
+            let a = layout.arcAngle(for: metrics.chipStep * 1.4)
+            let p = arcPoint(a)
             // 贴左/右时把提示卡片放到 app 药丸那条中线上（弧点往里半颗药丸宽），
             // 避开外侧的刻度带；贴上下时仍用原来的小幅内移。
             let inset: CGFloat = (layout.edge == .left || layout.edge == .right)
@@ -655,7 +605,7 @@ struct RingView: View {
                             : layout.edge == .top ? p.y + inset : p.y
             VStack(spacing: 8) {
                 if searchActive {
-                    Text("没有匹配的 App")
+                    Text("没有匹配的结果")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(ink.opacity(0.9))
                 } else if isFolderPage {
@@ -912,36 +862,24 @@ struct RingView: View {
                     .font(.system(size: size * 0.5, weight: .semibold))
                     .foregroundStyle(ink.opacity(0.9))
             case .addFolder, .newFolder, .addFile, .newFile:
-                Circle()
-                    .fill(LinearGradient(colors: itemIconColors(item),
-                                         startPoint: .topLeading,
-                                         endPoint: .bottomTrailing))
+                gradientDisc(itemIconColors(item))
                 Image(systemName: actionIcon(for: item.kind))
                     .font(.system(size: size * (item.kind == .newFolder || item.kind == .newFile ? 0.44 : 0.5), weight: .semibold))
                     .foregroundStyle(.white.opacity(0.97))
             case .folder, .file:
-                Circle()
-                    .fill(LinearGradient(colors: itemIconColors(item),
-                                         startPoint: .topLeading,
-                                         endPoint: .bottomTrailing))
+                gradientDisc(itemIconColors(item))
                 Image(systemName: item.kind == .folder ? "folder.fill" : fileGlyph(for: item))
                     .font(.system(size: size * 0.46, weight: .medium))
                     .foregroundStyle(.white.opacity(0.97))
             case .appPage:
                 // 页落点药丸：用「一叠 app」的图标，跟文件夹/文件的自绘圆底同款。
-                Circle()
-                    .fill(LinearGradient(colors: itemIconColors(item),
-                                         startPoint: .topLeading,
-                                         endPoint: .bottomTrailing))
+                gradientDisc(itemIconColors(item))
                 Image(systemName: "square.stack.3d.up.fill")
                     .font(.system(size: size * 0.46, weight: .medium))
                     .foregroundStyle(.white.opacity(0.97))
             case .search:
                 // 搜索入口：蓝色渐变圆底 + 放大镜，跟其它虚拟入口同款。
-                Circle()
-                    .fill(LinearGradient(colors: [Color.blue, Color.cyan],
-                                         startPoint: .topLeading,
-                                         endPoint: .bottomTrailing))
+                gradientDisc([.blue, .cyan])
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: size * 0.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.97))
@@ -954,10 +892,7 @@ struct RingView: View {
                         // 放大到图标的直边刚好越过圆形边界，裁完才是满幅圆。
                         .frame(width: size * 1.26, height: size * 1.26)
                 } else {
-                    Circle()
-                        .fill(LinearGradient(colors: [item.color, item.deepColor],
-                                             startPoint: .topLeading,
-                                             endPoint: .bottomTrailing))
+                    gradientDisc([item.color, item.deepColor])
                     Text(item.glyph)
                         .font(.system(size: size * 0.47, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.96))
@@ -978,6 +913,17 @@ struct RingView: View {
                 Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
             }
         }
+    }
+
+    /// 自绘图标的渐变圆底。深色模式下压暗、降饱和，免得高饱和色块在深色盘面上太跳；
+    /// 浅色模式原样。只改圆底，叠在上面的白色符号不受影响。
+    private func gradientDisc(_ colors: [Color]) -> some View {
+        Circle()
+            .fill(LinearGradient(colors: colors,
+                                 startPoint: .topLeading,
+                                 endPoint: .bottomTrailing))
+            .brightness(scheme == .dark ? -0.38 : 0)
+            .saturation(scheme == .dark ? 0.6 : 1)
     }
 
     /// 文件夹页自绘图标的渐变色：跟 app 兜底图标共用 Apple 强调色板，
@@ -1011,7 +957,10 @@ struct RingView: View {
         let p = arcPoint(a)
         // 用拨盘显示名（有短名就用短名）算宽度，药丸才会跟着变短。
         let shownName = customNames[item.id] ?? item.name
-        let w = chipWidth(for: shownName)
+        // 搜索药丸固定用 searchWidth：静息态和输入态同宽，点击时不会突然变长；
+        // 也比满宽短一截，同时留得下「搜索…」占位文字和几个汉字的输入区。
+        let isSearchField = searchActive && item.kind == .search
+        let w = item.kind == .search ? metrics.searchWidth : chipWidth(for: shownName)
         let h = metrics.chipHeight
 
         // 贴左/右边时药丸水平、整颗沿法线往屏幕内挪半个身位；
@@ -1040,10 +989,16 @@ struct RingView: View {
                 HStack(spacing: 10) {
                     chipIcon(item, size: chipIconSize, isSelected: isSelected)
 
-                    Text(shownName)
-                        .font(.system(size: 14.5, weight: isSelected ? .medium : .regular))
-                        .foregroundStyle(ink.opacity(isSelected ? 1 : 0.82))
-                        .lineLimit(1)
+                    // 搜索态这颗药丸的文字交给覆盖在上面的 NSTextField，
+                    // SwiftUI 这里留空，避免同一段文字画两遍。
+                    if isSearchField {
+                        Text("")
+                    } else {
+                        Text(shownName)
+                            .font(.system(size: 14.5, weight: isSelected ? .medium : .regular))
+                            .foregroundStyle(ink.opacity(isSelected ? 1 : 0.82))
+                            .lineLimit(1)
+                    }
 
                     Spacer(minLength: 0)
                 }
@@ -1081,6 +1036,24 @@ struct RingView: View {
                                             ? PagePalette.color(for: pageIndex, scheme: scheme)
                                             : Color.white,
                                          themeOn: dialAppearance.themeColor))
+
+            // 搜索药丸：真输入框就是药丸内部的一块内容（占原来名称文字的位置）。
+            // 它跟药丸共用 position / opacity / scale / rotation，滚出可见区时一起淡出，
+            // 不会再出现「药丸没了、文字还钉在原地」的贴纸层。
+            if isSearchField {
+                let leftInset = chipIconInset + chipIconSize + 10
+                let rightInset: CGFloat = 12
+                let textWidth = max(w - leftInset - rightInset, 20)
+                SearchFieldView(field: searchField, hint: searchHint)
+                    .frame(width: textWidth, height: h)
+                    // 内嵌后输入框按自身固有高度（约 18pt）在 h 高的框里居中，
+                    // 文字天然落在药丸垂直中心，不需要旧版独立层的 9pt 下移补偿。
+                    // 水平按 HStack 的 leading 图标 + 间距、trailing 12 对齐文字区。
+                    .offset(x: (leftInset - rightInset) / 2)
+                    .scaleEffect(isSelected ? 1.02 : 0.98)
+                    .opacity(vis)
+                    .zIndex(2)
+            }
         }
         .rotationEffect(chipRotation)
         .position(pos)
@@ -1283,17 +1256,30 @@ private struct ArcBandShape: Shape {
 /// 之前就是因此一点都看不出来。改成叠一层 SwiftUI 覆盖层（跟悬停蓝底同一套，确实可见）：
 /// 正弦波 -1↔1，低谷压黑、高峰提白，双向起伏才明显。
 /// 用 TimelineView 逐帧算——本机裸 swiftc 下声明式动画不插值，逐帧最稳。
-/// 搜索框里的闪烁光标：本机裸 swiftc 下声明式动画不插值，照呼吸那套用
-/// TimelineView 逐帧算透明度，0.55 秒亮灭一次。
-private struct SearchCursor: View {
-    var body: some View {
-        TimelineView(.animation) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let on = (t / 0.55).rounded(.down).truncatingRemainder(dividingBy: 2) == 0
-            Rectangle()
-                .fill(Color.accentColor)
-                .opacity(on ? 0.9 : 0)
-        }
+/// 把控制器持有的 NSTextField 嵌进 SwiftUI 视图树。
+///
+/// 关键：这个 NSView 是药丸的子视图，不再由控制器 `addSubview` 到 layer 上。
+/// 药丸滑出可见区被 SwiftUI 移除时，输入框一起移除（文字自然跟着消失）；
+/// 药丸淡出/缩放/旋转时，输入框被同一套 modifier 带着走。输入框实例由控制器
+/// 持有，全局键盘事件仍直接喂它，accessory app 拿不到焦点的问题照旧绕过。
+private struct SearchFieldView: NSViewRepresentable {
+    let field: NSTextField
+    let hint: String
+
+    func makeNSView(context: Context) -> NSTextField {
+        // 同一实例可能在退出/再进搜索时被 SwiftUI 重新挂上；先摘掉旧父视图，
+        // 避免一个 NSView 同时挂在两处。
+        if field.superview != nil { field.removeFromSuperview() }
+        field.placeholderAttributedString = NSAttributedString(
+            string: hint,
+            attributes: [.font: field.font as Any,
+                         .foregroundColor: NSColor.placeholderTextColor])
+        return field
+    }
+
+    func updateNSView(_ nsView: NSTextField, context: Context) {
+        // 绝不在这里重置 stringValue / 选区：搜索时 SwiftUI 每帧都会重算 body，
+        // 重置会把正在输入的文字和光标冲掉。输入内容只由 NSTextField 自己持有。
     }
 }
 
