@@ -8,14 +8,18 @@ final class DragState: ObservableObject {
 
 /// 拨盘状态：`cur` 是指针当前对准的项（浮点，便于平滑滚动）。
 ///
-/// 输入只改 `target`，`cur` 由外部帧定时器每帧推进一次：触控板一次甩动后
-/// 系统会连着发 momentum 事件（一秒上百个），若每个事件都直接改 `cur`，
-/// SwiftUI 就得在一秒里重建上百次「液态玻璃药丸 + 带阴影的刻度带」，
-/// 渲染排队积压时会表现为「滚着滚着卡住」。记账和渲染解耦后，
-/// 一秒最多推进 60 次，手感还是 1:1。
+/// 惯性模型照 iOS UIScrollView / UIDatePicker 重做：
+/// - 跟手（gestureActive）：target 直接累加事件 delta，cur 一帧内贴合，1:1 不插值。
+/// - 松手：从最近 100ms 的轨迹点做时间加权回归求真实初速度（不是相邻两帧差分，
+///   那样 8ms 内 1px 抖动就能造出上百格/秒的假速度）；按 WWDC18 的投影公式
+///   `landing = target + v0·τ` 算出落点，吸附到最近整数格，再以「刚好滑到该格」
+///   的有效初速度做指数衰减。τ=0.499s 是 iOS `.normal` (0.998/ms) 的精确换算。
+/// - 每帧用精确积分 `cur += v·τ·(1-e^(-dt/τ))`，帧率无关；终点锁在整数格，
+///   不再等速度自然耗尽再突兀吸附。
+/// - 系统的 momentum 事件由控制器吞掉，不喂进来，避免两套惯性打架。
+/// 记账与渲染解耦：一帧最多推进一次，不因触控板每秒上百事件而反复重建玻璃。
 final class Wheel: ObservableObject {
     @Published var cur: CGFloat = 0
-    @Published var appeared = false
     /// 滚动位置条是否可见：只在竖向滚动时亮起，停手约 0.8 秒后淡出。
     /// 由控制器记账，视图只管按它淡入淡出。
     @Published var barVisible = false
@@ -46,13 +50,75 @@ final class Wheel: ObservableObject {
     /// 本次拉伸的起点；rubber 归零后再次拉伸会重记。用来算「拉到位花了多久」。
     private var pullBeganAt: Date? = nil
 
+    /// 触控板拖动时的即时目标（手指动到哪、逻辑位置跟到哪）。松手后不再由它驱动，
+    /// 改由 velocity 积分。外部读它只用于边界判定，仍保持有效。
     private(set) var target: CGFloat = 0
     private(set) var count: Int = 0
-    /// 最近一次输入是不是触控板/拖动的精确像素，决定这一帧怎么跟进。
+    /// 最近一次输入是不是触控板/拖动的精确像素。
     private(set) var precise = true
+
+    /// 最近一次估算出的速度（格/秒）。只用于「有没有速度可滑」的判定，
+    /// 滑行本身由 coastTarget 驱动，不再拿它逐帧积分。
+    private var velocity: CGFloat = 0
+    /// 是否正在惯性滑行。松手后由 releaseToCoast 启动，
+    /// cur 指数逼近 `coastTarget`（投影吸附后的整数格）。
+    private var coasting = false
+    /// 投影落点：松手瞬间由 `target + v0·τ` 投影并吸附到最近整数格。
+    private var coastTarget: CGFloat = 0
+    /// iOS `.normal` = 0.998 /ms → τ = -1/ln(0.998) = 0.499s。
+    /// 每过 τ 速度衰减到 1/e；半衰期 346ms。这就是 iOS 那条长尾。
+    private static let coastTau: TimeInterval = 0.499
+    /// 低于此速度（格/秒）不启动惯性，免得静止时微微一抖也滑半格。
+    private static let coastStop: CGFloat = 0.30
+    /// 明显甩动至少走一格（iOS 滚轮的分页手感：投影不足半格也认这次甩）。
+    private static let minFlickVelocity: CGFloat = 2.5
+
+    // MARK: 速度采样（最近 100ms 的时间加权回归）
+    private struct VelocitySample {
+        let t: TimeInterval   // timeIntervalSinceReferenceDate
+        let x: CGFloat        // 钳制后的 target（格）
+    }
+    private var samples: [VelocitySample] = []
+    /// 只留最近 100ms：窗口太长会把「先慢后快」甩动的末尾速度稀释掉。
+    private static let sampleWindow: TimeInterval = 0.10
+    /// 回归权重的时间常数：越靠近松手的点权重越大（50ms 衰减到 1/e）。
+    private static let weightTau: TimeInterval = 0.05
+
+    private func recordSample(_ x: CGFloat) {
+        let now = Date().timeIntervalSinceReferenceDate
+        samples.append(VelocitySample(t: now, x: x))
+        let cutoff = now - Self.sampleWindow
+        while samples.count > 2, samples[1].t < cutoff { samples.removeFirst() }
+    }
+
+    /// 时间加权最小二乘求斜率（格/秒）。相比「相邻两点差分」，
+    /// 它把 120Hz 里 1px 的采样抖动摊到十几个点上，松手速度才稳定、不忽快忽慢。
+    private func sampledVelocity() -> CGFloat {
+        guard samples.count >= 2, let last = samples.last else { return 0 }
+        // 采样过期（手势早结束了，或切页/搜索后才回来看）：返回 0，绝不拿旧速度重启滑行。
+        guard Date().timeIntervalSinceReferenceDate - last.t < Self.sampleWindow + 0.02 else { return 0 }
+        var sw: CGFloat = 0, sx: CGFloat = 0, st: CGFloat = 0
+        var stx: CGFloat = 0, stt: CGFloat = 0
+        for s in samples {
+            let age = last.t - s.t
+            let w = CGFloat(exp(-age / Self.weightTau))
+            let t = CGFloat(-age)   // 相对时间，避免大数相减丢精度
+            sw += w
+            sx += w * s.x
+            st += w * t
+            stx += w * t * s.x
+            stt += w * t * t
+        }
+        let denom = sw * stt - st * st
+        guard denom > 1e-9, denom.isFinite else { return 0 }
+        let v = (sw * stx - st * sx) / denom
+        return v.isFinite ? v : 0
+    }
 
     /// 最近一次滚动输入的时间。只有「手停了」才允许吸附，滚动中绝不插手。
     private var lastInput = Date.distantPast
+    /// 上次事件的时间，用来算事件间隔 → 瞬时速度。
+    private var lastEventTime = Date.distantPast
     /// 手指/滚轮手势是否还没结束。触控板 phase=.ended 才算真的松手；
     /// 手指停在板上不动时系统不再发事件，光靠 lastInput 超时会误判成松手，
     /// 于是刚滚到的位置被吸附/回弹带回去。松手前一律不自动改动位置。
@@ -65,8 +131,13 @@ final class Wheel: ObservableObject {
         // 切页/重摆直接落在整数格，免得停手后又缓缓吸一下看着像在跳。
         target = min(max(target, 0), CGFloat(max(count - 1, 0))).rounded()
         cur = target
+        velocity = 0
+        coasting = false
+        coastTarget = target
+        samples.removeAll()
         settling = false
         lastInput = .distantPast
+        lastEventTime = .distantPast
         gestureActive = false
         rubber = 0
         rubberVel = 0
@@ -81,18 +152,86 @@ final class Wheel: ObservableObject {
         guard position.isFinite else { return }
         target = min(max(position, 0), CGFloat(max(count - 1, 0))).rounded()
         cur = target
+        velocity = 0
+        coasting = false
+        coastTarget = target
+        samples.removeAll()
         settling = false
         lastInput = .distantPast
+        lastEventTime = .distantPast
     }
 
-    /// 累积目标位置。列表是有限的：滚到第一个 / 最后一个就停住。
+    /// 手指拖动中收到一个滚动事件：累积目标位置（1:1 跟手），
+    /// 并把「钳制后的位置 + 时间戳」记进 100ms 窗口。速度不在事件里算——
+    /// 相邻两事件只隔 8ms，1px 抖动就能算出 125px/s 的假速度，这正是忽快忽慢的来源。
+    /// 列表有限：target 钳在 [0, count-1]；撞到边界时位置不再变，回归自然算出 0。
     func nudge(_ delta: CGFloat, precise: Bool) {
-        guard delta.isFinite else { return }
+        guard delta.isFinite, abs(delta) > 0.0001 else { return }
+        // 零位移过滤很关键：.ended 事件先由 releaseToCoast() 启动惯性，
+        // 若这里再带 delta≈0 进来，会把刚启动的 coasting 取消、还刷新 lastInput。
         self.precise = precise
-        target = min(max(target + delta, 0), CGFloat(max(count - 1, 0)))
-        guard target.isFinite else { target = 0; return }
-        lastInput = Date()
+        let now = Date()
+        let raw = target + delta
+        target = min(max(raw, 0), CGFloat(max(count - 1, 0)))
+        guard target.isFinite else { target = 0; samples.removeAll(); return }
+        recordSample(target)
+        // 鼠标滚轮是离散事件（一次滚动一个点），回归窗口里凑不够 2 个点。
+        // 留一份单步估算作后备：原触控板走回归，鼠标用这个，不会丢掉惯性。
+        velocity = precise ? 0 : delta * 20
+        lastInput = now
+        lastEventTime = now
+        coasting = false   // 新输入打断正在滑行的尾巴，重新跟手
         settling = false
+    }
+
+    /// iOS 的投影吸附：landing = 松手位置 + v0·τ，取最近整数格。
+    /// 滑行期间 cur 精确指数逼近这个固定终点，而不是让速度自然耗尽再 rounded——
+    /// 后者会让甩动的「意图落点」和真实落点差半格，手感发飘。
+    private func beginCoast(_ measured: CGFloat) {
+        // 鼠标滚轮往往只有一个采样点，回归得 0；退回 nudge 里留的单步估算。
+        let raw = measured != 0 ? measured : (precise ? 0 : velocity)
+        // 鼠标滚轮的离散 delta 比触控板粗，压到 35%，尾巴短一些。
+        let v0 = raw * (precise ? 1 : 0.35)
+        var projected = target + v0 * CGFloat(Self.coastTau)
+        // 轻甩也要认：投影不足半格时按方向补一格，像 iOS 滚轮的分页。
+        if abs(projected - target) < 0.5, abs(v0) >= Self.minFlickVelocity {
+            projected = target + (v0 > 0 ? 0.51 : -0.51)
+        }
+        let lo: CGFloat = 0
+        let hi = CGFloat(max(count - 1, 0))
+        let snapped = min(max(projected.rounded(), lo), hi)
+        velocity = v0
+        // 没跨过半格 / 没速度：不滑，交给 settleIfIdle 把当前位置吸到最近格。
+        guard abs(v0) > Self.coastStop, abs(snapped - target) > 0.01 else {
+            coasting = false
+            samples.removeAll()
+            return
+        }
+        coastTarget = snapped
+        coasting = true
+        settling = false
+        samples.removeAll()   // 一次手势只启动一次，免得滑完又用旧速度重启
+    }
+
+    /// 松手：用最近 100ms 的加权速度锁定投影落点，之后由 advance 逐帧逼近。
+    /// 手指按住不动 40ms 再抬 → 判定为没有甩动，不滑（iOS/Android 同一规则）。
+    func releaseToCoast() {
+        if Date().timeIntervalSince(lastEventTime) > 0.04 {
+            samples.removeAll()
+            velocity = 0
+            coasting = false
+            return
+        }
+        beginCoast(sampledVelocity())
+    }
+
+    /// 鼠标滚轮没有 phase/.ended，靠帧回调在「停手一小会」时替它启动惯性。
+    /// 触控板走 releaseToCoast，不会进这里（gestureActive=true 时不满足）。
+    func coastIfMouseIdle() {
+        guard !coasting, !gestureActive else { return }
+        guard Date().timeIntervalSince(lastEventTime) > 0.09 else { return }
+        // 采样器自带过期判定：手势过去太久速度归零，不会滑完又用旧速度重启。
+        beginCoast(sampledVelocity())
     }
 
     /// 边界处朝外继续滚：按越界位移累加拉伸（**无上限**，拉多远算多远）。
@@ -169,12 +308,41 @@ final class Wheel: ObservableObject {
     }
 
     /// 推进一次。返回 true 表示 `cur` 变了、需要重绘。
-    /// - Parameter dt: 距上一次推进的真实秒数，用来把跟手速度从帧率里解耦。
+    /// - Parameter dt: 距上一次推进的真实秒数（CADisplayLink 的 vsync 间隔）。
     @discardableResult
     func advance(dt: TimeInterval = frame60) -> Bool {
         settleIfIdle()
         relaxRubber(dt: dt)
 
+        // ── 惯性滑行 ──────────────────────────────────────────
+        // 松手后不受事件驱动，精确指数逼近投影终点 coastTarget。
+        // x(t) = T + (x0-T)·e^(-t/τ)，等价于 v(t)=v0·e^(-t/τ) 的位移积分，
+        // 但用「剩余距离 × 衰减因子」逐步逼近：帧率无关，且终点精确锁在投影格。
+        if coasting {
+            let prev = cur
+            let decay = CGFloat(exp(-dt / Self.coastTau))
+            cur += (coastTarget - cur) * (1 - decay)
+            velocity *= decay
+            // 列表有限：投影时已钳过，这里只兜底防 count 中途变小。
+            let lo: CGFloat = 0
+            let hi = CGFloat(max(count - 1, 0))
+            var hitEdge = false
+            if cur < lo { cur = lo; hitEdge = true }
+            if cur > hi { cur = hi; hitEdge = true }
+            target = cur   // 跟住，边界判定（consumeEdgeScroll）读的是 target
+
+            // 距离终点不足 0.004 格（约 0.2pt）：直接落位，不留亚像素尾巴。
+            if abs(coastTarget - cur) < 0.004 || hitEdge {
+                cur = coastTarget
+                target = coastTarget
+                velocity = 0
+                coasting = false
+                settling = false
+            }
+            return cur != prev || !coasting
+        }
+
+        // ── 手指拖动中：cur 跟 target ──────────────────────────
         let delta = target - cur
         guard delta.isFinite else {
             cur = target
@@ -200,7 +368,7 @@ final class Wheel: ObservableObject {
         if precise {
             cur = target          // 触控板 / 拖动：一帧内直接对齐，1:1 跟手
         } else {
-            cur += delta * Self.ease(0.40, dt: dt)   // 鼠标滚轮：短过渡，不瞬移
+            cur += delta * Self.ease(0.40, dt: dt)   // 键盘/搜索的离散步进：短过渡
         }
         return true
     }
@@ -211,6 +379,7 @@ final class Wheel: ObservableObject {
     /// 否则刚滚到的非整数位置会被吸回上一格，看着就像「还没松手就往回弹」。
     private func settleIfIdle() {
         guard !settling else { return }
+        guard !coasting else { return }   // 惯性滑行中绝不吸附，否则滑到一半被拽回整数格
         guard !gestureActive else { return }
         guard Date().timeIntervalSince(lastInput) > 0.22 else { return }
         guard abs(target - cur) < 0.02 else { return }
@@ -241,6 +410,10 @@ final class DialAppearance: ObservableObject {
     @Published var motionStyle: MotionStyle {
         didSet { UserDefaults.standard.set(motionStyle.rawValue, forKey: PrefKey.motionStyle) }
     }
+    /// 拨盘主题预设：缺省=原生。非原生主题会覆盖整盘底色、刻度、选中环等配色。
+    @Published var theme: DialTheme {
+        didSet { UserDefaults.standard.set(theme.rawValue, forKey: PrefKey.dialTheme) }
+    }
     init() {
         let defaults = UserDefaults.standard
         // 没存过 = 默认开；只有显式关掉才写 false。
@@ -255,6 +428,8 @@ final class DialAppearance: ObservableObject {
         // 动效样式：没存过 = 流光。
         motionStyle = MotionStyle(rawValue: defaults.string(forKey: PrefKey.motionStyle) ?? "")
             ?? .flow
+        // 拨盘主题：没存过 = 原生。
+        theme = DialTheme(rawValue: defaults.string(forKey: PrefKey.dialTheme) ?? "") ?? .native
     }
 
     /// 从 UserDefaults 重新载入（导入配置后调用）。直接赋值会触发 didSet 回写，
@@ -270,6 +445,8 @@ final class DialAppearance: ObservableObject {
         // 动效样式：没存过 = 流光。
         motionStyle = MotionStyle(rawValue: defaults.string(forKey: PrefKey.motionStyle) ?? "")
             ?? .flow
+        // 拨盘主题：没存过 = 原生。
+        theme = DialTheme(rawValue: defaults.string(forKey: PrefKey.dialTheme) ?? "") ?? .native
     }
 }
 
@@ -288,6 +465,7 @@ private struct DialBackdrop: View, Equatable {
     let layout: BandLayout
     let showBackdrop: Bool
     let showTickGlass: Bool
+    let theme: DialTheme
     let scheme: ColorScheme
 
     private var center: CGPoint { layout.center }
@@ -349,20 +527,21 @@ private struct DialBackdrop: View, Equatable {
             endPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 1),
                                 y: angle == 0 ? 1 : (angle == .pi ? 0 : 0.5))
         )
+        let tint: Color = theme == .native
+            ? (scheme == .dark ? Color.black.opacity(0.16) : Color.white.opacity(0.10))
+            : theme.backdropTint
+        let fallbackTint: Color = theme == .native
+            ? (scheme == .dark ? Color.black.opacity(0.06) : Color.white.opacity(0.09))
+            : theme.backdropTint.opacity(0.7)
         return Group {
             if #available(macOS 26.0, *) {
                 band.fill(.clear)
-                    .glassEffect(.regular
-                                    .tint(scheme == .dark ? Color.black.opacity(0.16)
-                                                          : Color.white.opacity(0.10))
-                                    .interactive(false),
-                                 in: band)
+                    .glassEffect(.regular.tint(tint).interactive(false), in: band)
                     .materialActiveAppearance(.active)
                     .environment(\.appearsActive, true)
             } else {
                 band.fill(.ultraThinMaterial)
-                    .overlay(band.fill(scheme == .dark ? Color.black.opacity(0.06)
-                                                       : Color.white.opacity(0.09)))
+                    .overlay(band.fill(fallbackTint))
             }
         }
         .mask(band.fill(fade))
@@ -405,25 +584,495 @@ private struct DialBackdrop: View, Equatable {
             endPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 1),
                                 y: angle == 0 ? 1 : (angle == .pi ? 0 : 0.5))
         )
+        let tickTint: Color = theme == .native
+            ? (scheme == .dark ? Color.black.opacity(0.22) : Color.white.opacity(0.14))
+            : theme.backdropTint.opacity(0.8)
+        let tickFallback: Color = theme == .native
+            ? (scheme == .dark ? Color.black.opacity(0.20) : Color.white.opacity(0.28))
+            : theme.backdropTint.opacity(0.9)
         return Group {
             if #available(macOS 26.0, *) {
                 // tint 压到药丸的一半上下：只托底、不抢眼。
                 band.fill(.clear)
-                    .glassEffect(.regular
-                                    .tint(scheme == .dark ? Color.black.opacity(0.22)
-                                                          : Color.white.opacity(0.14))
-                                    .interactive(false),
-                                 in: band)
+                    .glassEffect(.regular.tint(tickTint).interactive(false), in: band)
                     .materialActiveAppearance(.active)
                     .environment(\.appearsActive, true)
             } else {
                 band.fill(.ultraThinMaterial)
-                    .overlay(band.fill(scheme == .dark ? Color.black.opacity(0.20)
-                                                       : Color.white.opacity(0.28)))
+                    .overlay(band.fill(tickFallback))
             }
         }
         .mask(band.fill(fade))
         .allowsHitTesting(false)
+    }
+}
+
+// MARK: - 主题氛围动画层
+//
+// 非原生主题专属的轻量动画：霓虹沿弧扫过的青光带 + 灯管闪烁；樱花沿盘长轴
+// 缓缓飘落、旋转的花瓣。单独一层，不进静态盘底——参数只有 theme/metrics/layout，
+// 滚动时 cur 每帧变化本层被 Equatable 跳过；动画由内部 TimelineView 自己的时钟推进。
+// 原生主题返回 EmptyView，零开销。
+
+private struct ThemeAmbience: View, Equatable {
+    let theme: DialTheme
+    let metrics: RingMetrics
+    let layout: BandLayout
+
+    var body: some View {
+        Group {
+            switch theme {
+            case .native:
+                EmptyView()
+            case .neon:
+                NeonFlow(metrics: metrics, layout: layout)
+            case .sakura:
+                SakuraPetals(metrics: metrics, layout: layout)
+            case .cny:
+                CNYFireworks(metrics: metrics, layout: layout)
+            case .cnyPaper:
+                CNYPaperCuts(metrics: metrics, layout: layout)
+            case .macaron:
+                MacaronBubbles(metrics: metrics, layout: layout)
+            case .galaxy:
+                GalaxyStars(metrics: metrics, layout: layout)
+            }
+        }
+        .frame(width: layout.size.width, height: layout.size.height)
+    }
+}
+
+/// 霓虹：一道青光沿弧带来回扫过，亮度随时间轻微起伏（灯管闪烁感）。
+/// 逐帧只重画一条窄扇环 + 渐变，不碰整盘玻璃。
+private struct NeonFlow: View {
+    let metrics: RingMetrics
+    let layout: BandLayout
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            // 三角波：7 秒从一端扫到另一端，再折返
+            let cycle = (t / 7).truncatingRemainder(dividingBy: 2)
+            let phase = cycle <= 1 ? cycle : 2 - cycle
+            let offset = -metrics.tickSpan + 2 * metrics.tickSpan * phase
+            let a = layout.arcAngle(for: offset)
+            let flicker = 0.82 + 0.18 * sin(t * 2.3)
+
+            let center = layout.center
+            let half: CGFloat = 0.08
+            let rIn = metrics.tickRadius - 18
+            let rOut = metrics.arcRadius + metrics.chipWidth + 6
+            let rMid = (rIn + rOut) / 2
+            // 光带中心与切向：渐变沿切向铺，中间亮两端透明
+            let bx = center.x + cos(a) * rMid
+            let by = center.y + sin(a) * rMid
+            let tx = -sin(a), ty = cos(a)
+            let spanPx = rMid * half
+            let p1 = UnitPoint(x: (bx - tx * spanPx) / layout.size.width,
+                               y: (by - ty * spanPx) / layout.size.height)
+            let p2 = UnitPoint(x: (bx + tx * spanPx) / layout.size.width,
+                               y: (by + ty * spanPx) / layout.size.height)
+            let beam = LinearGradient(
+                gradient: Gradient(stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: Color(red: 0.28, green: 0.90, blue: 1.0).opacity(0.30 * flicker), location: 0.5),
+                    .init(color: .clear, location: 1),
+                ]), startPoint: p1, endPoint: p2)
+
+            return Path { p in
+                let steps = 16
+                var outer: [CGPoint] = []
+                var inner: [CGPoint] = []
+                for i in 0...steps {
+                    let aa = a - half + 2 * half * CGFloat(i) / CGFloat(steps)
+                    outer.append(CGPoint(x: center.x + cos(aa) * rOut,
+                                         y: center.y + sin(aa) * rOut))
+                    inner.append(CGPoint(x: center.x + cos(aa) * rIn,
+                                         y: center.y + sin(aa) * rIn))
+                }
+                p.addLines(outer + inner.reversed())
+                p.closeSubpath()
+            }
+            .fill(beam)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+/// 樱花：几片淡粉花瓣沿盘长轴缓缓飘落、旋转。相位/速度/大小错开，避免整齐划一。
+private struct SakuraPetals: View {
+    let metrics: RingMetrics
+    let layout: BandLayout
+
+    /// lane = 花瓣在短轴上的固定车道（0~1 的比例），分散开才不会被药丸全盖住。
+    private let petals: [(phase: Double, speed: Double, size: CGFloat, lane: CGFloat, sway: Double)] = [
+        (0.00, 13, 13, 0.18, 0.6), (0.18, 17, 11, 0.78, 1.1), (0.37, 15, 14, 0.32, 0.8),
+        (0.55, 19, 10, 0.88, 1.3), (0.72, 14, 12, 0.10, 0.9), (0.89, 16, 11, 0.62, 1.2),
+    ]
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let vertical = layout.edge == .left || layout.edge == .right
+            let long = vertical ? layout.size.height : layout.size.width
+            let short = vertical ? layout.size.width : layout.size.height
+
+            return ZStack {
+                ForEach(petals.indices, id: \.self) { i in
+                    let petal = petals[i]
+                    let prog = ((t / petal.speed) + petal.phase).truncatingRemainder(dividingBy: 1)
+                    let along = prog * (long + 40) - 20
+                    let sway = sin(t * 1.6 + petal.phase * 10) * 8 * petal.sway
+                    let rot = Angle(degrees: t * 26 * (i % 2 == 0 ? 1 : -1) + petal.phase * 360)
+                    let lanePos = short * petal.lane + sway
+                    let cx = vertical ? lanePos : along
+                    let cy = vertical ? along : lanePos
+                    // 两端淡入淡出，避免花瓣在边界硬切
+                    let edgeFade = min(1, min(prog, 1 - prog) * 8)
+
+                    PetalShape()
+                        .fill(Color(red: 1.0, green: 0.80, blue: 0.88).opacity(0.62 * edgeFade))
+                        .frame(width: petal.size, height: petal.size * 0.7)
+                        .rotationEffect(rot)
+                        .position(x: cx, y: cy)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+/// 一片花瓣：两头尖、中间鼓的柳叶形。
+private struct PetalShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.midY))
+        p.addCurve(to: CGPoint(x: rect.maxX, y: rect.midY),
+                   control1: CGPoint(x: rect.midX, y: rect.minY),
+                   control2: CGPoint(x: rect.midX, y: rect.minY))
+        p.addCurve(to: CGPoint(x: rect.minX, y: rect.midY),
+                   control1: CGPoint(x: rect.midX, y: rect.maxY),
+                   control2: CGPoint(x: rect.midX, y: rect.maxY))
+        return p
+    }
+}
+
+/// 春节：几簇金色烟花在盘面上错峰炸开——光线从中心放射扩散 + 淡出，
+/// 炸开后带几颗缓缓下坠的火星。逐帧只画几条线，轻量、不碰玻璃。
+private struct CNYFireworks: View {
+    let metrics: RingMetrics
+    let layout: BandLayout
+
+    /// 每簇烟花：周期（秒）、相位、在盘面上的落点比例（短轴/长轴 0~1）、条数。
+    private let bursts: [(period: Double, phase: Double, lane: CGFloat, along: CGFloat, rays: Int)] = [
+        (9.0, 0.0, 0.30, 0.28, 12),
+        (11.5, 0.45, 0.72, 0.62, 10),
+        (13.0, 0.72, 0.48, 0.82, 14),
+    ]
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let vertical = layout.edge == .left || layout.edge == .right
+            let long = vertical ? layout.size.height : layout.size.width
+            let short = vertical ? layout.size.width : layout.size.height
+
+            return ZStack {
+                ForEach(bursts.indices, id: \.self) { i in
+                    let b = bursts[i]
+                    let raw = ((t / b.period) + b.phase).truncatingRemainder(dividingBy: 1)
+                    // 烟花寿命占周期的前 45%，其余时间空着，避免满屏一直炸。
+                    let life = raw / 0.45
+                    if life < 1 {
+                        let cx = vertical ? short * b.lane : long * b.along
+                        let cy = vertical ? long * b.along : short * b.lane
+                        let ease = 1 - pow(1 - life, 2)       // 扩散：先快后慢
+                        let fade = pow(1 - life, 1.4)         // 淡出
+                        let radius = 6 + ease * 34
+                        let gold = Color(red: 1.0, green: 0.82, blue: 0.36)
+
+                        ZStack {
+                            // 放射光线：外端更亮，内端淡，像炸开的火花
+                            ForEach(0..<b.rays, id: \.self) { r in
+                                let ang = Angle(degrees: Double(r) * (360.0 / Double(b.rays)) + b.phase * 40)
+                                Capsule()
+                                    .fill(gold.opacity(0.65 * fade))
+                                    .frame(width: 1.6, height: 9)
+                                    .offset(y: -radius)
+                                    .rotationEffect(ang)
+                            }
+                            // 中心闪点
+                            Circle()
+                                .fill(Color.white.opacity(0.85 * fade))
+                                .frame(width: 3.5, height: 3.5)
+                        }
+                        .position(x: cx, y: cy)
+                    }
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+/// 春节·剪纸：几朵米白剪纸窗花在盘面上错峰淡淡浮现、缓慢旋转，像窗花贴上又隐去。
+/// 用对称花瓣 + 中心镂空 + 菱形点睛，红底上呈现剪纸的镂空感。轻量 TimelineView。
+private struct CNYPaperCuts: View {
+    let metrics: RingMetrics
+    let layout: BandLayout
+
+    /// 周期、相位、落点（短轴/长轴比例）、大小、花瓣数。
+    private let cuts: [(period: Double, phase: Double, lane: CGFloat, along: CGFloat, size: CGFloat, petals: Int)] = [
+        (10.0, 0.00, 0.28, 0.26, 40, 8),
+        (12.5, 0.42, 0.74, 0.60, 32, 6),
+        (14.0, 0.70, 0.46, 0.84, 36, 8),
+    ]
+
+    private static let paper = Color(red: 1.0, green: 0.93, blue: 0.82)
+
+    /// 单个窗花的显隐/位移，拆出来减轻 ViewBuilder 类型推断。
+    private func place(_ i: Int, _ t: Double, vertical: Bool, long: CGFloat, short: CGFloat) -> some View {
+        let c = cuts[i]
+        let raw = ((t / c.period) + c.phase).truncatingRemainder(dividingBy: 1)
+        let vis = raw < 0.25 ? raw / 0.25 : (raw < 0.70 ? 1 : (1 - raw) / 0.30)
+        let opacity = 0.34 * vis
+        let grow = 0.7 + 0.3 * min(1, raw / 0.25)
+        let cx = vertical ? short * c.lane : long * c.along
+        let cy = vertical ? long * c.along : short * c.lane
+        let rot = Angle(degrees: t * 5 * (i % 2 == 0 ? 1 : -1))
+
+        return PaperCutFlower(size: c.size, petals: c.petals, color: Self.paper)
+            .opacity(opacity)
+            .scaleEffect(grow)
+            .rotationEffect(rot)
+            .position(x: cx, y: cy)
+    }
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let vertical = layout.edge == .left || layout.edge == .right
+            let long = vertical ? layout.size.height : layout.size.width
+            let short = vertical ? layout.size.width : layout.size.height
+
+            return ZStack {
+                ForEach(cuts.indices, id: \.self) { i in
+                    place(i, t, vertical: vertical, long: long, short: short)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+/// 一朵剪纸窗花：一圈对称花瓣 + 中心镂空小圆 + 花瓣尖的菱点。
+private struct PaperCutFlower: View {
+    let size: CGFloat
+    let petals: Int
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            // 对称花瓣：每片是一片柳叶，绕中心均分
+            ForEach(0..<petals, id: \.self) { i in
+                PetalShape()
+                    .fill(color)
+                    .frame(width: size * 0.34, height: size * 0.5)
+                    .offset(y: -size * 0.32)
+                    .rotationEffect(.degrees(Double(i) * (360.0 / Double(petals))))
+            }
+            // 中心镂空：红色实心圆挖掉中心（盖在花瓣上，露出红底）
+            Circle()
+                .fill(Color(red: 0.52, green: 0.06, blue: 0.07))
+                .frame(width: size * 0.22, height: size * 0.22)
+            Circle()
+                .fill(color)
+                .frame(width: size * 0.08, height: size * 0.08)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// 马卡龙：几颗粉彩奶油泡泡沿盘长轴缓缓上浮，轻微左右摇、明暗呼吸。
+/// 三色（薄荷/蜜桃/薰衣草）错峰，浅色盘底上是柔和的甜品气泡感。逐帧只画几个圆。
+private struct MacaronBubbles: View {
+    let metrics: RingMetrics
+    let layout: BandLayout
+
+    /// 周期、相位、短轴车道、大小、颜色索引。
+    private let bubbles: [(period: Double, phase: Double, lane: CGFloat, size: CGFloat, tint: Int)] = [
+        (16, 0.00, 0.22, 13, 0), (20, 0.30, 0.76, 9, 1), (18, 0.58, 0.40, 11, 2),
+        (22, 0.12, 0.88, 8, 1), (17, 0.74, 0.14, 10, 0), (19, 0.45, 0.62, 12, 2),
+    ]
+    private static let tints: [Color] = [
+        Color(red: 0.55, green: 0.84, blue: 0.74),   // 薄荷
+        Color(red: 1.00, green: 0.73, blue: 0.72),   // 蜜桃
+        Color(red: 0.76, green: 0.64, blue: 0.90),   // 薰衣草
+    ]
+
+    /// 拆出来减轻 ViewBuilder 类型推断。
+    private func place(_ i: Int, _ t: Double, vertical: Bool, long: CGFloat, short: CGFloat) -> some View {
+        let b = bubbles[i]
+        let prog = ((t / b.period) + b.phase).truncatingRemainder(dividingBy: 1)
+        // 从长轴一端浮到另一端
+        let along = prog * (long + 40) - 20
+        let sway = sin(t * 1.1 + b.phase * 12) * 7
+        let lanePos = short * b.lane + sway
+        let cx = vertical ? lanePos : along
+        let cy = vertical ? along : lanePos
+        // 两端淡入淡出，避免硬切
+        let edgeFade = min(1, min(prog, 1 - prog) * 8)
+        let breathe = 0.92 + 0.08 * sin(t * 1.7 + b.phase * 6)
+        let color = Self.tints[b.tint]
+
+        return ZStack {
+            Circle().fill(color.opacity(0.34 * edgeFade))
+            // 一圈稍深的描边，泡泡才不是纯色块
+            Circle().strokeBorder(color.opacity(0.42 * edgeFade), lineWidth: 1)
+            // 左上高光点
+            Circle()
+                .fill(Color.white.opacity(0.55 * edgeFade))
+                .frame(width: b.size * 0.24, height: b.size * 0.24)
+                .offset(x: -b.size * 0.22, y: -b.size * 0.22)
+        }
+        .frame(width: b.size, height: b.size)
+        .scaleEffect(breathe)
+        .position(x: cx, y: cy)
+    }
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let vertical = layout.edge == .left || layout.edge == .right
+            let long = vertical ? layout.size.height : layout.size.width
+            let short = vertical ? layout.size.width : layout.size.height
+
+            return ZStack {
+                ForEach(bubbles.indices, id: \.self) { i in
+                    place(i, t, vertical: vertical, long: long, short: short)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+/// 星空：十几颗星点按各自频率明暗闪烁，一道流星每隔一段时间斜掠过盘面。
+/// 星点是小圆 + 十字光芒，流星是一条带尾巴的渐隐线。逐帧只画小几何，不碰玻璃。
+private struct GalaxyStars: View {
+    let metrics: RingMetrics
+    let layout: BandLayout
+
+    /// 星点：短轴/长轴落点比例、大小、闪烁相位、速度。
+    private let stars: [(lane: CGFloat, along: CGFloat, size: CGFloat, phase: Double, speed: Double)] = [
+        (0.16, 0.12, 2.2, 0.0, 1.3), (0.78, 0.20, 1.6, 0.4, 1.9), (0.42, 0.30, 2.6, 0.2, 1.1),
+        (0.88, 0.44, 1.8, 0.7, 1.6), (0.28, 0.52, 1.5, 0.5, 2.1), (0.62, 0.62, 2.4, 0.1, 1.4),
+        (0.10, 0.70, 1.7, 0.8, 1.8), (0.72, 0.80, 2.0, 0.3, 1.2), (0.48, 0.90, 1.5, 0.6, 2.0),
+        (0.34, 0.18, 1.4, 0.9, 2.3), (0.90, 0.72, 2.1, 0.15, 1.5), (0.20, 0.86, 1.6, 0.55, 1.7),
+    ]
+
+    private func starPlace(_ i: Int, _ t: Double, vertical: Bool, long: CGFloat, short: CGFloat) -> some View {
+        let s = stars[i]
+        let cx = vertical ? short * s.lane : long * s.along
+        let cy = vertical ? long * s.along : short * s.lane
+        let twinkle = 0.35 + 0.65 * (0.5 + 0.5 * sin(t * s.speed + s.phase * 8))
+        return ZStack {
+            Circle()
+                .fill(Color(red: 0.86, green: 0.82, blue: 1.0).opacity(0.90 * twinkle))
+                .frame(width: s.size, height: s.size)
+            // 大一点的星才加十字光芒
+            if s.size >= 2.2 {
+                Capsule()
+                    .fill(Color.white.opacity(0.42 * twinkle))
+                    .frame(width: 0.8, height: s.size * 2.6)
+                Capsule()
+                    .fill(Color.white.opacity(0.42 * twinkle))
+                    .frame(width: s.size * 2.6, height: 0.8)
+            }
+        }
+        .position(x: cx, y: cy)
+    }
+
+    /// 流星：3 道错峰斜掠。每道头亮尾淡，尾巴沿运动方向旋转、真正连在头后面。
+    /// period 周期、phase 相位、laneStart 短轴起点、laneSweep 短轴跨度（正右下/负右上）、tail 尾长。
+    private let meteors: [(period: Double, phase: Double, laneStart: CGFloat, laneSweep: CGFloat, tail: CGFloat)] = [
+        (9.0, 0.00, 0.05, 1.30, 64),
+        (11.0, 0.36, 0.92, -1.20, 54),
+        (13.0, 0.68, 0.45, 1.00, 48),
+    ]
+    private let meteorVisible = 0.42   // 一轮里前 42% 时间在划，其余空档
+
+    private func meteorAt(_ i: Int, _ t: Double, vertical: Bool, long: CGFloat, short: CGFloat) -> AnyView {
+        let m = meteors[i]
+        let raw = ((t / m.period) + m.phase).truncatingRemainder(dividingBy: 1)
+        let p = raw / meteorVisible
+        if p >= 1 { return AnyView(EmptyView()) }
+        // 两端淡入淡出，避免开头/结尾硬切
+        let fade = min(1, p * 5, (1 - p) * 5)
+
+        // 头的位置：沿长轴 -8%→108%，短轴按 laneStart→laneStart+sweep 斜移
+        let along = long * (-0.08 + 1.16 * p)
+        let lane = short * (m.laneStart + m.laneSweep * p)
+        let hx = vertical ? lane : along
+        let hy = vertical ? along : lane
+
+        // 运动方向（屏幕坐标）：长轴跨度 + 短轴跨度的向量
+        let vAlong = long * 1.16
+        let vLane = short * m.laneSweep
+        let vx = vertical ? vLane : vAlong
+        let vy = vertical ? vAlong : vLane
+        let vlen = max(1, sqrt(vx * vx + vy * vy))
+        // 尾巴末端 = 头往运动反方向退 tail 长度
+        let tx = hx - vx / vlen * m.tail
+        let ty = hy - vy / vlen * m.tail
+        // 拖尾胶囊沿「尾→头」方向旋转，跟斜掠轨迹严格对齐
+        let angle = atan2(vy, vx) * 180 / .pi
+        let midX = (hx + tx) / 2, midY = (hy + ty) / 2
+
+        let tail = LinearGradient(
+            gradient: Gradient(stops: [
+                .init(color: Color(red: 0.78, green: 0.70, blue: 1.0).opacity(0.0), location: 0),
+                .init(color: Color(red: 0.88, green: 0.80, blue: 1.0).opacity(0.85 * fade), location: 1),
+            ]), startPoint: .leading, endPoint: .trailing)
+
+        return AnyView(
+            ZStack {
+                // 外层不再定位；各元素都用盘面绝对坐标，避免偏移叠加。
+                Capsule()
+                    .fill(tail)
+                    .frame(width: m.tail, height: 2.6)
+                    .rotationEffect(.degrees(angle))
+                    .position(x: midX, y: midY)
+                // 头上一圈柔光 + 白亮点，跟随头部坐标
+                Circle()
+                    .fill(Color(red: 0.82, green: 0.74, blue: 1.0).opacity(0.42 * fade))
+                    .frame(width: 12, height: 12)
+                    .position(x: hx, y: hy)
+                Circle()
+                    .fill(Color.white.opacity(1.0 * fade))
+                    .frame(width: 4, height: 4)
+                    .position(x: hx, y: hy)
+            }
+        )
+    }
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let vertical = layout.edge == .left || layout.edge == .right
+            let long = vertical ? layout.size.height : layout.size.width
+            let short = vertical ? layout.size.width : layout.size.height
+
+            return ZStack {
+                ForEach(stars.indices, id: \.self) { i in
+                    starPlace(i, t, vertical: vertical, long: long, short: short)
+                }
+                ForEach(meteors.indices, id: \.self) { i in
+                    meteorAt(i, t, vertical: vertical, long: long, short: short)
+                }
+            }
+            .allowsHitTesting(false)
+        }
     }
 }
 
@@ -442,7 +1091,6 @@ struct RingView: View {
     let rubber: CGFloat
     /// 下拉刷新式提示文案，nil=不显示。拉到边界外由控制器按到位状态写。
     let pullHint: String?
-    let appeared: Bool
     /// 滚动位置条是否可见：不滚动时隐藏，滚动时淡入。
     let barVisible: Bool
     /// 切页过渡：整层的不透明度与沿屏幕边方向的位移。
@@ -498,10 +1146,17 @@ struct RingView: View {
 
     /// 跟着系统外观走的墨色：深色模式白、浅色模式黑。
     private var ink: Color { scheme == .dark ? .white : .black }
+    /// 拨盘内文字色：原生走系统墨色，非原生主题走主题文字色（暗底上才看得清）。
+    private var chipInk: Color { dialAppearance.theme == .native ? ink : dialAppearance.theme.chipText }
 
     /// 反色描边：墨色融进背景时（黑刻度压在深色湖水上、白刻度压在浅色雪地上）
     /// 这圈淡边把轮廓勾出来。深浅各取反色，两端都保证看得清。
     private var edge: Color { scheme == .dark ? .black : .white }
+
+    /// 主题刻度色：原生沿用系统墨色，非原生用主题强调色。
+    private var themeInk: Color { dialAppearance.theme == .native ? ink : dialAppearance.theme.accent }
+    /// 主题刻度的反色描边：非原生主题压在深色底上，统一用淡黑勾边。
+    private var themeEdge: Color { dialAppearance.theme == .native ? edge : Color.black.opacity(0.45) }
 
     /// 刻度和滚动条共用的一根线的规格，保证两者长度、粗细完全一致。
     /// 刻度自身只有「每 3 根的长刻度」会额外粗到 3.9，那是刻度的强调，不参与对齐。
@@ -527,9 +1182,9 @@ struct RingView: View {
             }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
-        .opacity(appeared ? 1 : 0)
-        .scaleEffect(appeared ? 1 : 0.94, anchor: .center)
-        .animation(.easeOut(duration: 0.16), value: appeared)
+        // 出现/消失动画统一在窗口层做（alpha + 贴边方向 8pt 位移，见
+        // RingController.animatePanel）。这里曾有一层 opacity+scale 0.94→1 的
+        // SwiftUI 动画，跟窗口层不同拍，且中心缩放是"抖动感"的来源，已删。
     }
 
     private var content: some View {
@@ -541,9 +1196,15 @@ struct RingView: View {
             // 这是滚动流畅度的关键：滚动时只有药丸/刻度/滚动条这些真正要动的层更新。
             DialBackdrop(metrics: metrics,
                          layout: layout,
-                         showBackdrop: dialAppearance.backdrop,
-                         showTickGlass: dialAppearance.tickGlass,
+                         showBackdrop: dialAppearance.backdrop || dialAppearance.theme != .native,
+                         showTickGlass: dialAppearance.tickGlass || dialAppearance.theme != .native,
+                         theme: dialAppearance.theme,
                          scheme: scheme)
+                .equatable()
+            // 主题氛围动画层：非原生主题专属（霓虹流动光 / 樱花飘落）。
+            // 单独一层、不进静态盘底，封成 Equatable 让滚动时跳过重建；
+            // 动画由内部 TimelineView 自己的时钟推进，不依赖父视图重绘。
+            ThemeAmbience(theme: dialAppearance.theme, metrics: metrics, layout: layout)
                 .equatable()
             // 滚动条压在窗口最边上，得先画，否则会盖住药丸。
             scrollBar
@@ -574,7 +1235,7 @@ struct RingView: View {
                             : layout.edge == .top ? p.y + inset : p.y
             Text(text)
                 .font(.system(size: 12.5, weight: .regular))
-                .foregroundStyle(ink.opacity(0.55))
+                .foregroundStyle(chipInk.opacity(0.55))
                 .lineLimit(1)
                 .fixedSize()
                 .blur(radius: 0.6)
@@ -607,34 +1268,34 @@ struct RingView: View {
                 if searchActive {
                     Text("没有匹配的结果")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(ink.opacity(0.9))
+                        .foregroundStyle(chipInk.opacity(0.9))
                 } else if isFolderPage {
                     Text(folderAtTop ? "还没有添加文件夹" : "这个文件夹是空的")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(ink.opacity(0.9))
+                        .foregroundStyle(chipInk.opacity(0.9))
                     if folderAtTop {
                         Text("拖文件夹到拨盘上，或点下面的按钮")
                             .font(.system(size: 11.5, weight: .regular))
-                            .foregroundStyle(ink.opacity(0.62))
+                            .foregroundStyle(chipInk.opacity(0.62))
                             .multilineTextAlignment(.center)
                     }
                 } else if isFilePage {
                     // 常驻「添加文件」入口已去掉：直接把文件 / 文件夹拖到拨盘上即可收录。
                     Text("还没有文件")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(ink.opacity(0.9))
+                        .foregroundStyle(chipInk.opacity(0.9))
                     Text("把文件或文件夹拖到这里")
                         .font(.system(size: 11.5, weight: .regular))
-                        .foregroundStyle(ink.opacity(0.62))
+                        .foregroundStyle(chipInk.opacity(0.62))
                         .multilineTextAlignment(.center)
                 } else if isRecentPage || isFrequentPage {
                     Text("还没有使用记录")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(ink.opacity(0.9))
+                        .foregroundStyle(chipInk.opacity(0.9))
                 } else {
                     Text("这页还没有 app")
                         .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(ink.opacity(0.9))
+                        .foregroundStyle(chipInk.opacity(0.9))
                     Button { onOpenSettings() } label: {
                         HStack(spacing: 3) {
                             Image(systemName: "plus")
@@ -657,10 +1318,12 @@ struct RingView: View {
             // 贴左/右时文字横向展开；贴上下时给够宽，别挤成竖排。
             // 和普通空页提示卡同宽，两页视觉一致。
             .frame(width: 170)
-            .background { ChipBackdrop(radius: metrics.chipRadius) }
+            .background { ChipBackdrop(radius: metrics.chipRadius, theme: dialAppearance.theme, scheme: scheme).equatable() }
             .overlay {
                 RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
-                    .strokeBorder(ink.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.6)
+                    .strokeBorder(dialAppearance.theme == .native
+                                    ? ink.opacity(scheme == .dark ? 0.10 : 0.08)
+                                    : dialAppearance.theme.chipStroke.opacity(0.55), lineWidth: 0.6)
             }
             .shadow(color: .black.opacity(scheme == .dark ? 0.26 : 0.14), radius: 12, y: 4)
             .position(x: cx, y: cy)
@@ -689,6 +1352,7 @@ struct RingView: View {
                      pageIndex: pageIndex,
                      vertical: layout.edge == .left || layout.edge == .right,
                      themeColor: dialAppearance.themeColor,
+                     theme: dialAppearance.theme,
                      onPick: onPickPage)
             .position(dotsAnchor)
     }
@@ -712,7 +1376,14 @@ struct RingView: View {
         // rubber 让整盘沿弧多转出去一点（橡皮筋），和药丸的 focusPosition 同步。
         let dial = -(cur + rubber) * metrics.chipStep
         let step = metrics.tickStep
-        let half = metrics.tickSpan
+        // 刻度半径(400)比药丸弧半径(448)小，若沿用 tickSpan 当可见半角，
+        // 同样角度下刻度的纵向端点会比药丸多出一截（400·sin0.60=226 > 448·sin0.50=215）。
+        // 按纵向像素反算可见半角，让刻度渐隐终点跟首末药丸齐平——窗口尺寸/布局都不动。
+        let chipEdgeY = metrics.arcRadius * sin(metrics.chipSpan)
+        let half = min(metrics.tickSpan, asin(min(1.0, chipEdgeY / rt)))
+        // 淡出起点比例跟药丸一致：药丸 chipFade/chipSpan = 0.35/0.50 = 0.7。
+        // 刻度原来从 0.6 就开始淡，两端半淡的刻度也比药丸露得多。
+        let fadeStart = metrics.chipFade / metrics.chipSpan
         let count = Int(ceil(half / step)) + 2
         // 用「刻度序号」定位：rel = i*step + dial，序号随盘连续移动，
         // 长刻度的身份也跟着刻度走，不会在换序号时闪。
@@ -725,9 +1396,9 @@ struct RingView: View {
                     let a = layout.arcAngle(for: rel)
                     let t = abs(rel) / half
                     let dim = 1 - t * t
-                    // 端头虚化，跟药丸同一套：内侧 60% 原样，最外 40% 按 1.6 次
+                    // 端头虚化，跟药丸同一套比例：fadeStart 之前原样，之后按 1.6 次
                     // 幂渐隐到 0。不然一列实线一直顶到扇区尽头，比药丸还抢眼。
-                    let tail = max(0, (t - 0.6) / 0.4)
+                    let tail = max(0, (t - fadeStart) / (1 - fadeStart))
                     let vis = pow(1 - tail, 1.6)
                     // 浅色模式下是黑刻度压在亮底上，同样的透明度会比深色模式
                     // 显得淡一截，最外侧那几根几乎只剩一层灰。所以浅色模式
@@ -743,10 +1414,10 @@ struct RingView: View {
                     // 描边透明度乘 vis，跟刻度一起在两端渐隐，不会突然冒出一圈边。
                     let bodyAlpha = (base + gain * dim) * vis
                     Capsule()
-                        .fill(ink.opacity(bodyAlpha))
+                        .fill(themeInk.opacity(bodyAlpha))
                         .overlay(
                             Capsule()
-                                .stroke(edge.opacity(bodyAlpha * 0.55), lineWidth: 0.9)
+                                .stroke(themeEdge.opacity(bodyAlpha * 0.55), lineWidth: 0.9)
                         )
                         .frame(width: w, height: h)
                         .rotationEffect(.radians(a))
@@ -757,10 +1428,10 @@ struct RingView: View {
             // 动态刻度经过正中时会与它重合，但同色同材质，叠加后只是更实一点，
             // 不会像两根错位的线。比普通刻度长、用长刻度的粗细，作稳定的中心标记。
             Capsule()
-                .fill(ink.opacity(scheme == .dark ? 0.9 : 1.0))
+                .fill(themeInk.opacity(scheme == .dark ? 0.9 : 1.0))
                 .overlay(
                     Capsule()
-                        .stroke(edge.opacity(scheme == .dark ? 0.5 : 0.55), lineWidth: 0.9)
+                        .stroke(themeEdge.opacity(scheme == .dark ? 0.5 : 0.55), lineWidth: 0.9)
                 )
                 .frame(width: tickLineLength * 1.7, height: 3.9)
                 .rotationEffect(.radians(angle))
@@ -860,7 +1531,7 @@ struct RingView: View {
                     .fill(Color.secondary.opacity(0.22))
                 Image(systemName: "arrow.up")
                     .font(.system(size: size * 0.5, weight: .semibold))
-                    .foregroundStyle(ink.opacity(0.9))
+                    .foregroundStyle(chipInk.opacity(0.9))
             case .addFolder, .newFolder, .addFile, .newFile:
                 gradientDisc(itemIconColors(item))
                 Image(systemName: actionIcon(for: item.kind))
@@ -905,10 +1576,18 @@ struct RingView: View {
             if isSelected {
                 // 预选框：套在圆形图标外沿的那圈环，用当前页主题色，跟页码点、滚动条同色；
                 // 关掉主题色则回墨环。放在 clipShape 之后，环画在图标边界上，不被裁掉。
-                let ring: Color = dialAppearance.themeColor
-                    ? PagePalette.color(for: pageIndex, scheme: scheme) : ink.opacity(0.9)
-                Circle()
-                    .strokeBorder(ring, lineWidth: 2.2)
+                let ring: Color = dialAppearance.theme == .native
+                    ? (dialAppearance.themeColor
+                        ? PagePalette.color(for: pageIndex, scheme: scheme) : ink.opacity(0.9))
+                    : dialAppearance.theme.accent
+                ZStack {
+                    if dialAppearance.theme == .neon {
+                        Circle().strokeBorder(ring.opacity(0.32), lineWidth: 5)
+                    } else if dialAppearance.theme == .sakura {
+                        Circle().strokeBorder(ring.opacity(0.26), lineWidth: 4.5)
+                    }
+                    Circle().strokeBorder(ring, lineWidth: 2.2)
+                }
             } else {
                 Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
             }
@@ -922,8 +1601,16 @@ struct RingView: View {
             .fill(LinearGradient(colors: colors,
                                  startPoint: .topLeading,
                                  endPoint: .bottomTrailing))
-            .brightness(scheme == .dark ? -0.38 : 0)
-            .saturation(scheme == .dark ? 0.6 : 1)
+            // 浅色主题（马卡龙）盘底是奶白，图标保持鲜亮不被深色模式压暗。
+            .brightness(scheme == .dark && !dialAppearance.theme.isLight ? -0.38 : 0)
+            .saturation(scheme == .dark && !dialAppearance.theme.isLight ? 0.6 : 1)
+            // 非原生主题：叠一圈淡主题描边，让自绘图标也归到这套主题里；
+            // 渐变本身保留（辨识不同文件/文件夹靠它），不动内容色。
+            .overlay {
+                if dialAppearance.theme != .native {
+                    Circle().strokeBorder(dialAppearance.theme.chipStroke.opacity(0.45), lineWidth: 1)
+                }
+            }
     }
 
     /// 文件夹页自绘图标的渐变色：跟 app 兜底图标共用 Apple 强调色板，
@@ -996,7 +1683,8 @@ struct RingView: View {
                     } else {
                         Text(shownName)
                             .font(.system(size: 14.5, weight: isSelected ? .medium : .regular))
-                            .foregroundStyle(ink.opacity(isSelected ? 1 : 0.82))
+                            .foregroundStyle((dialAppearance.theme == .native ? ink : dialAppearance.theme.chipText)
+                                                .opacity(isSelected ? 1 : 0.82))
                             .lineLimit(1)
                     }
 
@@ -1007,7 +1695,7 @@ struct RingView: View {
                 .frame(width: w, height: h)
                 // 图标药丸的玻璃底：用户要求这个面板永远存在、不能关，
                 // 所以不受 dialAppearance.backdrop 控制；开关只管整盘那圈磨砂。
-                .background { ChipBackdrop(radius: metrics.chipRadius) }
+                .background { ChipBackdrop(radius: metrics.chipRadius, theme: dialAppearance.theme, scheme: scheme).equatable() }
                 .overlay {
                     if isDropTarget {
                         // 文件正悬停在这一颗上：蓝色实环 + 淡蓝底，明确「松手存进这里」。
@@ -1023,7 +1711,9 @@ struct RingView: View {
             // 点过药丸后系统会给 Button 留键盘焦点圈（蓝色粗框），
             // 拨盘是纯鼠标/触控板交互，这圈除了碍眼没有任何提示价值。
             .focusEffectDisabled()
-            .shadow(color: .black.opacity(scheme == .dark ? 0.26 : 0.14), radius: 12, y: 4)
+            .shadow(color: dialAppearance.theme == .native
+                        ? .black.opacity(scheme == .dark ? 0.26 : 0.14)
+                        : dialAppearance.theme.chipGlow.opacity(0.7), radius: 12, y: 4)
             .environment(\.layoutDirection, layout.edge == .right ? .rightToLeft : .leftToRight)
             .scaleEffect(isSelected ? 1.02 : 0.98)
             .opacity(vis)
@@ -1032,10 +1722,13 @@ struct RingView: View {
             .modifier(ChipMotionModifier(active: isSelected,
                                          radius: metrics.chipRadius,
                                          style: dialAppearance.motionStyle,
-                                         light: dialAppearance.themeColor
-                                            ? PagePalette.color(for: pageIndex, scheme: scheme)
-                                            : Color.white,
-                                         themeOn: dialAppearance.themeColor))
+                                         light: dialAppearance.theme == .native
+                                            ? (dialAppearance.themeColor
+                                                ? PagePalette.color(for: pageIndex, scheme: scheme)
+                                                : Color.white)
+                                            : dialAppearance.theme.accent,
+                                         themeOn: dialAppearance.theme == .native
+                                            ? dialAppearance.themeColor : true))
 
             // 搜索药丸：真输入框就是药丸内部的一块内容（占原来名称文字的位置）。
             // 它跟药丸共用 position / opacity / scale / rotation，滚出可见区时一起淡出，
@@ -1044,7 +1737,8 @@ struct RingView: View {
                 let leftInset = chipIconInset + chipIconSize + 10
                 let rightInset: CGFloat = 12
                 let textWidth = max(w - leftInset - rightInset, 20)
-                SearchFieldView(field: searchField, hint: searchHint)
+                SearchFieldView(field: searchField, hint: searchHint,
+                                theme: dialAppearance.theme)
                     .frame(width: textWidth, height: h)
                     // 内嵌后输入框按自身固有高度（约 18pt）在 h 高的框里居中，
                     // 文字天然落在药丸垂直中心，不需要旧版独立层的 9pt 下移补偿。
@@ -1108,8 +1802,10 @@ struct RingView: View {
         let seg = arc.trim(from: from, to: min(from + frac, 1))
         let style = StrokeStyle(lineWidth: lw, lineCap: .round)
         let edgeStyle = StrokeStyle(lineWidth: lw + 1.8, lineCap: .round)
-        let barColor: Color = dialAppearance.themeColor
-            ? PagePalette.color(for: pageIndex, scheme: scheme) : ink.opacity(0.9)
+        let barColor: Color = dialAppearance.theme == .native
+            ? (dialAppearance.themeColor
+                ? PagePalette.color(for: pageIndex, scheme: scheme) : ink.opacity(0.9))
+            : dialAppearance.theme.accent
         return ZStack {
             seg.stroke(edge.opacity(0.5), style: edgeStyle)
             seg.stroke(barColor, style: style)
@@ -1129,6 +1825,8 @@ struct PageDotsView: View {
     let vertical: Bool
     /// 当前页小点是否用主题色；关掉则回墨点。拨盘和落点提示同一开关。
     var themeColor: Bool = true
+    /// 拨盘主题：非原生时页码点直接用主题强调色，不再走页面色板。
+    var theme: DialTheme = .native
     /// 面板里点圆点可以切页；落点指示窗口忽略鼠标，传 nil 即可。
     var onPick: ((Int) -> Void)? = nil
     /// 拖文件时屏幕边那个提前提示条专用：让**整块玻璃背板**做动效，
@@ -1158,9 +1856,11 @@ struct PageDotsView: View {
                 } else {
                     Text("\(min(pageIndex + 1, pageCount))/\(pageCount)")
                         .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(themeColor
-                            ? PagePalette.color(for: pageIndex, scheme: scheme)
-                            : ink.opacity(0.72))
+                        .foregroundStyle(theme == .native
+                            ? (themeColor
+                                ? PagePalette.color(for: pageIndex, scheme: scheme)
+                                : ink.opacity(0.72))
+                            : theme.accent)
                         .frame(width: vertical ? 18 : 28, height: vertical ? 28 : 18)
                 }
             }
@@ -1169,11 +1869,13 @@ struct PageDotsView: View {
             .padding(vertical ? EdgeInsets(top: 3, leading: 4, bottom: 3, trailing: 4)
                               : EdgeInsets(top: 4, leading: 3, bottom: 4, trailing: 3))
             // 页码条玻璃底：图标面板的一部分，始终保留，不受整盘背景开关影响。
-            .background { ChipBackdrop(radius: 9, tintScale: 0.55) }
+            .background { ChipBackdrop(radius: 9, tintScale: 0.55, theme: theme, scheme: scheme).equatable() }
             .overlay {
                 // 一圈极淡的静态描边，跟拨盘里的页码条完全同款。
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(ink.opacity(scheme == .dark ? 0.10 : 0.08), lineWidth: 0.6)
+                    .strokeBorder(theme == .native
+                                    ? ink.opacity(scheme == .dark ? 0.10 : 0.08)
+                                    : theme.chipStroke.opacity(0.55), lineWidth: 0.6)
             }
             .shadow(color: .black.opacity(scheme == .dark ? 0.14 : 0.08), radius: 5, y: 2)
             // 拖动提前提示条：整块跟着全局开关走呼吸或流光（不是某一颗点）。
@@ -1181,10 +1883,12 @@ struct PageDotsView: View {
             .modifier(ChipMotionModifier(active: guideMotion,
                                          radius: 9,
                                          style: motionStyle,
-                                         light: themeColor
-                                            ? PagePalette.color(for: pageIndex, scheme: scheme)
-                                            : Color.white,
-                                         themeOn: themeColor))
+                                         light: theme == .native
+                                            ? (themeColor
+                                                ? PagePalette.color(for: pageIndex, scheme: scheme)
+                                                : Color.white)
+                                            : theme.accent,
+                                         themeOn: theme == .native ? themeColor : true))
             .animation(.easeOut(duration: 0.16), value: pageCount)
         }
     }
@@ -1200,7 +1904,9 @@ struct PageDotsView: View {
         // 拖动提前提示条里的动效交给整块背板（guideMotion + ChipMotionModifier），
         // 跟这里的圆点无关；拨盘里的动效由选中药丸自己负责。
         let fill: Color = active
-            ? (themeColor ? PagePalette.color(for: index, scheme: scheme) : ink.opacity(0.9))
+            ? (theme == .native
+                ? (themeColor ? PagePalette.color(for: index, scheme: scheme) : ink.opacity(0.9))
+                : theme.accent)
             : ink.opacity(0.42)
         return Circle()
             .fill(fill)
@@ -1265,15 +1971,23 @@ private struct ArcBandShape: Shape {
 private struct SearchFieldView: NSViewRepresentable {
     let field: NSTextField
     let hint: String
+    /// 非原生主题下药丸是暗底，输入文字/占位文字改走主题色，避免系统墨色融进背景。
+    var theme: DialTheme = .native
 
     func makeNSView(context: Context) -> NSTextField {
         // 同一实例可能在退出/再进搜索时被 SwiftUI 重新挂上；先摘掉旧父视图，
         // 避免一个 NSView 同时挂在两处。
         if field.superview != nil { field.removeFromSuperview() }
+        let hintColor: NSColor = theme == .native
+            ? .placeholderTextColor
+            : NSColor(theme.chipText).withAlphaComponent(0.55)
         field.placeholderAttributedString = NSAttributedString(
             string: hint,
             attributes: [.font: field.font as Any,
-                         .foregroundColor: NSColor.placeholderTextColor])
+                         .foregroundColor: hintColor])
+        if theme != .native {
+            field.textColor = NSColor(theme.chipText)
+        }
         return field
     }
 
@@ -1367,7 +2081,7 @@ private struct ChipFlowModifier: ViewModifier {
 }
 
 /// 动效统一入口：两处（选中药丸 / 拖放提示条）都挂这个，
-/// 按全局 motionStyle 调度到呼吸或流光，避免出现一处呼吸一处流光的混搭。
+/// 按全局 motionStyle 调度到关闭 / 呼吸 / 流光，避免出现一处呼吸一处流光的混搭。
 private struct ChipMotionModifier: ViewModifier {
     let active: Bool
     let radius: CGFloat
@@ -1376,7 +2090,10 @@ private struct ChipMotionModifier: ViewModifier {
     let themeOn: Bool
 
     func body(content: Content) -> some View {
-        if style == .flow {
+        if style == .off {
+            // 关掉动效：原样返回，不挂任何 TimelineView / 光效层。
+            content
+        } else if style == .flow {
             content.modifier(ChipFlowModifier(active: active, radius: radius,
                                               light: light, themeOn: themeOn))
         } else {
@@ -1385,42 +2102,68 @@ private struct ChipMotionModifier: ViewModifier {
     }
 }
 
-struct ChipBackdrop: View {
+/// 药丸玻璃底。滚动时 `cur` 每帧变化会让每颗药丸重建，但这一层的参数
+/// （半径 / tint / 主题 / 深浅色）逐帧都不变——液态玻璃是最贵的合成单元，
+/// 每帧重新提交就是滚动卡顿的主因。封成 Equatable 视图，调用处加 `.equatable()`，
+/// SwiftUI 比对参数相同就直接跳过 body，玻璃层不再逐帧重绘。视觉零变化。
+struct ChipBackdrop: View, Equatable {
     let radius: CGFloat
     /// tint 强度倍率。药丸里装着图标和名字，压得实一点才托得住；
     /// 页码条那种「空」的物件调到 0.55，否则一块实心黑片比里面三个点还抢眼。
     var tintScale: Double = 1
-
-    @Environment(\.colorScheme) private var scheme
+    /// 主题：原生完全走原来的系统玻璃；霓虹/樱花换成主题底色 + 描边 + 外发光。
+    var theme: DialTheme = .native
+    /// 显式传入而非 @Environment：Equatable 只比较存储属性，环境值进不来比对；
+    /// 外观切换时靠这个值变化触发重算（跟 DialBackdrop 同一套做法）。
+    var scheme: ColorScheme = .light
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
     }
 
+    private var glassTint: Color {
+        if theme != .native { return theme.chipTint.opacity(tintScale) }
+        return scheme == .dark ? Color.black.opacity(0.38 * tintScale)
+                               : Color.white.opacity(0.24 * tintScale)
+    }
+    private var fallbackFill: Color {
+        if theme != .native { return theme.chipTint.opacity(min(1, tintScale + 0.15)) }
+        return scheme == .dark ? Color.black.opacity(0.42 * tintScale)
+                               : Color.white.opacity(0.55 * tintScale)
+    }
+
     var body: some View {
+        if theme == .native {
+            fillLayer
+        } else {
+            ZStack {
+                fillLayer
+                shape.strokeBorder(theme.chipStroke, lineWidth: 1.2)
+            }
+            // 主题光晕：霓虹青、樱花粉。放在玻璃底外面，跟外层黑影叠出「发光 + 立体」。
+            .shadow(color: theme.chipGlow, radius: 9, y: 0)
+        }
+    }
+
+    @ViewBuilder
+    private var fillLayer: some View {
         if #available(macOS 26.0, *) {
             // Tungsten Edge 的视图级那一层：.materialActiveAppearance(.active)
             // + appearsActive 缺一不可。贴边面板永远成不了 key window、NSApp 也不活跃，
             // 不把这两句钉住，系统会把液态玻璃降级成一块厚白磨砂 —— 看着「完全没有玻璃感」。
-            //
-            // 明暗由环境 colorScheme 决定（窗口跟随系统外观）。但 `.regular` 玻璃很通透，
-            // 深浅只靠背景决定：压在浅色壁纸/白色窗口上时，深色模式也会被照成一块白片，
-            // 白字直接读不出来。所以再按外观给一层同色 tint 把底色压实：
-            // 深色 → 黑 tint 压暗，浅色 → 白 tint 提亮。tint 只染色，不破坏模糊和高光。
             shape
                 .fill(.clear)
-                .glassEffect(.regular
-                                .tint(scheme == .dark ? Color.black.opacity(0.38 * tintScale)
-                                                      : Color.white.opacity(0.24 * tintScale))
-                                .interactive(false),
-                             in: shape)
+                .glassEffect(.regular.tint(glassTint).interactive(false), in: shape)
                 .materialActiveAppearance(.active)
                 .environment(\.appearsActive, true)
         } else {
             shape
-                .fill(scheme == .dark ? Color.black.opacity(0.42 * tintScale)
-                                      : Color.white.opacity(0.55 * tintScale))
-                .overlay(shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6))
+                .fill(fallbackFill)
+                .overlay {
+                    if theme == .native {
+                        shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.6)
+                    }
+                }
         }
     }
 }
@@ -1477,7 +2220,7 @@ struct FolderActionMenu: View {
         .frame(width: 138)
         .padding(5)
         // 半径取内容高度的一半，做成跟药丸同款胶囊；tint 也用药丸的满档。
-        .background { ChipBackdrop(radius: 34) }
+        .background { ChipBackdrop(radius: 34, scheme: scheme).equatable() }
         .overlay {
             RoundedRectangle(cornerRadius: 34, style: .continuous)
                 .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.12 : 0.10), lineWidth: 0.6)
@@ -1595,7 +2338,7 @@ struct AppPagePicker: View {
         }
         .frame(width: 210)
         .padding(6)
-        .background { ChipBackdrop(radius: 14) }
+        .background { ChipBackdrop(radius: 14, scheme: scheme).equatable() }
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.12 : 0.10), lineWidth: 0.6)

@@ -32,7 +32,7 @@ enum ConfigTransfer {
         PrefKey.anchor, PrefKey.size, PrefKey.dwell, PrefKey.appearance,
         PrefKey.soundEnabled, PrefKey.soundVolume, PrefKey.soundName,
         PrefKey.dialBackdrop, PrefKey.dialTickGlass, PrefKey.hotKey,
-        PrefKey.persistent, PrefKey.themeColor, PrefKey.motionStyle,
+        PrefKey.persistent, PrefKey.themeColor, PrefKey.motionStyle, PrefKey.dialTheme,
     ]
 
     /// 导出：弹保存面板写 JSON。返回是否真的写了文件（用户取消返回 false）。

@@ -26,6 +26,8 @@ enum PrefKey {
     static let dialTickGlass = "orbit.dialTickGlass"
     /// 页面主题色开关：图标预选框 / 当前页小点 / 滚动条同色。缺省=开。
     static let themeColor = "orbit.themeColor"
+    /// 拨盘主题预设：原生 / 霓虹 / 樱花 / 两套春节 / 马卡龙 / 星空。缺省=原生。
+    static let dialTheme = "orbit.dialTheme"
     /// 全局热键预设。缺省=⌥空格（没存过时按这个来）。
     static let hotKey = "orbit.hotKey"
     /// 常驻显示开关（像 Dock 一样挂着）。缺省=关；只有显式打开才写 true。
@@ -82,13 +84,122 @@ enum ScrollSound: String, CaseIterable {
 
 /// 动效样式：选中的 app 药丸、拖文件时的页码提示条，两处共用同一套。
 enum MotionStyle: String, CaseIterable {
+    case off = "off"
     case flow = "flow"
     case breath = "breath"
 
     var title: String {
         switch self {
+        case .off: return "关闭"
         case .flow: return "流光"
         case .breath: return "呼吸"
+        }
+    }
+}
+
+/// 拨盘主题预设。原生保持现状；其余主题改写整盘底色、刻度、
+/// 选中环、滚动条和页码点，不逐项让用户调，保留原有开关做微调。
+enum DialTheme: String, CaseIterable {
+    case native = "native"
+    case neon = "neon"
+    case sakura = "sakura"
+    case cny = "cny"
+    case cnyPaper = "cnyPaper"
+    case macaron = "macaron"
+    case galaxy = "galaxy"
+
+    var title: String {
+        switch self {
+        case .native: return "原生"
+        case .neon: return "霓虹"
+        case .sakura: return "樱花"
+        case .cny: return "春节·烟花"
+        case .cnyPaper: return "春节·剪纸"
+        case .macaron: return "马卡龙"
+        case .galaxy: return "星空"
+        }
+    }
+
+    /// 浅色盘底的主题。只有马卡龙——图标不该按深色模式压暗、文字走深咖。
+    var isLight: Bool { self == .macaron }
+
+    /// 非原生主题共用的强调色：选中环、刻度、滚动条、页码点。
+    /// 霓虹=青蓝赛博，樱花=柔粉，春节=金色，马卡龙=薰衣草紫粉，星空=星尘银紫。
+    var accent: Color {
+        switch self {
+        case .native: return .accentColor
+        case .neon: return Color(red: 0.28, green: 0.90, blue: 1.0)
+        case .sakura: return Color(red: 0.96, green: 0.78, blue: 0.84)
+        case .cny: return Color(red: 1.0, green: 0.82, blue: 0.36)
+        case .cnyPaper: return Color(red: 1.0, green: 0.93, blue: 0.82)
+        case .macaron: return Color(red: 0.70, green: 0.48, blue: 0.78)
+        case .galaxy: return Color(red: 0.78, green: 0.64, blue: 1.0)
+        }
+    }
+
+    /// 非原生主题压在整盘玻璃上的底色。
+    var backdropTint: Color {
+        switch self {
+        case .native: return .clear
+        case .neon: return Color(red: 0.02, green: 0.09, blue: 0.17).opacity(0.66)
+        case .sakura: return Color(red: 0.16, green: 0.08, blue: 0.14).opacity(0.58)
+        case .cny: return Color(red: 0.30, green: 0.03, blue: 0.05).opacity(0.62)
+        case .cnyPaper: return Color(red: 0.52, green: 0.06, blue: 0.07).opacity(0.66)
+        case .macaron: return Color(red: 0.97, green: 0.91, blue: 0.90).opacity(0.60)
+        case .galaxy: return Color(red: 0.04, green: 0.03, blue: 0.13).opacity(0.72)
+        }
+    }
+
+    // MARK: - 药丸本体（背板 / 描边 / 光晕 / 文字）
+    // 暗色主题整套用暗底 + 主题描边发光；马卡龙是浅色主题，药丸走奶白底 + 粉描边。
+    // 原生一律返回 .clear / .primary，调用处仍走原来的深浅色逻辑，不受影响。
+
+    /// 药丸玻璃底的 tint：霓虹深蓝黑、樱花深梅紫、马卡龙奶白粉、星空深蓝紫。
+    var chipTint: Color {
+        switch self {
+        case .native: return .clear
+        case .neon: return Color(red: 0.03, green: 0.12, blue: 0.22).opacity(0.64)
+        case .sakura: return Color(red: 0.26, green: 0.11, blue: 0.20).opacity(0.56)
+        case .cny: return Color(red: 0.42, green: 0.05, blue: 0.07).opacity(0.60)
+        case .cnyPaper: return Color(red: 0.62, green: 0.08, blue: 0.09).opacity(0.62)
+        case .macaron: return Color(red: 1.0, green: 0.96, blue: 0.96).opacity(0.66)
+        case .galaxy: return Color(red: 0.08, green: 0.06, blue: 0.22).opacity(0.68)
+        }
+    }
+    /// 药丸那圈静态描边：跟本主题 accent 同色系，整套才不混搭。
+    var chipStroke: Color {
+        switch self {
+        case .native: return .clear
+        case .neon: return Color(red: 0.28, green: 0.90, blue: 1.0).opacity(0.74)
+        case .sakura: return Color(red: 0.96, green: 0.78, blue: 0.84).opacity(0.66)
+        case .cny: return Color(red: 1.0, green: 0.82, blue: 0.36).opacity(0.76)
+        case .cnyPaper: return Color(red: 1.0, green: 0.93, blue: 0.82).opacity(0.80)
+        case .macaron: return Color(red: 0.99, green: 0.66, blue: 0.76).opacity(0.72)
+        case .galaxy: return Color(red: 0.78, green: 0.64, blue: 1.0).opacity(0.74)
+        }
+    }
+    /// 药丸外发光：跟描边同色系。
+    var chipGlow: Color {
+        switch self {
+        case .native: return .clear
+        case .neon: return Color(red: 0.22, green: 0.84, blue: 1.0).opacity(0.48)
+        case .sakura: return Color(red: 0.98, green: 0.70, blue: 0.82).opacity(0.40)
+        case .cny: return Color(red: 1.0, green: 0.72, blue: 0.20).opacity(0.50)
+        case .cnyPaper: return Color(red: 1.0, green: 0.90, blue: 0.72).opacity(0.38)
+        case .macaron: return Color(red: 0.98, green: 0.70, blue: 0.82).opacity(0.40)
+        case .galaxy: return Color(red: 0.56, green: 0.40, blue: 0.95).opacity(0.52)
+        }
+    }
+    /// 药丸文字：马卡龙浅底走深咖，其余压在暗底上走浅色。
+    var chipText: Color {
+        switch self {
+        case .native: return .primary
+        case .neon: return Color(red: 0.88, green: 0.97, blue: 1.0)
+        case .sakura: return Color(red: 1.0, green: 0.90, blue: 0.94)
+        case .cny: return Color(red: 1.0, green: 0.96, blue: 0.86)
+        case .cnyPaper: return Color(red: 1.0, green: 0.95, blue: 0.88)
+        case .macaron: return Color(red: 0.36, green: 0.22, blue: 0.30)
+        case .galaxy: return Color(red: 0.94, green: 0.91, blue: 1.0)
         }
     }
 }
@@ -344,6 +455,13 @@ final class SettingsStore: ObservableObject {
             controller?.dialAppearance.motionStyle = motionStyle
         }
     }
+    /// 拨盘主题：读写同一个 DialAppearance（它自己落盘并驱动拨盘重绘）。
+    @Published var dialTheme: DialTheme = .native {
+        didSet {
+            guard ready else { return }
+            controller?.dialAppearance.theme = dialTheme
+        }
+    }
     /// 全局热键：改了立刻注销旧的、注册新的，并落盘。
     @Published var hotKey: HotKeyPreset = .optionSpace {
         didSet {
@@ -383,6 +501,7 @@ final class SettingsStore: ObservableObject {
         dialTickGlass = controller.dialAppearance.tickGlass
         themeColor = controller.dialAppearance.themeColor
         motionStyle = controller.dialAppearance.motionStyle
+        dialTheme = controller.dialAppearance.theme
         // 外观在 bind 时应用一次（无动画、无需等设置面板打开）。
         let raw = UserDefaults.standard.string(forKey: PrefKey.appearance) ?? ""
         appearance = AppearanceMode(rawValue: raw) ?? .system
@@ -481,6 +600,8 @@ struct SettingsView: View {
     var onPagesChanged: () -> Void
     var onExportConfig: () -> Void
     var onImportConfig: () -> Void
+    /// 关于页「使用指南」：打开引导窗（非首次，不写标记）。
+    var onGuide: () -> Void
 
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
@@ -786,6 +907,16 @@ struct SettingsView: View {
                             .frame(width: 210)
                     }
                     rowDivider
+                    settingRow("拨盘主题") {
+                        CapsuleMenuPicker(options: DialTheme.allCases,
+                                          optionTitle: { $0.title },
+                                          selection: Binding(
+                                            get: { store.dialTheme },
+                                            set: { store.dialTheme = $0 }))
+                            .frame(width: 190)
+                    }
+                    captionText("非原生主题会换掉整盘底色、刻度、药丸背板/描边/发光、文字、选中环与页码配色，并各带一套氛围动效（霓虹流光、樱花瓣、烟花、剪纸窗花、马卡龙泡泡、星空闪烁），是一整套视觉；原生保持现在的外观。")
+                    rowDivider
                     settingRow("尺寸") {
                         CapsuleSegmented(options: ["small", "medium", "large"],
                                          title: { size in
@@ -829,7 +960,7 @@ struct SettingsView: View {
                                          selection: $store.motionStyle)
                             .frame(width: 190)
                     }
-                    captionText("流光：一道光沿边框跑圈；呼吸：整块明暗起伏。选中的药丸和拖文件时的提示条同步显示这个动效。")
+                    captionText("关闭：药丸和提示条保持静止；流光：一道光沿边框跑圈；呼吸：整块明暗起伏。选中的药丸和拖文件时的提示条同步显示这个动效。")
                 }
 
                 sectionCard {
@@ -1668,6 +1799,8 @@ struct SettingsView: View {
                         .monospacedDigit()
                 }
                 rowDivider
+                actionRow("使用指南", icon: "book.closed", large: true) { onGuide() }
+                rowDivider
                 actionRow("预览一次", icon: "play.circle", large: true) { onPreview() }
                 rowDivider
                 actionRow("重新扫描应用", icon: "arrow.clockwise", large: true) { onRescan() }
@@ -1949,6 +2082,8 @@ struct AnchorPicker: View {
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let store: SettingsStore
     private let controller: RingController
+    /// 关于页「使用指南」的回调，由 App 注入（打开引导窗）。
+    private let onGuide: () -> Void
     private let editor = PanelEditor()
     private let nav = SettingsNav()
     private var window: NSWindow?
@@ -1957,9 +2092,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// 最大化前记住用户拖出来的尺寸，再点绿按钮还原。
     private var restoreFrame: NSRect?
 
-    init(store: SettingsStore, controller: RingController) {
+    init(store: SettingsStore, controller: RingController, onGuide: @escaping () -> Void) {
         self.store = store
         self.controller = controller
+        self.onGuide = onGuide
         super.init()
         // 导入配置后重新把偏好读回设置面板（外观、音效、玻璃开关等）。
         configObserver = NotificationCenter.default.addObserver(
@@ -2020,7 +2156,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                                     if self.controller.panels.panel(id: self.editor.selectedID) == nil {
                                         self.editor.selectedID = self.controller.panels.panels.first?.id
                                     }
-                                })
+                                },
+                                onGuide: { [weak self] in self?.onGuide() })
         let hosting = NSHostingController(rootView: view)
         // 不让 SwiftUI 内容高度反推窗口尺寸。顶栏与页签行收紧后，
         // 默认从 900×640 压到 900×560：同样的信息不再摊在那么高的窗口里。

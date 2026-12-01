@@ -21,7 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let controller = RingController()
     private let store = SettingsStore()
-    private lazy var settingsWindow = SettingsWindowController(store: store, controller: controller)
+    private lazy var settingsWindow = SettingsWindowController(store: store, controller: controller,
+                                                                onGuide: { [weak self] in self?.openGuide() })
     private lazy var onboardingWindow = OnboardingWindowController()
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
@@ -188,7 +189,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(menuItem("关于 Sidle", action: #selector(showAbout)))
-        menu.addItem(menuItem("使用指南", action: #selector(openGuide)))
         menu.addItem(menuItem("设置 Sidle", action: #selector(openSettings), key: ","))
         menu.addItem(menuItem("重新扫描", action: #selector(rescan)))
         menu.addItem(menuItem("检测更新", action: #selector(checkForUpdates)))
@@ -340,8 +340,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.show()
     }
 
-    /// 菜单栏「使用指南」：复用引导窗，但不写首次标记、看完也不弹预览。
-    @objc private func openGuide() {
+    /// 设置 → 关于 →「使用指南」：复用引导窗，但不写首次标记、看完也不弹预览。
+    private func openGuide() {
         onboardingWindow.onFinish = nil
         onboardingWindow.show(firstRun: false)
     }

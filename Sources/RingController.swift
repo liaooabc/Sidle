@@ -1,5 +1,13 @@
 import AppKit
 import SwiftUI
+import QuartzCore
+
+/// CADisplayLink 需要一个 NSObject 当 target。RingController 不是 NSObject，
+/// 用这个轻量代理转发每帧回调，不必把控制器改成 NSObject 牵动全局。
+private final class FrameTickProxy: NSObject {
+    var onTick: ((CADisplayLink) -> Void)?
+    @objc fileprivate func tick(_ link: CADisplayLink) { onTick?(link) }
+}
 
 /// 搜索输入框的代理：真正的 NSTextField 走完整 IME 流程后，
 /// 把上屏后的文本回传给控制器做过滤。键盘只负责 Esc / 回车 / 方向键。
@@ -528,7 +536,10 @@ final class RingController {
     private let wheel = Wheel()
     private var panel: RingPanel?
     private var pollTimer: Timer?
-    private var frameTimer: Timer?
+    /// 帧推进改由 CADisplayLink 驱动：回调与屏幕 vsync 硬件锁相，每帧精确落在刷新点上，
+    /// 不再是 Timer 那种「相位随机 + 4ms 容差」的软时钟。这是滚动跟手的关键。
+    private var displayLink: CADisplayLink?
+    private let frameProxy = FrameTickProxy()
     private var scrollMonitor: Any?
     /// 全局滚轮兜底：本地监听只能拿到「发给本 App」的事件。鼠标压在刻度条那侧时，
     /// 窗口偶尔判不命中，事件被系统派给桌面/别的 App，本地监听收不到 → 滚不动。
@@ -554,7 +565,9 @@ final class RingController {
     /// 滚动音效开关、音量与音色，由设置面板写入；默认开、音量 0.5、Tink。
     var soundEnabled = true
     var soundVolume: Float = 0.5
-    var soundName: String = ScrollSound.tink.rawValue
+    var soundName: String = ScrollSound.tink.rawValue {
+        didSet { rebuildTickSound() }
+    }
     /// 拨盘外观（玻璃背景开关）。ObservableObject：设置面板直接改它，拨盘即时重绘。
     let dialAppearance = DialAppearance()
     /// 拖动换边的视图状态，跟 RingView 共享同一个实例。
@@ -578,8 +591,13 @@ final class RingController {
     /// 单击启动要等一个双击判定窗口：双击第二击到来时取消它，改弹改名窗口。
     private var pendingLaunch: DispatchWorkItem?
     private let doubleClickDelay: TimeInterval = 0.26
-    /// 滚动音按当前音色取系统音效；每次新建实例，连续滚动才不会互相打断。
-    private var tickSound: NSSound? { ScrollSound.named(soundName).makeSound() }
+    /// 滚动音：缓存一个实例，避免每次跨格都去读 aiff 文件再 new 一个（那是 IO，
+    /// 一秒十几次，甩动时会攒成微卡顿）。播放前先 stop 再 play，同一实例连播也能干净重头。
+    /// 是否发声由 soundEnabled 在播放处判断，与缓存无关。
+    private lazy var tickSound: NSSound? = ScrollSound.named(self.soundName).makeSound()
+    private func rebuildTickSound() {
+        tickSound = ScrollSound.named(soundName).makeSound()
+    }
     /// 文件落进拨盘的确认音（跟滚动的 Pop 分开，听感上一听就知道存好了）。
     private lazy var dropSound: NSSound? = {
         NSSound(contentsOfFile: "/System/Library/Sounds/Glass.aiff", byReference: true)
@@ -1309,6 +1327,67 @@ final class RingController {
 
     // MARK: 展开 / 收起
 
+    /// 贴边方向的小位移：出场从屏幕外这点距离滑进来，退场滑回去。
+    /// 只动 8pt——Apple 的弹出层主要靠透明度讲故事，位移只是给一个方向暗示，
+    /// 大了反而显得拖沓。屏幕坐标 AppKit 原点在左下。
+    private static func entryOffset(edge: Edge, distance: CGFloat) -> (dx: CGFloat, dy: CGFloat) {
+        switch edge {
+        case .left:  return (-distance, 0)
+        case .right: return ( distance, 0)
+        case .bottom: return (0, -distance)
+        case .top:   return (0,  distance)
+        }
+    }
+
+    /// 面板进出场动画。两条属性分开走各自最省的通道，都不触发 SwiftUI 重新 layout：
+    /// - alpha 走窗口层（AppKit 隐式动画，GPU 合成，不重绘内容）；
+    /// - 位移走 backing layer 的 transform（纯渲染变换，窗口 frame 纹丝不动）。
+    /// 上一版把位移做在 `setFrame` 上，frame 每帧变 → hosting 跟着 resize →
+    /// 整棵 SwiftUI 树每帧重排（玻璃/阴影/渐变全在内），那才是「卡」的根因。
+    /// 可打断：新动画对同一属性赋值会直接替换在途那条，从当前值接上。
+    private func animatePanel(_ panel: RingPanel,
+                              alpha: CGFloat,
+                              offset: (dx: CGFloat, dy: CGFloat),
+                              entering: Bool,
+                              duration: TimeInterval,
+                              curve: CAMediaTimingFunctionName,
+                              completion: (() -> Void)? = nil) {
+        // NSHostingView 是 flipped，backing layer 坐标系 Y 向下，AppKit 的 dy 要取反。
+        guard let layer = panel.contentView?.layer else {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = duration
+                ctx.timingFunction = CAMediaTimingFunction(name: curve)
+                ctx.allowsImplicitAnimation = true
+                panel.animator().alphaValue = alpha
+            }, completionHandler: completion)
+            return
+        }
+        let displaced = CATransform3DMakeTranslation(offset.dx, -offset.dy, 0)
+        let endModel = entering ? CATransform3DIdentity : displaced
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = duration
+            ctx.timingFunction = CAMediaTimingFunction(name: curve)
+            ctx.allowsImplicitAnimation = true
+            panel.animator().alphaValue = alpha
+        }, completionHandler: {
+            // CA 动画只改 presentation；收尾时把 model 同步到终点，防止回落跳变。
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.transform = endModel
+            CATransaction.commit()
+            completion?()
+        })
+
+        let anim = CABasicAnimation(keyPath: "transform")
+        anim.fromValue = NSValue(caTransform3D: entering ? displaced : CATransform3DIdentity)
+        anim.toValue = NSValue(caTransform3D: endModel)
+        anim.duration = duration
+        anim.timingFunction = CAMediaTimingFunction(name: curve)
+        anim.fillMode = .forwards
+        anim.isRemovedOnCompletion = false
+        layer.add(anim, forKey: "panelEntry")
+    }
+
     private func show(on screen: NSScreen) {
         reloadApps()
         // 一个 app 都扫不到也要弹：视图层有空页提示（「这页还没有 app」/「去设置里添加」），
@@ -1377,7 +1456,6 @@ final class RingController {
             wheel.seed(CGFloat(value))
         }
         resyncTick()
-        wheel.appeared = false
         // 每次展开都是「没在滚」的状态：位置条先藏着，滚一下才淡入。
         wheel.barVisible = false
         lastAppScroll = .distantPast
@@ -1688,10 +1766,22 @@ final class RingController {
         hosting.frame = panel.contentLayoutRect
         hosting.autoresizingMask = [.width, .height]
         panel.contentView = hosting
-        panel.alphaValue = 1
-        panel.orderFrontRegardless()
         self.panel = panel
         Debug.log("show \(anchor.rawValue) frame=\(frame) size=\(layout.size) center=\(layout.center)")
+
+        // ── 出场动画：只动窗口自己（alpha + 贴边方向 8pt 位移），跟系统弹层同一套机制。
+        // 起点在屏幕外 8pt、全透明，orderFront 的那一刻就已经是「动画第 0 帧」，
+        // 不会再像旧版那样先全尺寸全不透明甩出来、下一帧才补 SwiftUI 淡入。
+        let offset = Self.entryOffset(edge: anchor.edge, distance: 8)
+        // 窗口 frame 一次到位、动画期间纹丝不动；位移交给 layer transform，
+        // 这样 hosting 不会每帧 resize，SwiftUI 那棵树不用重排。
+        panel.setFrame(frame, display: false)
+        panel.alphaValue = 0
+        // 先把 backing layer 摆到偏移起点（Y 取反，NSHostingView 是 flipped），
+        // 保证 orderFront 的第一帧就在屏幕外，不会先闪一下目标位置。
+        panel.contentView?.layer?.transform = CATransform3DMakeTranslation(offset.dx, -offset.dy, 0)
+        panel.orderFrontRegardless()
+        animatePanel(panel, alpha: 1, offset: offset, entering: true, duration: 0.18, curve: .easeOut)
 
         startFrameTimer()
         // 常驻模式点面板外不收起；自动模式靠 poll 的指针离开判定收起，都不需要点外面监视器。
@@ -1720,10 +1810,6 @@ final class RingController {
                 guard panel.frame.contains(mouse) else { return }
                 self.deliverScroll(event)
             }
-        }
-
-        DispatchQueue.main.async { [weak self] in
-            self?.wheel.appeared = true
         }
 
         // 调试钩子：ORBIT_PAGE=1 展开后直接切到第 2 页，截图验页点 / 换页用。
@@ -1871,11 +1957,16 @@ final class RingController {
         if searchActive { exitSearchMode(rescheduleHide: false) }
         restorePanelKeyBehavior()
         page.dropHovering = false
-        wheel.appeared = false
         wheel.barVisible = false
         lastAppScroll = .distantPast
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.13) {
+        // 退场动画：窗口自己淡出 + 往贴边外滑回 8pt。动画结束才拔窗口，
+        // 用 group 的 completionHandler 而不是裸 asyncAfter——后者不与动画同步，
+        // 快速反复呼出/收起时会把「上一次的收尾」落到新窗口上。
+        let offset = Self.entryOffset(edge: anchor.edge, distance: 8)
+        animatePanel(panel, alpha: 0,
+                     offset: offset, entering: false,
+                     duration: 0.13, curve: .easeIn) {
             panel.orderOut(nil)
             panel.contentView = nil
         }
@@ -2525,14 +2616,18 @@ final class RingController {
     /// 带回上一格。phase=.ended/.cancelled 才是真松手；惯性事件也说明手已离开。
     /// 鼠标滚轮没有 phase，保持 false，沿用原来的停手超时逻辑。
     private func syncScrollGesture(_ event: NSEvent) {
+        // 系统 momentum 事件：不再喂给 Wheel（我们自己算惯性），交给 deliverScroll 吞掉。
         if !event.momentumPhase.isEmpty {
             wheel.gestureActive = false
             return
         }
         let phase = event.phase
         if phase.isEmpty {
+            // 鼠标滚轮没有 phase。照旧按超时判松手（见 poll 里的 gestureActive 维护）。
             wheel.gestureActive = false
         } else if phase == .ended || phase == .cancelled {
+            // 真松手：冻结当前速度作为惯性初速度，开始自己算的滑行。
+            wheel.releaseToCoast()
             wheel.gestureActive = false
         } else {
             wheel.gestureActive = true
@@ -2541,6 +2636,10 @@ final class RingController {
 
     private func deliverScroll(_ event: NSEvent) {
         syncScrollGesture(event)
+        // 系统的惯性尾巴由 Wheel 自己算的指数衰减接管（见 Wheel.advance）。
+        // 这里整条吞掉：再喂进去会和自算惯性叠加，滑行距离翻倍、还抖。
+        // 横扫切页的 momentum 也在这里被吞——正好顺带解决「一甩连翻几页」。
+        if !event.momentumPhase.isEmpty { return }
         // 先看是不是「切页」手势。触控板横扫、⌥+滚轮都走这条，
         // 认出来就整条吃掉，不再交给竖向的 list 滚动。
         if handlePageScroll(event) { return }
@@ -2931,35 +3030,31 @@ final class RingController {
         page.index = pageIndex
     }
 
-    /// 面板开着的这段时间常驻的帧定时器：每帧把 `wheel.cur` 朝 target 推进一次。
+    /// 面板开着的这段时间常驻的帧推进：每帧把 `wheel.cur` 朝 target 推进一次。
     ///
-    /// 以前是「滚动进来就开一个 60Hz 定时器，追上了就关掉」。那条路有两个坑：
-    /// 一是触控板一秒能发上百个事件，每个事件都直接改 `cur`，一帧里重绘十几次液态玻璃，
-    /// 渲染排队越积越多，看起来就是滚着滚着不动了；二是定时器的开/关靠
-    /// 「这一帧有没有追上」来判断，中途出现边界钳制、隐藏面板之类的交错时容易漏掉一次收尾，
-    /// 定时器停在了「还有一截没追完」的状态。常驻定时器两条都解决：
-    /// 重绘被压到每帧最多一次，且只要面板还在，推进一定不会停。
+    /// 关键改动：驱动源从 Timer 换成 CADisplayLink。
+    /// - Timer 的触发相位跟屏幕 vsync 完全无关，还带 tolerance（系统为省电会挪动触发点），
+    ///   于是「状态更新」和「屏幕提交」两套时钟各走各的：某个 vsync 前赶上了立即显示、
+    ///   差一点就拖到下一帧，连起来就是一顿一顿、忽快忽慢。
+    /// - CADisplayLink 的回调精确落在每个 vsync 上，且带硬件时间戳 `timestamp`。
+    ///   状态更新与屏幕提交同一拍，这是 Apple 原生滚动跟手的根本原因。
+    /// dt 直接用相邻两帧的 timestamp 差值——它本身就是真实的 vsync 间隔，
+    /// 比 `Date()` 墙钟更稳（不受系统时钟校准、定时器容差影响），丢帧时也会自动变大，
+    /// 由 Wheel.advance 按 dt 归一化补上步长。
     private func startFrameTimer() {
-        guard frameTimer == nil else { return }
-        // 帧率跟随主屏刷新率（本机的 ProMotion 是 120Hz）。旧的固定 60Hz
-        // 在 120Hz 屏上每两个 vsync 才更新一次，而且 Timer 相位跟 vsync 不锁定，
-        // 滚动时就是一顿一顿的。提到屏幕刷新率后每帧都有新位置，配合 Wheel 里
-        // 按 dt 归一化的平滑系数，手感（跟手速度、回弹时长）与 60Hz 完全一致。
-        let hz = Self.displayRefreshRate()
-        let interval = 1.0 / hz
-        // 用上一次触发的真实时刻算 dt：帧偶尔被事件挤掉时，dt 变大，
-        // advance/ease 会自动补上步长，不会因丢帧而变慢。
-        var lastTick = Date()
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+        guard displayLink == nil else { return }
+        var lastTS: CFTimeInterval? = nil
+        frameProxy.onTick = { [weak self] link in
             guard let self else { return }
-            let now = Date()
-            let dt = now.timeIntervalSince(lastTick)
-            lastTick = now
+            let ts = link.timestamp
+            // 首帧没有参照，用 60Hz 基准；之后取真实 vsync 间隔，极小值兜底防 0/负。
+            let dt = lastTS.map { max(ts - $0, 0.0005) } ?? (1.0 / 60.0)
+            lastTS = ts
+            self.wheel.coastIfMouseIdle()
             self.wheel.advance(dt: dt)
             self.tickIfCrossed()
             // 停手 0.8 秒后把位置条淡出（淡出动画由视图层的 .animation 负责）。
-            // 挂在帧定时器上而不是另起 Timer：面板收起时帧定时器一起停，
-            // 不会留个计时器在后台把状态改来改去。
+            // 挂在帧回调上而不是另起 Timer：面板收起时一起停，不留后台计时器。
             if self.wheel.barVisible, !self.barPinned,
                Date().timeIntervalSince(self.lastAppScroll) > 0.8 {
                 self.wheel.barVisible = false
@@ -2971,25 +3066,25 @@ final class RingController {
                 self.finishPull()
             }
         }
-        timer.tolerance = 0.004
-        RunLoop.main.add(timer, forMode: .common)
-        frameTimer = timer
-    }
-
-    /// 主屏当前刷新率。ProMotion 屏返回 120，普通屏 60；读不到就退回 60。
-    /// 上限压到 120，避免个别高刷模式（240Hz）让 SwiftUI 每帧重建过密反而更卡。
-    private static func displayRefreshRate() -> Double {
-        var hz: Double = 60
-        if let mode = CGDisplayCopyDisplayMode(CGMainDisplayID()) {
-            let raw = mode.refreshRate
-            if raw > 30 { hz = raw }
+        // macOS 上不能 [CADisplayLink initWithTarget:selector:]（API_UNAVAILABLE），
+        // 必须从 NSScreen 取。主屏即拨盘所在屏幕。
+        guard let screen = NSScreen.main else { return }
+        let link = screen.displayLink(target: frameProxy,
+                                      selector: #selector(FrameTickProxy.tick(_:)))
+        // 帧率钉死在 120（best-effort：60Hz 屏会自然回落到 60）。
+        // 不设成 30~120 的动态区间——那会让系统按其他动画源动态调帧率，
+        // 帧间隔一浮动，「跟手」又变成忽快忽慢。恒定节奏是顺滑的前提。
+        if #available(macOS 14.0, *) {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
         }
-        return min(max(hz, 30), 120)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
     }
 
     private func stopFrameTimer() {
-        frameTimer?.invalidate()
-        frameTimer = nil
+        displayLink?.invalidate()
+        displayLink = nil
+        frameProxy.onTick = nil
     }
 
     private func removeScrollMonitor() {
@@ -3293,9 +3388,8 @@ private struct RingRoot: View {
                  layout: layout,
                  cur: wheel.cur,
                  rubber: wheel.rubber,
-                 pullHint: wheel.pullHint,
-                 appeared: wheel.appeared,
-                 barVisible: wheel.barVisible,
+                                 pullHint: wheel.pullHint,
+                                 barVisible: wheel.barVisible,
                  contentOpacity: page.opacity,
                  shift: page.shift,
                  pageIndex: page.index,

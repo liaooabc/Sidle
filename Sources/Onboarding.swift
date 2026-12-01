@@ -3,10 +3,10 @@ import SwiftUI
 
 // MARK: - 首次引导 / 使用指南
 //
-// 一套页面两种入口：首次启动自动弹（记 orbit.onboardingDone），菜单栏「使用指南」随时重开。
+// 一套页面两种入口：首次启动自动弹（记 orbit.onboardingDone），设置→关于「使用指南」随时重开。
 // 整窗液态玻璃，跟设置面板同款视觉；左侧 SwiftUI 手绘拨盘示意，右侧文案，底部胶囊翻页。
 
-/// 引导完成标记：只在首次启动时写，菜单栏重开不再写。
+/// 引导完成标记：只在首次启动时写，设置里重开不再写。
 enum OnboardingKey {
     static let done = "orbit.onboardingDone"
 }
@@ -33,7 +33,7 @@ private let onboardingPages: [OnboardingPage] = [
           body: "把 app 或文件直接拖到拨盘上就归到当前页；反过来拖出去就移除。长按可拖到别的页。",
           art: .drag),
     .init(kicker: "搜索与更多", title: "第一颗，搜遍所有",
-          body: "最近页搜 app，文件页搜全部收藏文件。菜单栏还能随时展开「使用指南」再看一遍。",
+          body: "最近页搜 app，文件页搜全部收藏文件。设置 → 关于 里能随时打开「使用指南」再看一遍。",
           art: .search),
 ]
 

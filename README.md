@@ -4,7 +4,7 @@
 
 # Sidle
 
-**贴边拨盘启动器 · 9,900 行纯原生 SwiftUI · 零第三方依赖**
+**贴边拨盘启动器 · 10,900 行纯原生 SwiftUI · 零第三方依赖**
 
 鼠标甩到屏幕边缘停一下，拨盘从边上滑出来，滚一下就切 App。
 
@@ -29,6 +29,8 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 
 **文件中转站** — 拖进拨盘即**移动**到 `~/Sidle 收藏/`（不按页套 UUID 子目录），拖出即移动到落点，拖空原地回来；同名自动加序号，不覆盖。
 
+**七套拨盘主题** — 原生之外还有霓虹、樱花、春节·烟花、春节·剪纸、马卡龙、星空六套：各自的强调色、盘底色调与逐帧光效（烟花、窗花、泡泡、星点与流星）。马卡龙是唯一的浅底盘，图标不跟随深色模式压暗。
+
 **原生玻璃** — macOS 26 上走 `NSGlassEffectView` 的 dock variant，底板色、明暗自动的 1 px 亮边、内折射全由系统绘制，不叠任何手绘 tint / 描边；低版本回退到 `NSVisualEffectView` 材质。
 
 ## 下载
@@ -39,7 +41,7 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 
 ## 用法
 
-- 首次启动会有四页引导；之后随时可以从菜单栏「使用指南」重看
+- 首次启动会有四页引导；之后在 设置 › 关于 › 使用指南 里可以重看
 
 ### 呼出与收起
 
@@ -75,7 +77,7 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 
 ### 自定义、备份与外部调用
 
-- 设置里可改：吸附位置（左右各上中下）、尺寸、触发停留、整盘磨砂背景、刻度弧玻璃、主题色、动效样式（流光 / 呼吸）、滚动音效与音量音色、开机启动、常驻显示
+- 设置里可改：吸附位置（左右各上中下）、尺寸、触发停留、整盘磨砂背景、刻度弧玻璃、拨盘主题、主题色、动效样式（流光 / 呼吸）、滚动音效与音量音色、开机启动、常驻显示
 - 设置 › 关于 可导出 / 导入配置备份（`.sidleconfig`）：页面收藏、改名、使用记录和全部偏好打成一份 JSON（`format: "SidleConfig"`, `version: 1`），重装或换机后导入即可恢复；`~/Sidle 收藏/` 里的实际文件另行保留，不进备份包
 - URL scheme `sidle://`：`sidle://open` 呼出拨盘；`sidle://page/<页 id 或页名>` 打开指定页；`sidle://launch/<bundleID 或 App 名>` 直接启动 App。中文参数需百分号编码（如 `sidle://page/%E6%9C%80%E8%BF%91%E4%BD%BF%E7%94%A8`）
 
@@ -89,9 +91,9 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 
 | 文件 | 行数 | 职责 |
 | --- | ---: | --- |
-| `Sources/RingController.swift` | 3,318 | 拨盘状态机：贴边轮询、面板窗口、滚动物理、搜索输入、拖放、右键菜单 |
-| `Sources/Settings.swift` | 2,092 | 设置窗口与三个页签、偏好读写、胶囊控件、关于页 |
-| `Sources/RingView.swift` | 1,618 | 拨盘与药丸的 SwiftUI 视图层、布局、动画 |
+| `Sources/RingController.swift` | 3,412 | 拨盘状态机：贴边轮询、面板窗口、滚动物理、搜索输入、拖放、右键菜单 |
+| `Sources/RingView.swift` | 2,361 | 拨盘与药丸的视图层、布局、动画、七套拨盘主题 |
+| `Sources/Settings.swift` | 2,229 | 设置窗口与三个页签、偏好读写、胶囊控件、主题定义、关于页 |
 | `Sources/Panels.swift` | 896 | 页模型、自动页（全部 / 最近 / 常用）、收藏目录、文件收纳 |
 | `Sources/Geometry.swift` | 502 | 吸附锚点、拨盘几何、应用扫描与图标 |
 | `Sources/NativeGlass.swift` | 406 | `NSGlassEffectView` 私有 variant 封装与材质回退 |
@@ -99,7 +101,7 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 | `Sources/Onboarding.swift` | 371 | 首次引导与「使用指南」窗口（四页） |
 | `Sources/ConfigTransfer.swift` | 167 | `.sidleconfig` 导出 / 导入与校验 |
 | `Sources/HotKeyManager.swift` | 107 | Carbon 全局热键 |
-| 合计 | **9,891** | 单模块，无 SPM 依赖，无第三方库 |
+| 合计 | **10,865** | 单模块，无 SPM 依赖，无第三方库 |
 
 构建链路：`swiftc` 单次编译（`-O -whole-module-optimization`）→ `actool` 把 `Resources/SidleIcon.icon` 编成 `Assets.car`（Aqua / DarkAqua / Tinted 三套）→ ad-hoc 签名 → `hdiutil` 打 UDZO dmg。细节与时序坑记在 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 
