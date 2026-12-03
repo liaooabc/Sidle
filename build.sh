@@ -2,6 +2,7 @@
 # 编译 Sidle.app 并同步安装到 /Applications，后台静默重启（不会弹窗、不抢焦点）。
 # 用法：./build.sh            编译 + 安装 + 重启
 #       ./build.sh --no-install  只编译到 build/
+#       ./build.sh --test        先跑纯函数测试，失败即中止（可与 --no-install 组合）
 #
 # 注意：不删旧包（删目录会被系统权限拦，中途失败还会留下 .BC/cstemp 污染签名）。
 # 做法：先把二进制编到临时文件，再逐个文件覆盖进包内，最后重签名。
@@ -14,6 +15,12 @@ SDK="$(xcrun --show-sdk-path)"
 TARGET_MIN="14.0"
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+
+# 可选测试开关：默认不跑，不拖慢日常编译装机；带 --test 时先跑纯函数测试，
+# 失败（run.sh 非零退出）由 set -e 直接中止，不会继续装包。
+if [[ " $* " == *" --test "* ]]; then
+  "$ROOT/Tests/run.sh"
+fi
 
 echo "==> Compiling"
 swiftc -swift-version 5 -O -whole-module-optimization \

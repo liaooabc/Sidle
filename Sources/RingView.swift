@@ -1135,11 +1135,7 @@ struct RingView: View {
     /// 下面 4 颗、上面空 4 格」，滚到最后一个反过来。所以到端头时让整盘
     /// （药丸 + 指针一起）往外滑几格，选中那颗就贴到弧的端头上，两头不空。
     private var focusPosition: CGFloat {
-        let last = CGFloat(items.count - 1)
-        // 药丸比可见槽位还少时居中最匀，硬贴边反而一边死空。
-        guard last > metrics.edgePad * 2 else { return cur + rubber }
-        // rubber 是纯视觉拉伸：整盘沿弧多滑出去一点，但不改变谁被选中（选中仍看 cur）。
-        return min(max(cur, metrics.edgePad), last - metrics.edgePad) + rubber
+        metrics.focusPosition(cur: cur, rubber: rubber, count: items.count)
     }
 
     @Environment(\.colorScheme) private var scheme

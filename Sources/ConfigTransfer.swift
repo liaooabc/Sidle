@@ -96,6 +96,17 @@ enum ConfigTransfer {
         return true
     }
 
+    /// 偏好文本 → Bool。导出时 Bool 存成 "true"/"1"/"yes" 三种文本，
+    /// 导入统一还原；大小写不敏感。抽出来供 Tier 3 纯函数测试覆盖。
+    static func restoredBool(_ text: String) -> Bool {
+        ["true", "1", "yes"].contains(text.lowercased())
+    }
+
+    /// 偏好文本 → Double。数值型（dwell / soundVolume）非法文本回 0。
+    static func restoredDouble(_ text: String) -> Double {
+        Double(text) ?? 0
+    }
+
     /// 把解析好的配置写回 UserDefaults + 刷新内存。抽出以便测试 / 复用。
     private static func apply(_ payload: Payload, to controller: RingController) {
         let defaults = UserDefaults.standard
@@ -104,9 +115,9 @@ enum ConfigTransfer {
             switch key {
             case PrefKey.soundEnabled, PrefKey.dialBackdrop, PrefKey.dialTickGlass,
                  PrefKey.persistent, PrefKey.themeColor:
-                defaults.set(["true", "1", "yes"].contains(text.lowercased()), forKey: key)
+                defaults.set(Self.restoredBool(text), forKey: key)
             case PrefKey.dwell, PrefKey.soundVolume:
-                defaults.set(Double(text) ?? 0, forKey: key)
+                defaults.set(Self.restoredDouble(text), forKey: key)
             default:
                 defaults.set(text, forKey: key)
             }

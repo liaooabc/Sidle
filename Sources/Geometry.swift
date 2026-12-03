@@ -188,6 +188,15 @@ struct RingMetrics: Equatable {
         }
     }
 
+    /// 视点槽位：`cur` 在两端被夹住，夹住的那一截就是整盘外滑的量；rubber 是
+    /// 纯视觉拉伸，不改选中。原在 RingView.focusPosition / RingController.dropFocus
+    /// 各写一遍，抽到这里避免两处公式漂移（Tier 3 纯函数测试也覆盖它）。
+    func focusPosition(cur: CGFloat, rubber: CGFloat, count: Int) -> CGFloat {
+        let last = CGFloat(count - 1)
+        guard last > edgePad * 2 else { return cur + rubber }
+        return min(max(cur, edgePad), last - edgePad) + rubber
+    }
+
     /// 反查：当前尺寸离哪一档最近（用来在设置面板里回显选中态）。
     var presetName: String {
         let candidates: [(String, CGFloat)] = [("small", Self.small.tickRadius),

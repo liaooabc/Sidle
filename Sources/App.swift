@@ -1,10 +1,44 @@
 import AppKit
 import SwiftUI
 
+/// sidle:// URL scheme 的解析结果。解析与派发分离，纯函数部分可单测（Tier 3）。
+enum SidleCommand: Equatable {
+    case reveal
+    case page(String)
+    case launch(String)
+
+    /// 解析 sidle:// 链接。兼容 sidle://launch/x 与 sidle:///launch/x 两种写法，
+    /// host + path 逐段百分号解码（中文页名 / App 名）；裸 sidle:// 当呼出。
+    /// 非 sidle scheme / 未知动词返回 nil（不派发）。
+    static func parse(_ url: URL) -> SidleCommand? {
+        guard url.scheme?.lowercased() == "sidle",
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return nil }
+
+        var parts: [String] = []
+        if let host = comps.host, !host.isEmpty {
+            parts.append(host.removingPercentEncoding ?? host)
+        }
+        parts += comps.path.split(separator: "/")
+            .map { $0.removingPercentEncoding ?? String($0) }
+        guard let verb = parts.first?.lowercased() else { return .reveal }
+        let arg = parts.count > 1 ? parts[1] : ""
+
+        switch verb {
+        case "open", "show", "present": return .reveal
+        case "page": return arg.isEmpty ? .reveal : .page(arg)
+        case "launch", "app": return arg.isEmpty ? .reveal : .launch(arg)
+        default: return nil
+        }
+    }
+}
+
 /// 手写入口而不是 `SwiftUI.App`：这个 app 是 accessory（无 Dock 图标），
 /// SwiftUI 的 `Settings` scene 会往菜单栏塞一个「设置…」，点开却是一张空窗口；
 /// 菜单栏、⌘, 这些自己管反而更可控。
+#if !SIDLE_TESTS
 @main
+#endif
 enum OrbitApp {
     private static var delegate: AppDelegate?
 
@@ -98,38 +132,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for url in urls { handleSidleURL(url) }
     }
 
-    /// 解析 sidle:// 链接并派发到拨盘统一入口。兼容两种写法：
-    /// sidle://launch/com.apple.Safari 与 sidle:///launch/com.apple.Safari。
+    /// 解析 sidle:// 链接并派发到拨盘统一入口。解析逻辑在 SidleCommand.parse，
+    /// 这里只做派发（Tier 3 纯函数测试直接测 parse，不起 App）。
     private func handleSidleURL(_ url: URL) {
-        guard url.scheme?.lowercased() == "sidle",
-              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        else { return }
-
-        // host + path 拼成一段段命令，逐段百分号解码（中文页名/App 名）。
-        var parts: [String] = []
-        if let host = comps.host, !host.isEmpty {
-            parts.append(host.removingPercentEncoding ?? host)
-        }
-        parts += comps.path.split(separator: "/")
-            .map { $0.removingPercentEncoding ?? String($0) }
-        guard let verb = parts.first?.lowercased() else {
-            // 裸 sidle:// 也当呼出。
+        guard let command = SidleCommand.parse(url) else { return }
+        switch command {
+        case .reveal:
             controller.revealFromExternal()
-            return
-        }
-        let arg = parts.count > 1 ? parts[1] : ""
-
-        switch verb {
-        case "open", "show", "present":
-            controller.revealFromExternal()
-        case "page":
-            if arg.isEmpty { controller.revealFromExternal() }
-            else { controller.openPage(fromExternal: arg) }
-        case "launch", "app":
-            if arg.isEmpty { controller.revealFromExternal() }
-            else { controller.launchApp(fromExternal: arg) }
-        default:
-            break
+        case .page(let name):
+            controller.openPage(fromExternal: name)
+        case .launch(let name):
+            controller.launchApp(fromExternal: name)
         }
     }
 

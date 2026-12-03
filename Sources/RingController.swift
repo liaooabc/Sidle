@@ -1548,9 +1548,7 @@ final class RingController {
 
     /// 当前聚焦位置（跟 RingView.focusPosition 同一套公式），用于把落点换算成药丸序号。
     private var dropFocus: CGFloat {
-        let last = CGFloat(pageItems.count - 1)
-        guard last > metrics.edgePad * 2 else { return wheel.cur + wheel.rubber }
-        return min(max(wheel.cur, metrics.edgePad), last - metrics.edgePad) + wheel.rubber
+        metrics.focusPosition(cur: wheel.cur, rubber: wheel.rubber, count: pageItems.count)
     }
 
     /// 某颗药丸中心的视图坐标（跟 RingView.chip 的定位同一套几何）。
