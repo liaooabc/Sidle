@@ -55,20 +55,20 @@ enum ScrollSound: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .pop: return "气泡"
-        case .tink: return "叮咚（默认）"
-        case .ping: return "乒乓"
-        case .glass: return "玻璃"
-        case .blow: return "吹气"
-        case .bottle: return "瓶声"
-        case .frog: return "青蛙"
-        case .funk: return "放克"
-        case .hero: return "号角"
-        case .morse: return "摩斯"
-        case .purr: return "呼噜"
-        case .sosumi: return "经典提示"
-        case .submarine: return "声呐"
-        case .basso: return "低音"
+        case .pop: return L("气泡")
+        case .tink: return L("叮咚（默认）")
+        case .ping: return L("乒乓")
+        case .glass: return L("玻璃")
+        case .blow: return L("吹气")
+        case .bottle: return L("瓶声")
+        case .frog: return L("青蛙")
+        case .funk: return L("放克")
+        case .hero: return L("号角")
+        case .morse: return L("摩斯")
+        case .purr: return L("呼噜")
+        case .sosumi: return L("经典提示")
+        case .submarine: return L("声呐")
+        case .basso: return L("低音")
         }
     }
 
@@ -90,9 +90,9 @@ enum MotionStyle: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .off: return "关闭"
-        case .flow: return "流光"
-        case .breath: return "呼吸"
+        case .off: return L("关闭")
+        case .flow: return L("流光")
+        case .breath: return L("呼吸")
         }
     }
 }
@@ -110,13 +110,13 @@ enum DialTheme: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .native: return "原生"
-        case .neon: return "霓虹"
-        case .sakura: return "樱花"
-        case .cny: return "春节·烟花"
-        case .cnyPaper: return "春节·剪纸"
-        case .macaron: return "马卡龙"
-        case .galaxy: return "星空"
+        case .native: return L("原生")
+        case .neon: return L("霓虹")
+        case .sakura: return L("樱花")
+        case .cny: return L("春节·烟花")
+        case .cnyPaper: return L("春节·剪纸")
+        case .macaron: return L("马卡龙")
+        case .galaxy: return L("星空")
         }
     }
 
@@ -214,9 +214,9 @@ enum AppearanceMode: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .system: return "跟随系统"
-        case .light: return "浅色"
-        case .dark: return "深色"
+        case .system: return L("跟随系统")
+        case .light: return L("浅色")
+        case .dark: return L("深色")
         }
     }
 }
@@ -554,16 +554,16 @@ enum SettingsSection: String, CaseIterable, Hashable {
 
     var title: String {
         switch self {
-        case .general: return "通用"
-        case .panels: return "面板"
-        case .about: return "关于"
+        case .general: return L("通用")
+        case .panels: return L("面板")
+        case .about: return L("关于")
         }
     }
 
     var subtitle: String? {
         switch self {
-        case .general: return "吸附位置、尺寸与触发方式"
-        case .panels: return "触控板左右横扫，或按住 Option 滚轮，切换拨盘的页"
+        case .general: return L("吸附位置、尺寸与触发方式")
+        case .panels: return L("触控板左右横扫，或按住 Option 滚轮，切换拨盘的页")
         case .about: return nil
         }
     }
@@ -620,8 +620,8 @@ struct SettingsView: View {
         open.canChooseFiles = false
         open.canChooseDirectories = true
         open.allowsMultipleSelection = false
-        open.prompt = "选择文件夹"
-        open.message = "选一个文件夹，把里面的文件变成拨盘上的药丸"
+        open.prompt = L("选择文件夹")
+        open.message = L("选一个文件夹，把里面的文件变成拨盘上的药丸")
         guard open.runModal() == .OK, let url = open.url else { return }
         // 跟拨盘里拖文件夹建页一致：真移动进该页专属目录，药丸指向新位置。
         guard let id = panels.addFolderPanel(path: "") else { return }
@@ -640,8 +640,8 @@ struct SettingsView: View {
         open.canChooseFiles = false
         open.canChooseDirectories = true
         open.allowsMultipleSelection = true
-        open.prompt = "添加文件夹"
-        open.message = "选一个或多个文件夹加入这个收纳盘"
+        open.prompt = L("添加文件夹")
+        open.message = L("选一个或多个文件夹加入这个收纳盘")
         guard open.runModal() == .OK else { return }
         // 跟「添加文件」一样真移动进专属目录，药丸指向新位置。
         let landed = sidleImportFiles(open.urls, into: sidleShelfDirectory(for: panel.id), move: true)
@@ -658,8 +658,8 @@ struct SettingsView: View {
         open.canChooseFiles = true
         open.canChooseDirectories = true
         open.allowsMultipleSelection = true
-        open.prompt = "添加"
-        open.message = "选文件或文件夹加入，它们会被移到这个收纳盘的专属目录"
+        open.prompt = L("添加")
+        open.message = L("选文件或文件夹加入，它们会被移到这个收纳盘的专属目录")
         guard open.runModal() == .OK else { return }
         let dir = sidleShelfDirectory(for: panel.id)
         var isDir: ObjCBool = false
@@ -681,13 +681,13 @@ struct SettingsView: View {
     private func createFileInCurrentPage() {
         guard let panel = currentPanel, panel.isFilePage else { return }
         let alert = NSAlert()
-        alert.messageText = "新建文件"
-        alert.informativeText = "建立在这个收纳盘的专属目录里（~/Sidle 收藏）"
-        alert.addButton(withTitle: "创建")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = L("新建文件")
+        alert.informativeText = L("建立在这个收纳盘的专属目录里（~/Sidle 收藏）")
+        alert.addButton(withTitle: L("创建"))
+        alert.addButton(withTitle: L("取消"))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.stringValue = "未命名"
-        field.placeholderString = "文件名称"
+        field.stringValue = L("未命名")
+        field.placeholderString = L("文件名称")
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
         NSApp.activate(ignoringOtherApps: true)
@@ -766,7 +766,7 @@ struct SettingsView: View {
             HStack {
                 Spacer(minLength: 0)
                 Button { onTogglePreview() } label: {
-                    Text("预览拨盘")
+                    Text(L("预览拨盘"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.primary.opacity(0.85))
                 }
@@ -899,15 +899,15 @@ struct SettingsView: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(spacing: 12) {
                 sectionCard {
-                    groupTitle("外观")
-                    settingRow("外观模式") {
+                    groupTitle(L("外观"))
+                    settingRow(L("外观模式")) {
                         CapsuleSegmented(options: AppearanceMode.allCases,
                                          title: { $0.title },
                                          selection: $store.appearance)
                             .frame(width: 210)
                     }
                     rowDivider
-                    settingRow("拨盘主题") {
+                    settingRow(L("拨盘主题")) {
                         CapsuleMenuPicker(options: DialTheme.allCases,
                                           optionTitle: { $0.title },
                                           selection: Binding(
@@ -915,63 +915,63 @@ struct SettingsView: View {
                                             set: { store.dialTheme = $0 }))
                             .frame(width: 190)
                     }
-                    captionText("非原生主题会换掉整盘底色、刻度、药丸背板/描边/发光、文字、选中环与页码配色，并各带一套氛围动效（霓虹流光、樱花瓣、烟花、剪纸窗花、马卡龙泡泡、星空闪烁），是一整套视觉；原生保持现在的外观。")
+                    captionText(L("非原生主题会换掉整盘底色、刻度、药丸背板/描边/发光、文字、选中环与页码配色，并各带一套氛围动效（霓虹流光、樱花瓣、烟花、剪纸窗花、马卡龙泡泡、星空闪烁），是一整套视觉；原生保持现在的外观。"))
                     rowDivider
-                    settingRow("尺寸") {
+                    settingRow(L("尺寸")) {
                         CapsuleSegmented(options: ["small", "medium", "large"],
                                          title: { size in
                                             switch size {
-                                            case "small": return "小"
-                                            case "large": return "大"
-                                            default: return "中"
+                                            case "small": return L("小")
+                                            case "large": return L("大")
+                                            default: return L("中")
                                             }
                                          },
                                          selection: $store.sizeName)
                             .frame(width: 190)
                     }
                     rowDivider
-                    settingRow("整盘磨砂背景") {
-                        Toggle("整盘磨砂背景", isOn: $store.dialBackdrop)
+                    settingRow(L("整盘磨砂背景")) {
+                        Toggle(L("整盘磨砂背景"), isOn: $store.dialBackdrop)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     }
-                    captionText("关掉后去掉整盘那圈磨砂，背景变透明；每个 app 图标自己的玻璃底始终保留。只作用于 Sidle，不改变系统外观。")
+                    captionText(L("关掉后去掉整盘那圈磨砂，背景变透明；每个 app 图标自己的玻璃底始终保留。只作用于 Sidle，不改变系统外观。"))
                     rowDivider
-                    settingRow("刻度玻璃底") {
-                        Toggle("刻度玻璃底", isOn: $store.dialTickGlass)
+                    settingRow(L("刻度玻璃底")) {
+                        Toggle(L("刻度玻璃底"), isOn: $store.dialTickGlass)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     }
-                    captionText("给刻度那圈单独垫一块同款液态玻璃，深浅混搭的壁纸上刻度更清楚。默认关闭；开启后会跟整盘磨砂叠在一起。")
+                    captionText(L("给刻度那圈单独垫一块同款液态玻璃，深浅混搭的壁纸上刻度更清楚。默认关闭；开启后会跟整盘磨砂叠在一起。"))
                     rowDivider
-                    settingRow("页面主题色") {
-                        Toggle("页面主题色", isOn: $store.themeColor)
+                    settingRow(L("页面主题色")) {
+                        Toggle(L("页面主题色"), isOn: $store.themeColor)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     }
-                    captionText("开启：图标选中环、当前页小点和滚动条显示当前页颜色。关闭：统一回到黑白墨色。")
+                    captionText(L("开启：图标选中环、当前页小点和滚动条显示当前页颜色。关闭：统一回到黑白墨色。"))
                     rowDivider
-                    settingRow("动效样式") {
+                    settingRow(L("动效样式")) {
                         CapsuleSegmented(options: MotionStyle.allCases,
                                          title: { $0.title },
                                          selection: $store.motionStyle)
                             .frame(width: 190)
                     }
-                    captionText("关闭：药丸和提示条保持静止；流光：一道光沿边框跑圈；呼吸：整块明暗起伏。选中的药丸和拖文件时的提示条同步显示这个动效。")
+                    captionText(L("关闭：药丸和提示条保持静止；流光：一道光沿边框跑圈；呼吸：整块明暗起伏。选中的药丸和拖文件时的提示条同步显示这个动效。"))
                 }
 
                 sectionCard {
-                    groupTitle("系统")
-                    settingRow("开机启动") {
-                        Toggle("开机启动", isOn: $store.launchAtLogin)
+                    groupTitle(L("系统"))
+                    settingRow(L("开机启动")) {
+                        Toggle(L("开机启动"), isOn: $store.launchAtLogin)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     }
-                    captionText("登录 Mac 时自动运行 Sidle。状态与系统设置 > 通用 > 登录项同步。")
+                    captionText(L("登录 Mac 时自动运行 Sidle。状态与系统设置 > 通用 > 登录项同步。"))
                 }
                 // 最后一张卡吃掉左列的剩余高度，SectionCard 内部的 Spacer 把内容顶在上方、背景铺到底。
                 .frame(maxHeight: .infinity)
@@ -980,58 +980,58 @@ struct SettingsView: View {
 
             VStack(spacing: 12) {
                 sectionCard {
-                    groupTitle("交互")
+                    groupTitle(L("交互"))
                     AnchorPicker(selection: $store.anchor)
                         .frame(height: 118)
-                    captionText("鼠标甩到屏幕边缘，停一下就展开。")
+                    captionText(L("鼠标甩到屏幕边缘，停一下就展开。"))
                     rowDivider
                     VStack(spacing: 4) {
                         HStack {
-                            settingLabel("触发停留")
+                            settingLabel(L("触发停留"))
                             Spacer()
-                            Text(String(format: "%.2f 秒", store.dwell))
+                            Text(String(format: L("%.2f 秒"), store.dwell))
                                 .font(.system(size: 10.5))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
                         Slider(value: $store.dwell, in: 0...0.4, step: 0.02)
                         HStack {
-                            Text("立即")
+                            Text(L("立即"))
                             Spacer()
-                            Text("慢")
+                            Text(L("慢"))
                         }
                         .font(.system(size: 9.5))
                         .foregroundStyle(.tertiary)
                     }
-                    captionText("指针在边缘停这么久之后展开，太短容易误触。")
+                    captionText(L("指针在边缘停这么久之后展开，太短容易误触。"))
                     rowDivider
-                    settingRow("常驻显示") {
-                        Toggle("常驻显示", isOn: $store.persistent)
+                    settingRow(L("常驻显示")) {
+                        Toggle(L("常驻显示"), isOn: $store.persistent)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     }
-                    captionText("开启：像 Dock 一样一直挂在屏幕上，不自动收起、点面板外也不关；可用热键 / 菜单栏临时收起。关闭：贴边停留自动展开、指针离开自动收起。")
+                    captionText(L("开启：像 Dock 一样一直挂在屏幕上，不自动收起、点面板外也不关；可用热键 / 菜单栏临时收起。关闭：贴边停留自动展开、指针离开自动收起。"))
                     rowDivider
-                    settingRow("呼出热键") {
+                    settingRow(L("呼出热键")) {
                         CapsuleMenuPicker(options: HotKeyPreset.allCases,
                                           optionTitle: { $0.title },
                                           selection: $store.hotKey)
                             .frame(width: 190)
                     }
-                    captionText("按下即呼出拨盘，再按一次收起。不需要辅助功能授权；⌃ 空格可能和系统输入法切换冲突，冲突时换其他组合。")
+                    captionText(L("按下即呼出拨盘，再按一次收起。不需要辅助功能授权；⌃ 空格可能和系统输入法切换冲突，冲突时换其他组合。"))
                 }
 
                 sectionCard {
-                    groupTitle("声音")
-                    settingRow("滚动音效") {
-                        Toggle("滚动音效", isOn: $store.soundEnabled)
+                    groupTitle(L("声音"))
+                    settingRow(L("滚动音效")) {
+                        Toggle(L("滚动音效"), isOn: $store.soundEnabled)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     }
                     rowDivider
-                    settingRow("音色") {
+                    settingRow(L("音色")) {
                         CapsuleMenuPicker(options: ScrollSound.allCases,
                                           optionTitle: { $0.title },
                                           selection: Binding(
@@ -1042,7 +1042,7 @@ struct SettingsView: View {
                     }
                     rowDivider
                     HStack(spacing: 10) {
-                        settingLabel("音量")
+                        settingLabel(L("音量"))
                             .foregroundStyle(store.soundEnabled ? Color.primary : Color.secondary)
                         Slider(value: $store.soundVolume, in: 0...1, step: 0.05)
                             .disabled(!store.soundEnabled)
@@ -1052,7 +1052,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 34, alignment: .trailing)
                     }
-                    captionText("竖向滚动经过每一颗 app 时播放提示音。音色切换时会试听一声。")
+                    captionText(L("竖向滚动经过每一颗 app 时播放提示音。音色切换时会试听一声。"))
                 }
                 // 最后一张卡吃掉右列的剩余高度，背景铺到底。
                 .frame(maxHeight: .infinity)
@@ -1107,7 +1107,7 @@ struct SettingsView: View {
                 .strokeBorder(hairline, lineWidth: 0.7))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            captionText("共 \(panels.panels.count) 页 · 页签双击改名、按住拖动可排序；左右横扫屏幕边缘可切页。")
+            captionText(String(format: L("共 %d 页 · 页签双击改名、按住拖动可排序；左右横扫屏幕边缘可切页。"), panels.panels.count))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 6)
@@ -1137,7 +1137,7 @@ struct SettingsView: View {
                 let isCurrent = panel.id == editor.selectedID
                 ZStack {
                     if editor.renamingPanelID == panel.id {
-                        TextField("页名", text: $editor.renamingPanelText, onCommit: {
+                        TextField(L("页名"), text: $editor.renamingPanelText, onCommit: {
                             commitPanelRename(panel)
                         })
                         .textFieldStyle(.roundedBorder)
@@ -1157,7 +1157,7 @@ struct SettingsView: View {
                     onPagesChanged()
                 }
                 .contextMenu {
-                    Button("重命名") {
+                    Button(L("重命名")) {
                         guard !panel.automatic else { return }
                         editor.renamingPanelID = panel.id
                         editor.renamingPanelText = panel.name
@@ -1191,7 +1191,7 @@ struct SettingsView: View {
                 if editor.panelDropInsertAt == panels.panels.count {
                     Rectangle().fill(Color.accentColor).frame(width: 2)
                 }
-                Text("末尾")
+                Text(L("末尾"))
                     .font(.system(size: 9))
                     .foregroundStyle(.tertiary)
                     .frame(width: 36)
@@ -1214,7 +1214,7 @@ struct SettingsView: View {
                         onPagesChanged()
                     }
                 } label: {
-                    Label("最近页", systemImage: "clock.arrow.circlepath")
+                    Label(L("最近页"), systemImage: "clock.arrow.circlepath")
                         .font(.system(size: 10.5))
                 }
                 .buttonStyle(CapsuleButtonStyle())
@@ -1227,14 +1227,14 @@ struct SettingsView: View {
                         onPagesChanged()
                     }
                 } label: {
-                    Label("常用页", systemImage: "chart.bar.fill")
+                    Label(L("常用页"), systemImage: "chart.bar.fill")
                         .font(.system(size: 10.5))
                 }
                 .buttonStyle(CapsuleButtonStyle())
                 .disabled(panels.panels.count >= PanelStore.maxPages)
             }
             Button { addFolderPage() } label: {
-                Label("文件夹", systemImage: "folder.badge.plus")
+                Label(L("文件夹"), systemImage: "folder.badge.plus")
                     .font(.system(size: 10.5))
             }
             .buttonStyle(CapsuleButtonStyle())
@@ -1245,7 +1245,7 @@ struct SettingsView: View {
                     onPagesChanged()
                 }
             } label: {
-                Label("新建页", systemImage: "plus")
+                Label(L("新建页"), systemImage: "plus")
                     .font(.system(size: 10.5))
             }
             .buttonStyle(CapsuleButtonStyle(variant: .filled))
@@ -1257,13 +1257,13 @@ struct SettingsView: View {
                     .frame(width: 0.5, height: 14)
                     .padding(.horizontal, 2)
                 if !panel.automatic && !panel.isFolder && !panel.isFilePage {
-                    Button("清空") {
+                    Button(L("清空")) {
                         panels.clear(panel.id)
                         onPagesChanged()
                     }
                     .buttonStyle(CapsuleButtonStyle())
                 }
-                Button("删除", role: .destructive) {
+                Button(L("删除"), role: .destructive) {
                     panels.removePanel(id: panel.id)
                     editor.select(panels.panels.first?.id ?? "")
                     onPagesChanged()
@@ -1288,14 +1288,14 @@ struct SettingsView: View {
                     Text(panel.name)
                         .font(.system(size: 13, weight: .semibold))
                     Spacer()
-                    Text("\(paths.count) 个文件夹")
+                    Text(String(format: L("%d 个文件夹"), paths.count))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                 }
                 .padding(.bottom, 2)
 
                 if paths.isEmpty {
-                    Text("还没有添加文件夹。点下面按钮，或把文件夹拖到拨盘上。")
+                    Text(L("还没有添加文件夹。点下面按钮，或把文件夹拖到拨盘上。"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 } else {
@@ -1321,7 +1321,7 @@ struct SettingsView: View {
                                     .font(.system(size: 11))
                             }
                             .buttonStyle(.plain)
-                            .help("在访达中显示")
+                            .help(L("在访达中显示"))
                             Button {
                                 panels.removeFolder(from: panel.id, path: path)
                                 onPagesChanged()
@@ -1331,7 +1331,7 @@ struct SettingsView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .help("从这个列表移除")
+                            .help(L("从这个列表移除"))
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -1342,12 +1342,12 @@ struct SettingsView: View {
                 Button {
                     addFoldersToCurrentPage()
                 } label: {
-                    Label("添加文件夹", systemImage: "plus")
+                    Label(L("添加文件夹"), systemImage: "plus")
                         .font(.system(size: 11))
                 }
                 .buttonStyle(CapsuleButtonStyle())
 
-                captionText("这一页是一个收纳盘：顶层列出你添加的文件夹，点一个进入浏览它的文件和子文件夹。把文件拖到拨盘上会自动弹出这页，松在某个文件夹上就把文件存进去（按住 Option 为移动）。文件夹内容每次展开都会重新读取。")
+                captionText(L("这一页是一个收纳盘：顶层列出你添加的文件夹，点一个进入浏览它的文件和子文件夹。把文件拖到拨盘上会自动弹出这页，松在某个文件夹上就把文件存进去（按住 Option 为移动）。文件夹内容每次展开都会重新读取。"))
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -1363,7 +1363,7 @@ struct SettingsView: View {
                     Text(panel.name)
                         .font(.system(size: 13, weight: .semibold))
                     Spacer()
-                    Text("\(folderPaths.count) 个文件夹 · \(paths.count) 个文件")
+                    Text(String(format: L("%d 个文件夹 · %d 个文件"), folderPaths.count, paths.count))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                 }
@@ -1392,7 +1392,7 @@ struct SettingsView: View {
                                     .font(.system(size: 11))
                             }
                             .buttonStyle(.plain)
-                            .help("在访达中打开")
+                            .help(L("在访达中打开"))
                             Button {
                                 panels.removeFolder(from: panel.id, path: path)
                                 onPagesChanged()
@@ -1402,7 +1402,7 @@ struct SettingsView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .help("从这个列表移除")
+                            .help(L("从这个列表移除"))
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -1411,7 +1411,7 @@ struct SettingsView: View {
                 }
 
                 if paths.isEmpty {
-                    Text("还没有收录文件。把文件拖到拨盘上就会真移动进来变成药丸。")
+                    Text(L("还没有收录文件。把文件拖到拨盘上就会真移动进来变成药丸。"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 } else {
@@ -1437,7 +1437,7 @@ struct SettingsView: View {
                                     .font(.system(size: 11))
                             }
                             .buttonStyle(.plain)
-                            .help("用默认程序打开")
+                            .help(L("用默认程序打开"))
                             Button {
                                 panels.removeFile(from: panel.id, path: path)
                                 onPagesChanged()
@@ -1447,7 +1447,7 @@ struct SettingsView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .help("从这个列表移除")
+                            .help(L("从这个列表移除"))
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -1459,13 +1459,13 @@ struct SettingsView: View {
                     Button {
                         addFilesToCurrentPage()
                     } label: {
-                        Label("添加文件", systemImage: "plus")
+                        Label(L("添加文件"), systemImage: "plus")
                             .font(.system(size: 11))
                     }
                     .buttonStyle(CapsuleButtonStyle())
                 }
 
-                captionText("这一页是混合收纳盘：文件夹在上、文件在下。只需一个「添加文件」入口——文件或文件夹都能加入，也会真移动到专属目录（~/Sidle 收藏/），药丸指向新位置；文件夹往上排，文件往下排。拖进来会自动分辨类型。点药丸用默认程序打开，右键可移出收藏。")
+                captionText(L("这一页是混合收纳盘：文件夹在上、文件在下。只需一个「添加文件」入口——文件或文件夹都能加入，也会真移动到专属目录（~/Sidle 收藏/），药丸指向新位置；文件夹往上排，文件往下排。拖进来会自动分辨类型。点药丸用默认程序打开，右键可移出收藏。"))
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -1483,14 +1483,14 @@ struct SettingsView: View {
 
                 if !editable {
                     captionText(panel.isRecent
-                                ? "这一页自动收录最近使用的应用，按启动时间排序，不能编辑。想固定顺序就用自定义页。"
+                                ? L("这一页自动收录最近使用的应用，按启动时间排序，不能编辑。想固定顺序就用自定义页。")
                                 : panel.isFrequent
-                                ? "这一页按启动次数自动排序，用得多就排在前面，不能编辑。"
-                                : "这一页自动收录全部应用，不能编辑。想自己排就新建一个页面。")
+                                ? L("这一页按启动次数自动排序，用得多就排在前面，不能编辑。")
+                                : L("这一页自动收录全部应用，不能编辑。想自己排就新建一个页面。"))
                 }
             }
         } else {
-            Text("还没有面板。点「新建页」开始搭一页。")
+            Text(L("还没有面板。点「新建页」开始搭一页。"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1504,7 +1504,7 @@ struct SettingsView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(.tertiary)
-                TextField("搜索应用", text: $editor.query)
+                TextField(L("搜索应用"), text: $editor.query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 11))
             }
@@ -1568,7 +1568,7 @@ struct SettingsView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if panel.isRecent, pageApps.isEmpty {
-                        Text("还没有使用记录。用拨盘（或任意方式）启动应用后，这里会按最近顺序自动收录。")
+                        Text(L("还没有使用记录。用拨盘（或任意方式）启动应用后，这里会按最近顺序自动收录。"))
                             .font(.system(size: 9.5))
                             .foregroundStyle(.tertiary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1576,7 +1576,7 @@ struct SettingsView: View {
                             .padding(.vertical, 8)
                     }
                     if panel.isFrequent, pageApps.isEmpty {
-                        Text("还没有启动记录。多启动几次应用后，这里会按启动次数自动排序。")
+                        Text(L("还没有启动记录。多启动几次应用后，这里会按启动次数自动排序。"))
                             .font(.system(size: 9.5))
                             .foregroundStyle(.tertiary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1615,7 +1615,7 @@ struct SettingsView: View {
                             Rectangle().fill(Color.accentColor).frame(height: 2)
                         }
                         if editable {
-                            Text("拖到这里加到末尾")
+                            Text(L("拖到这里加到末尾"))
                                 .font(.system(size: 9))
                                 .foregroundStyle(.tertiary)
                                 .frame(maxWidth: .infinity, minHeight: 22)
@@ -1637,10 +1637,10 @@ struct SettingsView: View {
     }
 
     private func columnTitle(panel: OrbitPanel, editable: Bool) -> String {
-        if editable { return "本页应用" }
-        if panel.isRecent { return "本页应用 · 最近使用" }
-        if panel.isFrequent { return "本页应用 · 常用" }
-        return "本页应用 · 自动收录"
+        if editable { return L("本页应用") }
+        if panel.isRecent { return L("本页应用 · 最近使用") }
+        if panel.isFrequent { return L("本页应用 · 常用") }
+        return L("本页应用 · 自动收录")
     }
 
     @ViewBuilder
@@ -1675,11 +1675,11 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
-                .help(marked ? "从本页移除" : "加到本页")
+                .help(marked ? L("从本页移除") : L("加到本页"))
             }
             appIcon(app)
             if editor.renamingID == app.id {
-                TextField("显示名", text: $editor.renamingText, onCommit: {
+                TextField(L("显示名"), text: $editor.renamingText, onCommit: {
                     commitRename(app)
                 })
                 .textFieldStyle(.roundedBorder)
@@ -1706,7 +1706,7 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
-                .help("从本页移除")
+                .help(L("从本页移除"))
             }
             if showsDragHandle {
                 Image(systemName: "line.3.horizontal")
@@ -1718,7 +1718,7 @@ struct SettingsView: View {
                         editor.draggingID = app.id
                         return NSItemProvider(object: app.id as NSString)
                     }
-                    .help("拖动排序")
+                    .help(L("拖动排序"))
             }
         }
         .overlay(alignment: .bottom) {
@@ -1789,7 +1789,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Sidle")
                             .font(.system(size: 17, weight: .semibold))
-                        Text("贴边拨盘启动器")
+                        Text(L("贴边拨盘启动器"))
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
@@ -1800,32 +1800,32 @@ struct SettingsView: View {
                 }
                 rowDivider
                 HStack {
-                    settingLabel("已收录应用", size: 14)
+                    settingLabel(L("已收录应用"), size: 14)
                     Spacer()
                     Text("\(store.appCount)")
                         .font(.system(size: 14, weight: .medium))
                         .monospacedDigit()
                 }
                 rowDivider
-                actionRow("使用指南", icon: "book.closed", large: true) { onGuide() }
+                actionRow(L("使用指南"), icon: "book.closed", large: true) { onGuide() }
                 rowDivider
-                actionRow("预览一次", icon: "play.circle", large: true) { onPreview() }
+                actionRow(L("预览一次"), icon: "play.circle", large: true) { onPreview() }
                 rowDivider
-                actionRow("重新扫描应用", icon: "arrow.clockwise", large: true) { onRescan() }
+                actionRow(L("重新扫描应用"), icon: "arrow.clockwise", large: true) { onRescan() }
                 rowDivider
-                actionRow("导出配置备份…", icon: "square.and.arrow.up", large: true) { onExportConfig() }
+                actionRow(L("导出配置备份…"), icon: "square.and.arrow.up", large: true) { onExportConfig() }
                 rowDivider
-                actionRow("导入配置备份…", icon: "square.and.arrow.down", large: true) { onImportConfig() }
+                actionRow(L("导入配置备份…"), icon: "square.and.arrow.down", large: true) { onImportConfig() }
                 rowDivider
-                actionRow("邮件反馈", icon: "envelope", large: true) { openFeedbackMail() }
+                actionRow(L("邮件反馈"), icon: "envelope", large: true) { openFeedbackMail() }
                 rowDivider
-                actionRow("GitHub 反馈", icon: "bubble.left.and.bubble.right", large: true) { openGitHubIssues() }
+                actionRow(L("GitHub 反馈"), icon: "bubble.left.and.bubble.right", large: true) { openGitHubIssues() }
                 rowDivider
-                actionRow("请我喝杯咖啡", icon: "cup.and.saucer", large: true) { showDonateQR() }
+                actionRow(L("请我喝杯咖啡"), icon: "cup.and.saucer", large: true) { showDonateQR() }
             }
             .frame(maxWidth: 860)
             .fixedSize(horizontal: false, vertical: true)
-            Text("PolyForm Noncommercial 1.0.0 · 个人使用免费，商业使用需授权 · © 2026 小夭")
+            Text(L("PolyForm Noncommercial 1.0.0 · 个人使用免费，商业使用需授权 · © 2026 小夭"))
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
                 .padding(.top, 10)
@@ -1838,7 +1838,7 @@ struct SettingsView: View {
 
     /// 邮件反馈：拉起系统邮件 App，收件人和主题都填好，用户补正文即可。
     private func openFeedbackMail() {
-        let subject = "Sidle 反馈".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "Sidle"
+        let subject = L("Sidle 反馈").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "Sidle"
         guard let url = URL(string: "mailto:195864606@qq.com?subject=\(subject)") else { return }
         NSWorkspace.shared.open(url)
     }
@@ -1859,10 +1859,10 @@ struct SettingsView: View {
         guard images.count == 2 else { return }
 
         let alert = NSAlert()
-        alert.messageText = "请我喝杯咖啡"
-        alert.informativeText = "微信或支付宝扫码，金额随意。感谢你的支持！"
+        alert.messageText = L("请我喝杯咖啡")
+        alert.informativeText = L("微信或支付宝扫码，金额随意。感谢你的支持！")
         alert.alertStyle = .informational
-        alert.addButton(withTitle: "好的")
+        alert.addButton(withTitle: L("好的"))
 
         let side: CGFloat = 150
         let gap: CGFloat = 10
@@ -2045,7 +2045,7 @@ struct AnchorPicker: View {
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
                     .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
-                Text("屏 幕")
+                Text(L("屏 幕"))
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Color.primary.opacity(0.26))
                 ForEach(Anchor.sideAnchors) { anchor in marker(anchor, in: geo.size) }
@@ -2171,7 +2171,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // 默认从 900×640 压到 900×560：同样的信息不再摊在那么高的窗口里。
         hosting.sizingOptions = []
         let window = NSWindow(contentViewController: hosting)
-        window.title = "Sidle 设置"
+        window.title = L("Sidle 设置")
         // 补齐交通灯三键：红关闭 / 黄最小化 / 绿缩放。原来只开了 .closable，
         // 所以没有最小化和最大化按钮。
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
