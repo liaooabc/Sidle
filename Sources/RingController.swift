@@ -20,13 +20,6 @@ private final class SearchInputDelegate: NSObject, NSTextFieldDelegate {
 }
 
 
-/// 文件夹页右键菜单的窗口。必须继承 NativeGlassPanel —— 普通 NSPanel 拿不到
-/// active appearance，SwiftUI 的 .glassEffect 会降级成一块厚白磨砂。
-private final class FolderMenuPanel: NativeGlassPanel {
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-}
-
 /// 拖 .app 进来后的选页窗口。必须继承 NativeGlassPanel，理由同 FolderMenuPanel。
 private final class AppPickerPanel: NativeGlassPanel {
     override var canBecomeKey: Bool { true }
@@ -36,6 +29,9 @@ private final class AppPickerPanel: NativeGlassPanel {
 
 /// 拨盘的全部生命周期：指针监听 → 触发展开 → 旋转 → 启动 → 收起。
 final class RingController {
+    // 注：右键菜单 / 双击改名已拆到 ItemActions.swift 的 extension。
+    // Swift 的 private 只在声明文件内可见，故这些被 extension 访问的状态放宽为 internal。
+    // 本 App 是单 module，无外部消费者，internal 与 private 的实际隔离效果相同。
 
     var anchor: Anchor = .leftCenter {
         didSet {
@@ -76,12 +72,12 @@ final class RingController {
     /// 当前页 + 切页过渡量，喂给 RingView。
     private let page = PageState()
     /// 当前页真正在滚的那串 app。
-    private var pageItems: [RingItem] = []
-    private var pageIndex = 0
+    var pageItems: [RingItem] = []
+    var pageIndex = 0
     /// 文件夹页当前浏览的子目录（相对根路径）；切页 / 重新展开时清成根目录。
     private var folderSubPath = ""
     /// 收纳盘当前打开的是哪个根文件夹（绝对路径）。nil = 停在收纳盘顶层（列文件夹）。
-    private var folderBrowseRoot: String?
+    var folderBrowseRoot: String?
     /// 正在从桌面/访达拖动文件：poll 里靠 dragPboard 判定，用来让面板自动弹出。
     private var fileDragActive = false
     /// 拖进来的是纯 .app：不切到文件收藏页，盘上摆出「各页」药丸当落点。
@@ -143,9 +139,9 @@ final class RingController {
     /// guide 的位置/页数签名，没变就不重建窗口。
     private var dropGuideKey = ""
     /// 文件夹页右键的自绘小菜单：跟拨盘同一套玻璃材质，贴着药丸弹、不遮挡。
-    private var actionMenu: NSPanel?
+    var actionMenu: NSPanel?
     /// 点菜单外面就收起；菜单一关就摘掉监视器。
-    private var actionMenuMonitor: Any?
+    var actionMenuMonitor: Any?
 
     /// 拖 .app 进来后的选页窗口：跟右键菜单同一套玻璃，点页加入、点外面取消。
     private var appPicker: NSPanel?
@@ -161,7 +157,7 @@ final class RingController {
     }
 
     private let wheel = Wheel()
-    private var panel: RingPanel?
+    var panel: RingPanel?
     private var pollTimer: Timer?
     /// 帧推进改由 CADisplayLink 驱动：回调与屏幕 vsync 硬件锁相，每帧精确落在刷新点上，
     /// 不再是 Timer 那种「相位随机 + 4ms 容差」的软时钟。这是滚动跟手的关键。
@@ -216,7 +212,7 @@ final class RingController {
     /// 用时间戳压住一小段窗口内的 launch。
     private var suppressLaunchUntil = Date.distantPast
     /// 单击启动要等一个双击判定窗口：双击第二击到来时取消它，改弹改名窗口。
-    private var pendingLaunch: DispatchWorkItem?
+    var pendingLaunch: DispatchWorkItem?
     private let doubleClickDelay: TimeInterval = 0.26
     /// 滚动音：缓存一个实例，避免每次跨格都去读 aiff 文件再 new 一个（那是 IO，
     /// 一秒十几次，甩动时会攒成微卡顿）。播放前先 stop 再 play，同一实例连播也能干净重头。
@@ -1611,7 +1607,7 @@ final class RingController {
         }
     }
 
-    private func scheduleHide() {
+    func scheduleHide() {
         // 常驻模式下，任何路径的自动收起都禁掉（鼠标离开、拖动离开、换页、菜单关闭等），
         // 面板只由手动动作关闭。显式 hide() 不受影响（启动 app、Esc、菜单栏 toggle）。
         guard !persistent else { return }
@@ -1624,7 +1620,7 @@ final class RingController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.26, execute: work)
     }
 
-    private func cancelHide() {
+    func cancelHide() {
         hideWork?.cancel()
         hideWork = nil
     }
@@ -1687,154 +1683,6 @@ final class RingController {
         scheduleHide()
     }
 
-    // MARK: 右键文件夹药丸 → 移除 / 访达显示
-
-    /// 右键药丸弹菜单。三类可响应：
-    /// - 文件夹页顶层 .folder → 在访达显示 / 移出收纳盘
-    /// - 混合页顶层 .file    → 在访达显示 / 移出收藏
-    /// - app 药丸（自定义页）→ 在访达显示 / 从本页移除；自动页只给「在访达显示」
-    /// 其它项（虚拟按钮、子目录里的文件、搜索入口）都不响应，免得误删。
-    private func handleRightClick(at viewPoint: CGPoint) {
-        guard panel != nil,
-              panels.panels.indices.contains(pageIndex) else { return }
-        let current = panels.panels[pageIndex]
-        let isFolderTop = current.isFolder && folderBrowseRoot == nil
-        // 混合页钻进子目录后也是磁盘内容，右键不再弹「移出收藏」。
-        let mixedTop = current.isFilePage && folderBrowseRoot == nil
-        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
-        guard let idx = dropIndex(at: viewPoint, layout: layout),
-              pageItems.indices.contains(idx) else { return }
-        let item = pageItems[idx]
-
-        // 认出这一颗是什么、能不能移除。app 用 bundle id 认身份（跟加入时一致），
-        // 文件/文件夹用磁盘路径。
-        enum RightTarget { case folder, file, app(removable: Bool) }
-        let target: RightTarget?
-        if isFolderTop && item.kind == .folder {
-            target = .folder
-        } else if mixedTop && item.kind == .file {
-            target = .file
-        } else if item.kind == .app {
-            // 自动页（全部/最近/常用）的 app 是系统收录的，移不掉，只给查看。
-            target = .app(removable: !current.automatic)
-        } else {
-            target = nil
-        }
-        guard let target else { return }
-
-        let path = item.url.standardizedFileURL.path
-        let panelID = current.id
-        let appID = item.id
-        // 自动页的 app 没有「移除」项，菜单少一行、高度也跟着收。
-        let showsRemove: Bool
-        switch target {
-        case .folder, .file: showsRemove = true
-        case .app(let removable): showsRemove = removable
-        }
-
-        guard let host = panel else { return }
-        dismissActionMenu(rescheduleHide: false)
-
-        // 锚在被右键那颗药丸本身，不是鼠标——指针落在两颗之间时菜单会悬在半空，
-        // 看不出对应谁（小夭反馈"不知道我右键哪个本体"）。用 dropChipCenter 算中心，
-        // 它跟 dropIndex 命中判定同一套坐标，保证取到的就是被点中那颗。
-        // 视图坐标(y 向下)换成屏幕坐标。
-        let chipCenter = dropChipCenter(idx, layout: layout)
-        let anchor = NSPoint(x: host.frame.minX + chipCenter.x,
-                             y: host.frame.maxY - chipCenter.y)
-        let visible = host.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? host.frame
-        // 内容 130×(60 或 30) + 22 的阴影余量；少一行时收成一行的高度。
-        let menuSize = CGSize(width: 152, height: showsRemove ? 72 : 48)
-        let gap: CGFloat = 8
-        let origin: NSPoint
-        switch layout.edge {
-        case .left:
-            // 贴左：菜单在药丸右侧（往屏幕内）弹，垂直中心对齐药丸。
-            let preferred = anchor.x + gap
-            let x = preferred + menuSize.width <= visible.maxX - 8
-                ? preferred : anchor.x - gap - menuSize.width
-            origin = NSPoint(x: min(max(x, visible.minX + 8), visible.maxX - menuSize.width - 8),
-                             y: min(max(anchor.y - menuSize.height / 2, visible.minY + 8),
-                                    visible.maxY - menuSize.height - 8))
-        case .right:
-            // 贴右：菜单在药丸左侧弹。
-            let preferred = anchor.x - gap - menuSize.width
-            let x = preferred >= visible.minX + 8
-                ? preferred : anchor.x + gap
-            origin = NSPoint(x: min(max(x, visible.minX + 8), visible.maxX - menuSize.width - 8),
-                             y: min(max(anchor.y - menuSize.height / 2, visible.minY + 8),
-                                    visible.maxY - menuSize.height - 8))
-        case .top, .bottom:
-            // 贴上下时药丸竖排，水平对齐药丸中心，往屏幕内那侧弹。
-            let below = anchor.y - menuSize.height - gap
-            let above = anchor.y + gap
-            let y = layout.edge == .top
-                ? (above + menuSize.height <= visible.maxY - 8 ? above : below)
-                : (below >= visible.minY + 8 ? below : above)
-            origin = NSPoint(x: min(max(anchor.x - menuSize.width / 2, visible.minX + 8),
-                                    visible.maxX - menuSize.width - 8),
-                             y: min(max(y, visible.minY + 8), visible.maxY - menuSize.height - 8))
-        }
-
-        let menu = FolderMenuPanel(contentRect: NSRect(origin: origin, size: menuSize),
-                           styleMask: [.borderless, .nonactivatingPanel],
-                           backing: .buffered, defer: false)
-        menu.isOpaque = false
-        menu.backgroundColor = .clear
-        menu.hasShadow = false
-        menu.level = .popUpMenu
-        menu.ignoresMouseEvents = false
-        menu.hidesOnDeactivate = false
-        menu.becomesKeyOnlyIfNeeded = true
-        menu.animationBehavior = .none
-        menu.isMovable = false
-        menu.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        let actionMenuView = FolderActionMenu(
-            onShowInFinder: { [weak self] in
-                guard let self else { return }
-                self.dismissActionMenu()
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-                self.hide()
-            },
-            onRemove: { [weak self] in
-                guard let self else { return }
-                self.dismissActionMenu()
-                switch target {
-                case .folder: self.panels.removeFolder(from: panelID, path: path)
-                case .file:   self.panels.removeFile(from: panelID, path: path)
-                case .app:    self.panels.remove(appID, from: panelID)
-                }
-                self.cancelHide()
-                self.refreshPage()
-            }
-        )
-        var configured = actionMenuView
-        switch target {
-        case .folder:
-            configured.removeTitle = "移出收纳盘"; configured.removeIcon = "folder.badge.minus"
-        case .file:
-            configured.removeTitle = "移出收藏"; configured.removeIcon = "bookmark.slash"
-        case .app(let removable):
-            // 原 app.badge.minus 在本机 SF Symbols 里不存在，渲染成空白——图标位空着
-            // 却还占宽，文字被顶偏。换成确实存在的 rectangle.badge.xmark。
-            configured.removeTitle = "从本页移除"; configured.removeIcon = "rectangle.badge.xmark"
-            configured.showsRemove = removable
-        }
-        menu.contentView = NSHostingView(rootView: configured.frame(width: menuSize.width, height: menuSize.height))
-        menu.orderFrontRegardless()
-        actionMenu = menu
-        cancelHide()
-
-        // 下一帧再装监视器，免得「打开菜单」那次右键立刻被判成点外面。
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.actionMenu === menu else { return }
-            self.actionMenuMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
-                [weak self] _ in
-                guard let self, let open = self.actionMenu else { return }
-                if !open.frame.contains(NSEvent.mouseLocation) { self.dismissActionMenu() }
-            }
-        }
-    }
 
     // MARK: 拖 .app 进来 → 选页加入
 
@@ -2000,21 +1848,6 @@ final class RingController {
         }
     }
 
-    /// 关掉右键菜单并恢复拨盘正常的收起计时。hide() 里传 false，免得收起过程又排一次。
-    private func dismissActionMenu(rescheduleHide: Bool = true) {
-        if let monitor = actionMenuMonitor {
-            NSEvent.removeMonitor(monitor)
-            actionMenuMonitor = nil
-        }
-        guard let menu = actionMenu else { return }
-        actionMenu = nil
-        menu.orderOut(nil)
-        menu.contentView = nil
-        if rescheduleHide {
-            cancelHide()
-            scheduleHide()
-        }
-    }
 
     // MARK: 文件拖放 → 存进文件夹
 
@@ -2026,7 +1859,7 @@ final class RingController {
     }
 
     /// 某颗药丸中心的视图坐标（跟 RingView.chip 的定位同一套几何）。
-    private func dropChipCenter(_ idx: Int, layout: BandLayout) -> CGPoint {
+    func dropChipCenter(_ idx: Int, layout: BandLayout) -> CGPoint {
         let rel = (CGFloat(idx) - dropFocus) * metrics.chipStep
         let a = layout.arcAngle(for: rel)
         let p = CGPoint(x: layout.center.x + cos(a) * metrics.arcRadius,
@@ -2051,7 +1884,7 @@ final class RingController {
     }
 
     /// 落点视图坐标 → 最近药丸序号；超出可点范围返回 nil。
-    private func dropIndex(at viewPoint: CGPoint, layout: BandLayout) -> Int? {
+    func dropIndex(at viewPoint: CGPoint, layout: BandLayout) -> Int? {
         guard !pageItems.isEmpty else { return nil }
         var best: Int?
         var bestDist: CGFloat = .greatestFiniteMagnitude
@@ -2833,41 +2666,8 @@ final class RingController {
         }
     }
 
-    // MARK: 双击改名
-
     /// 双击药丸：先取消排队中的单击启动，再按落点命中的药丸弹改名窗口。
     /// app / 文件 / 文件夹统一走 customNames（拨盘显示名），不碰磁盘；
-    /// 虚拟入口（添加 / 新建 / 返回）没有显示名，不响应改名。
-    private func handleDoubleClick(at viewPoint: CGPoint) {
-        pendingLaunch?.cancel()
-        pendingLaunch = nil
-        let layout = BandLayout(edge: anchor.edge, metrics: metrics)
-        guard let idx = dropIndex(at: viewPoint, layout: layout),
-              pageItems.indices.contains(idx) else { return }
-        let item = pageItems[idx]
-        guard item.kind == .app || item.kind == .file || item.kind == .folder else { return }
-        renamePill(item)
-    }
-
-    /// 独立命名窗口改拨盘显示名。留空 = 恢复系统原名。
-    /// catalog 是 RingRoot 的 @ObservedObject，改完自动重绘，不用手动刷新拨盘。
-    private func renamePill(_ item: RingItem) {
-        let alert = NSAlert()
-        // 显示被改名条目自己的图标，别用默认的应用图标——否则拖动/改名时容易认错对象。
-        if let icon = item.icon { alert.icon = icon }
-        alert.messageText = "改名"
-        alert.informativeText = "只改拨盘里显示的名字，不会改动磁盘上的文件。"
-        alert.addButton(withTitle: "改名")
-        alert.addButton(withTitle: "取消")
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.stringValue = catalog.customNames[item.id] ?? item.name
-        field.placeholderString = item.name
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        catalog.setCustomName(field.stringValue, for: item.id)
-    }
 
     /// 通用「换一屏内容」：收起面板时只做一次浅提亮，交代内容换过了。
     /// `anchorSlot` 是被点药丸原来在弧上相对弧顶的槽位（负=在弧顶上方）。
