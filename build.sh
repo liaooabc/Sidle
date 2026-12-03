@@ -38,6 +38,8 @@ if [ -f "$ROOT/Resources/en.lproj/Localizable.strings" ]; then
   mkdir -p "$APP/Contents/Resources/en.lproj"
   cp "$ROOT/Resources/en.lproj/Localizable.strings" "$APP/Contents/Resources/en.lproj/"
   echo "  英文文案 $(grep -c '^"' "$ROOT/Resources/en.lproj/Localizable.strings") 条"
+  # warn-only：缺翻译只告警不阻断构建（set -e 下用 || true 兜住）
+  python3 "$ROOT/tools/check_localization.py" || true
 fi
 
 # macOS 26+ 新图标格式：.icon（SVG 矢量图层）用 Xcode 的 actool 编成 Assets.car，
