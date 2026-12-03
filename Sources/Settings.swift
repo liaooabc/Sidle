@@ -1074,10 +1074,18 @@ struct SettingsView: View {
     }
 
     private var filteredApps: [RingItem] {
+        // 可编辑页：左栏是「还没加进来的」候选池，已经在本页的从右边看得到、能删，
+        // 左边就不再重复显示。自动页（全部/最近/常用）没有「添加」概念，保持列全部。
+        let pool: [RingItem]
+        if let panel = currentPanel, !panel.automatic {
+            pool = catalog.all.filter { !panels.contains($0.id, in: panel.id) }
+        } else {
+            pool = catalog.all
+        }
         let query = editor.query.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return catalog.all }
+        guard !query.isEmpty else { return pool }
         // 按拨盘显示名搜：改名后在设置里搜短名也能搜到，跟看到的名字一致。
-        return catalog.all.filter { catalog.displayName(for: $0).localizedCaseInsensitiveContains(query) }
+        return pool.filter { catalog.displayName(for: $0).localizedCaseInsensitiveContains(query) }
     }
 
     private var panelsPage: some View {

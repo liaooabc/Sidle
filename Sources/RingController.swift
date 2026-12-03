@@ -1791,6 +1791,10 @@ final class RingController {
         if scrollMonitor == nil {
             scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
                 guard let self, let panel = self.panel else { return event }
+                // 右键菜单开着时，任何滚动都收掉它。菜单是独立 NSPanel，
+                // 鼠标压在菜单上滚时 windowNumber 不等于拨盘，走不到 deliverScroll，
+                // 所以要在窗口过滤之前先关。
+                if self.actionMenu != nil { self.dismissActionMenu(rescheduleHide: false) }
                 // 本地监听能收到本 App 所有窗口的滚轮事件（含设置面板）。
                 // 只认拨盘窗口自己的，其余原样放行，别把设置面板的滚动喂给拨盘。
                 guard event.windowNumber == panel.windowNumber else { return event }
@@ -2058,9 +2062,11 @@ final class RingController {
 
     // MARK: 右键文件夹药丸 → 移除 / 访达显示
 
-    /// 右键落在文件夹页顶层的某颗「已收录文件夹」上时弹菜单。
-    /// 文件夹页顶层认 .folder（移出收纳盘），文件收藏页认 .file（移出收藏）。
-    /// 其它项（虚拟按钮、子目录里的文件）都不响应，免得误删。
+    /// 右键药丸弹菜单。三类可响应：
+    /// - 文件夹页顶层 .folder → 在访达显示 / 移出收纳盘
+    /// - 混合页顶层 .file    → 在访达显示 / 移出收藏
+    /// - app 药丸（自定义页）→ 在访达显示 / 从本页移除；自动页只给「在访达显示」
+    /// 其它项（虚拟按钮、子目录里的文件、搜索入口）都不响应，免得误删。
     private func handleRightClick(at viewPoint: CGPoint) {
         guard panel != nil,
               panels.panels.indices.contains(pageIndex) else { return }
@@ -2068,33 +2074,80 @@ final class RingController {
         let isFolderTop = current.isFolder && folderBrowseRoot == nil
         // 混合页钻进子目录后也是磁盘内容，右键不再弹「移出收藏」。
         let mixedTop = current.isFilePage && folderBrowseRoot == nil
-        guard isFolderTop || mixedTop else { return }
         let layout = BandLayout(edge: anchor.edge, metrics: metrics)
         guard let idx = dropIndex(at: viewPoint, layout: layout),
               pageItems.indices.contains(idx) else { return }
         let item = pageItems[idx]
-        guard item.kind == .folder || (mixedTop && item.kind == .file) else { return }
-        let isFile = item.kind == .file
+
+        // 认出这一颗是什么、能不能移除。app 用 bundle id 认身份（跟加入时一致），
+        // 文件/文件夹用磁盘路径。
+        enum RightTarget { case folder, file, app(removable: Bool) }
+        let target: RightTarget?
+        if isFolderTop && item.kind == .folder {
+            target = .folder
+        } else if mixedTop && item.kind == .file {
+            target = .file
+        } else if item.kind == .app {
+            // 自动页（全部/最近/常用）的 app 是系统收录的，移不掉，只给查看。
+            target = .app(removable: !current.automatic)
+        } else {
+            target = nil
+        }
+        guard let target else { return }
+
         let path = item.url.standardizedFileURL.path
         let panelID = current.id
+        let appID = item.id
+        // 自动页的 app 没有「移除」项，菜单少一行、高度也跟着收。
+        let showsRemove: Bool
+        switch target {
+        case .folder, .file: showsRemove = true
+        case .app(let removable): showsRemove = removable
+        }
 
         guard let host = panel else { return }
         dismissActionMenu(rescheduleHide: false)
 
-        // 贴着鼠标右键点弹，距离固定、所有药丸一致——不用药丸宽度算，
-        // 否则名字越长药丸越宽、菜单就被推得越远（小夭反馈"有的离太远"）。
-        // viewPoint 是视图坐标(y 向下)，换成屏幕坐标。
-        let anchor = NSPoint(x: host.frame.minX + viewPoint.x,
-                             y: host.frame.maxY - viewPoint.y)
+        // 锚在被右键那颗药丸本身，不是鼠标——指针落在两颗之间时菜单会悬在半空，
+        // 看不出对应谁（小夭反馈"不知道我右键哪个本体"）。用 dropChipCenter 算中心，
+        // 它跟 dropIndex 命中判定同一套坐标，保证取到的就是被点中那颗。
+        // 视图坐标(y 向下)换成屏幕坐标。
+        let chipCenter = dropChipCenter(idx, layout: layout)
+        let anchor = NSPoint(x: host.frame.minX + chipCenter.x,
+                             y: host.frame.maxY - chipCenter.y)
         let visible = host.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? host.frame
-        let menuSize = CGSize(width: 170, height: 92)   // 内容 148×68 + 12 的阴影余量
+        // 内容 130×(60 或 30) + 22 的阴影余量；少一行时收成一行的高度。
+        let menuSize = CGSize(width: 152, height: showsRemove ? 72 : 48)
         let gap: CGFloat = 8
-        var x = anchor.x + gap
-        if x + menuSize.width > visible.maxX - 8 { x = anchor.x - gap - menuSize.width }
-        x = min(max(x, visible.minX + 8), visible.maxX - menuSize.width - 8)
-        let y = min(max(anchor.y - menuSize.height / 2, visible.minY + 8),
-                    visible.maxY - menuSize.height - 8)
-        let origin = NSPoint(x: x, y: y)
+        let origin: NSPoint
+        switch layout.edge {
+        case .left:
+            // 贴左：菜单在药丸右侧（往屏幕内）弹，垂直中心对齐药丸。
+            let preferred = anchor.x + gap
+            let x = preferred + menuSize.width <= visible.maxX - 8
+                ? preferred : anchor.x - gap - menuSize.width
+            origin = NSPoint(x: min(max(x, visible.minX + 8), visible.maxX - menuSize.width - 8),
+                             y: min(max(anchor.y - menuSize.height / 2, visible.minY + 8),
+                                    visible.maxY - menuSize.height - 8))
+        case .right:
+            // 贴右：菜单在药丸左侧弹。
+            let preferred = anchor.x - gap - menuSize.width
+            let x = preferred >= visible.minX + 8
+                ? preferred : anchor.x + gap
+            origin = NSPoint(x: min(max(x, visible.minX + 8), visible.maxX - menuSize.width - 8),
+                             y: min(max(anchor.y - menuSize.height / 2, visible.minY + 8),
+                                    visible.maxY - menuSize.height - 8))
+        case .top, .bottom:
+            // 贴上下时药丸竖排，水平对齐药丸中心，往屏幕内那侧弹。
+            let below = anchor.y - menuSize.height - gap
+            let above = anchor.y + gap
+            let y = layout.edge == .top
+                ? (above + menuSize.height <= visible.maxY - 8 ? above : below)
+                : (below >= visible.minY + 8 ? below : above)
+            origin = NSPoint(x: min(max(anchor.x - menuSize.width / 2, visible.minX + 8),
+                                    visible.maxX - menuSize.width - 8),
+                             y: min(max(y, visible.minY + 8), visible.maxY - menuSize.height - 8))
+        }
 
         let menu = FolderMenuPanel(contentRect: NSRect(origin: origin, size: menuSize),
                            styleMask: [.borderless, .nonactivatingPanel],
@@ -2119,18 +2172,27 @@ final class RingController {
             onRemove: { [weak self] in
                 guard let self else { return }
                 self.dismissActionMenu()
-                if isFile {
-                    self.panels.removeFile(from: panelID, path: path)
-                } else {
-                    self.panels.removeFolder(from: panelID, path: path)
+                switch target {
+                case .folder: self.panels.removeFolder(from: panelID, path: path)
+                case .file:   self.panels.removeFile(from: panelID, path: path)
+                case .app:    self.panels.remove(appID, from: panelID)
                 }
                 self.cancelHide()
                 self.refreshPage()
             }
         )
         var configured = actionMenuView
-        configured.removeTitle = isFile ? "移出收藏" : "移出收纳盘"
-        configured.removeIcon = isFile ? "bookmark.slash" : "folder.badge.minus"
+        switch target {
+        case .folder:
+            configured.removeTitle = "移出收纳盘"; configured.removeIcon = "folder.badge.minus"
+        case .file:
+            configured.removeTitle = "移出收藏"; configured.removeIcon = "bookmark.slash"
+        case .app(let removable):
+            // 原 app.badge.minus 在本机 SF Symbols 里不存在，渲染成空白——图标位空着
+            // 却还占宽，文字被顶偏。换成确实存在的 rectangle.badge.xmark。
+            configured.removeTitle = "从本页移除"; configured.removeIcon = "rectangle.badge.xmark"
+            configured.showsRemove = removable
+        }
         menu.contentView = NSHostingView(rootView: configured.frame(width: menuSize.width, height: menuSize.height))
         menu.orderFrontRegardless()
         actionMenu = menu
@@ -2635,6 +2697,10 @@ final class RingController {
     }
 
     private func deliverScroll(_ event: NSEvent) {
+        // 右键菜单只认「点外面」收起——滚动是另一条链，之前菜单会一直挂在不相干的
+        // 药丸旁边。任何一次真实滚动（含系统惯性尾巴）都先把菜单收掉，再照常滚。
+        // rescheduleHide:false —— 滚动自己会 markAppScroll 续隐藏计时，别在这重排。
+        if actionMenu != nil { dismissActionMenu(rescheduleHide: false) }
         syncScrollGesture(event)
         // 系统的惯性尾巴由 Wheel 自己算的指数衰减接管（见 Wheel.advance）。
         // 这里整条吞掉：再喂进去会和自算惯性叠加，滑行距离翻倍、还抖。

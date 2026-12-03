@@ -2205,9 +2205,11 @@ final class FolderActionMenuState: ObservableObject {
 struct FolderActionMenu: View {
     let onShowInFinder: () -> Void
     let onRemove: () -> Void
-    /// 文件夹页是「移出收纳盘」，文件收藏页是「移出收藏」。
+    /// 文件夹页是「移出收纳盘」，文件收藏页是「移出收藏」，app 页是「从本页移除」。
     var removeTitle: String = "移出收纳盘"
     var removeIcon: String = "folder.badge.minus"
+    /// 自动页的 app 移不掉，只留「在访达中显示」一行。
+    var showsRemove: Bool = true
     @ObservedObject var state = FolderActionMenuState()
 
     @Environment(\.colorScheme) private var scheme
@@ -2215,14 +2217,17 @@ struct FolderActionMenu: View {
     var body: some View {
         VStack(spacing: 1) {
             row(0, icon: "folder", title: "在访达中显示", action: onShowInFinder)
-            row(1, icon: removeIcon, title: removeTitle, action: onRemove)
+            if showsRemove {
+                row(1, icon: removeIcon, title: removeTitle, action: onRemove)
+            }
         }
-        .frame(width: 138)
+        .frame(width: 120)
         .padding(5)
-        // 半径取内容高度的一半，做成跟药丸同款胶囊；tint 也用药丸的满档。
-        .background { ChipBackdrop(radius: 34, scheme: scheme).equatable() }
+        // 半径取内容高度的一半，做成跟药丸同款胶囊；少一行时半径也收一半。
+        // tint 用药丸的满档。
+        .background { ChipBackdrop(radius: showsRemove ? 30 : 15, scheme: scheme).equatable() }
         .overlay {
-            RoundedRectangle(cornerRadius: 34, style: .continuous)
+            RoundedRectangle(cornerRadius: showsRemove ? 30 : 15, style: .continuous)
                 .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.12 : 0.10), lineWidth: 0.6)
         }
         .shadow(color: .black.opacity(scheme == .dark ? 0.30 : 0.18), radius: 10, y: 4)
@@ -2230,6 +2235,8 @@ struct FolderActionMenu: View {
 
     @ViewBuilder
     private func row(_ idx: Int, icon: String, title: String, action: @escaping () -> Void) -> some View {
+        // 图标+文字作为一组整体居中，两行中轴线对齐；高亮胶囊仍是整行宽。
+        // 图标固定 15pt，即使某行图标缺失也不会把文字挤偏。
         HStack(spacing: 8) {
             Image(systemName: icon)
                 .font(.system(size: 12.5, weight: .medium))
@@ -2238,13 +2245,15 @@ struct FolderActionMenu: View {
             Text(title)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Color.primary.opacity(0.92))
-            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .center)
         .padding(.horizontal, 8)
-        .frame(height: 28)
+        .frame(height: 24)
+        // 高亮胶囊左右各缩进 5pt、高度贴着行高，四周留缝，不顶外框玻璃边。
         .background {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(state.hovered == idx ? Color.accentColor.opacity(0.38) : Color.clear)
+                .padding(.horizontal, 5)
         }
         .contentShape(Rectangle())
         .onHover { entering in

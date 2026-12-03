@@ -19,6 +19,9 @@ enum OrbitApp {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
+    /// GitHub 发布页：字面量常量的 URL，定义处解包一次，使用点不再强解包。
+    private static let releasesURL = URL(string: "https://github.com/liaooabc/Sidle/releases")!
+
     private let controller = RingController()
     private let store = SettingsStore()
     private lazy var settingsWindow = SettingsWindowController(store: store, controller: controller,
@@ -369,9 +372,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 有新版就弹窗给「去看看」按钮打开 releases 页；没新版 / 网络失败也给明确反馈。
     @objc private func checkForUpdates() {
         let local = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let releasesPage = "https://github.com/liaooabc/Sidle/releases"
         guard let url = URL(string: "https://api.github.com/repos/liaooabc/Sidle/releases/latest") else {
-            NSWorkspace.shared.open(URL(string: releasesPage)!)
+            NSWorkspace.shared.open(Self.releasesURL)
             return
         }
         URLSession.shared.dataTask(with: url) { data, response, error in
@@ -389,7 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     alert.addButton(withTitle: "去看看")
                     alert.addButton(withTitle: "稍后")
                     if alert.runModal() == .alertFirstButtonReturn {
-                        NSWorkspace.shared.open(URL(string: releasesPage)!)
+                        NSWorkspace.shared.open(Self.releasesURL)
                     }
                 } else if remote != nil {
                     alert.informativeText = "当前已是最新版本 \(local)。"
@@ -401,7 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     alert.addButton(withTitle: "打开发布页")
                     alert.addButton(withTitle: "稍后")
                     if alert.runModal() == .alertFirstButtonReturn {
-                        NSWorkspace.shared.open(URL(string: releasesPage)!)
+                        NSWorkspace.shared.open(Self.releasesURL)
                     }
                 }
             }
