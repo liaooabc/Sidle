@@ -23,14 +23,14 @@ enum Anchor: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .leftBottom: return "左下角"
-        case .leftCenter: return "左侧中间"
-        case .leftTop: return "左上角"
-        case .rightBottom: return "右下角"
-        case .rightCenter: return "右侧中间"
-        case .rightTop: return "右上角"
-        case .bottomCenter: return "底部中间"
-        case .topCenter: return "顶部中间"
+        case .leftBottom: return L("左下角")
+        case .leftCenter: return L("左侧中间")
+        case .leftTop: return L("左上角")
+        case .rightBottom: return L("右下角")
+        case .rightCenter: return L("右侧中间")
+        case .rightTop: return L("右上角")
+        case .bottomCenter: return L("底部中间")
+        case .topCenter: return L("顶部中间")
         }
     }
 
@@ -340,7 +340,7 @@ struct RingItem: Identifiable, Equatable {
 
     /// 全局搜索入口药丸：每页（除文件子目录）第一颗共用，id 固定，
     /// 一次搜全部 app + 收藏文件；点击由 RingController 按 kind == .search 分发到 enterSearchMode。
-    static let searchEntry = RingItem(id: "__search_entry__", name: "搜索…",
+    static let searchEntry = RingItem(id: "__search_entry__", name: L("搜索…"),
                                       url: URL(fileURLWithPath: "/"), hue: 0.58,
                                       icon: nil, kind: .search)
 

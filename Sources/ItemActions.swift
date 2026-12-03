@@ -133,13 +133,13 @@ extension RingController {
         var configured = actionMenuView
         switch target {
         case .folder:
-            configured.removeTitle = "移出收纳盘"; configured.removeIcon = "folder.badge.minus"
+            configured.removeTitle = L("移出收纳盘"); configured.removeIcon = "folder.badge.minus"
         case .file:
-            configured.removeTitle = "移出收藏"; configured.removeIcon = "bookmark.slash"
+            configured.removeTitle = L("移出收藏"); configured.removeIcon = "bookmark.slash"
         case .app(let removable):
             // 原 app.badge.minus 在本机 SF Symbols 里不存在，渲染成空白——图标位空着
             // 却还占宽，文字被顶偏。换成确实存在的 rectangle.badge.xmark。
-            configured.removeTitle = "从本页移除"; configured.removeIcon = "rectangle.badge.xmark"
+            configured.removeTitle = L("从本页移除"); configured.removeIcon = "rectangle.badge.xmark"
             configured.showsRemove = removable
         }
         menu.contentView = NSHostingView(rootView: configured.frame(width: menuSize.width, height: menuSize.height))
@@ -192,10 +192,10 @@ extension RingController {
         let alert = NSAlert()
         // 显示被改名条目自己的图标，别用默认的应用图标——否则拖动/改名时容易认错对象。
         if let icon = item.icon { alert.icon = icon }
-        alert.messageText = "改名"
-        alert.informativeText = "只改拨盘里显示的名字，不会改动磁盘上的文件。"
-        alert.addButton(withTitle: "改名")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = L("改名")
+        alert.informativeText = L("只改拨盘里显示的名字，不会改动磁盘上的文件。")
+        alert.addButton(withTitle: L("改名"))
+        alert.addButton(withTitle: L("取消"))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
         field.stringValue = catalog.customNames[item.id] ?? item.name
         field.placeholderString = item.name

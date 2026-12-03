@@ -492,7 +492,7 @@ final class RingController {
             revealFolderOnShow = false
             if let at = panels.panels.lastIndex(where: { $0.isFilePage }) {
                 pageIndex = at
-            } else if let id = panels.addFilePage(paths: [], name: "文件收藏") {
+            } else if let id = panels.addFilePage(paths: [], name: L("文件收藏")) {
                 pageIndex = panels.panels.firstIndex(where: { $0.id == id }) ?? pageIndex
             }
             // 拖着文件弹出来的：盘上换成「添加文件」药丸当落点（不再用玻璃提示卡）。
@@ -1291,7 +1291,7 @@ final class RingController {
             return
         }
         wheel.holdPull()
-        wheel.pullHint = "松开翻页"
+        wheel.pullHint = L("松开翻页")
     }
 
     private func clearPullHint() {
@@ -1517,7 +1517,7 @@ final class RingController {
             // 在该文件夹的根（没有 goUp）时补一颗「返回」，否则只能滚出去回头。
             if subPath.isEmpty {
                 items.insert(RingItem(id: "__folder_back_to_top__",
-                                      name: panel.isFilePage ? "返回收藏页" : "返回文件夹列表",
+                                      name: panel.isFilePage ? L("返回收藏页") : L("返回文件夹列表"),
                                       url: URL(fileURLWithPath: root), hue: 0.6,
                                       icon: nil, kind: .goUp), at: 0)
             }
@@ -1749,8 +1749,8 @@ final class RingController {
         open.canChooseFiles = false
         open.canChooseDirectories = true
         open.allowsMultipleSelection = true
-        open.prompt = "加入文件夹"
-        open.title = "选择要加入的文件夹"
+        open.prompt = L("加入文件夹")
+        open.title = L("选择要加入的文件夹")
         // 必须是独立窗口，不能用 beginSheetModal 挂在拨盘上：
         // 拨盘是「指针离开就收起」的临时面板，用户跑去选择器里点选时它照常收起，
         // 挂在它上面的 sheet 会跟着宿主一起消失，文件夹就永远选不完。
@@ -1777,13 +1777,13 @@ final class RingController {
         }
 
         let alert = NSAlert()
-        alert.messageText = "新建文件夹"
-        alert.informativeText = atTop ? "建立在这个收纳盘的专属目录里（~/Sidle 收藏）" : "建立在 \(parent.lastPathComponent)"
-        alert.addButton(withTitle: "创建")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = L("新建文件夹")
+        alert.informativeText = atTop ? L("建立在这个收纳盘的专属目录里（~/Sidle 收藏）") : String(format: L("建立在 %@"), parent.lastPathComponent)
+        alert.addButton(withTitle: L("创建"))
+        alert.addButton(withTitle: L("取消"))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.stringValue = "未命名文件夹"
-        field.placeholderString = "文件夹名称"
+        field.stringValue = L("未命名文件夹")
+        field.placeholderString = L("文件夹名称")
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
         NSApp.activate(ignoringOtherApps: true)
@@ -1792,7 +1792,7 @@ final class RingController {
         // 文件名不许带斜杠；空名退回默认值。
         let raw = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "/", with: "-")
-        let base = raw.isEmpty ? "未命名文件夹" : raw
+        let base = raw.isEmpty ? L("未命名文件夹") : raw
         // 同名加序号，绝不覆盖已有内容。
         var target = parent.appendingPathComponent(base, isDirectory: true)
         var suffix = 2
@@ -1806,7 +1806,7 @@ final class RingController {
                                                     attributes: nil)
         } catch {
             let fail = NSAlert()
-            fail.messageText = "新建失败"
+            fail.messageText = L("新建失败")
             fail.informativeText = error.localizedDescription
             fail.runModal()
             return
@@ -1827,8 +1827,8 @@ final class RingController {
         open.canChooseFiles = true
         open.canChooseDirectories = true
         open.allowsMultipleSelection = true
-        open.prompt = "加入"
-        open.title = "选择要加入的文件或文件夹"
+        open.prompt = L("加入")
+        open.title = L("选择要加入的文件或文件夹")
         open.runModal()
         let picked = open.urls
         guard !picked.isEmpty else { return }
@@ -1847,13 +1847,13 @@ final class RingController {
         _ = item // 入口项只用来分派，落点固定在这一页的专属目录
 
         let alert = NSAlert()
-        alert.messageText = "新建文件"
-        alert.informativeText = "建立在这个收纳盘的专属目录里（~/Sidle 收藏）"
-        alert.addButton(withTitle: "创建")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = L("新建文件")
+        alert.informativeText = L("建立在这个收纳盘的专属目录里（~/Sidle 收藏）")
+        alert.addButton(withTitle: L("创建"))
+        alert.addButton(withTitle: L("取消"))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.stringValue = "未命名"
-        field.placeholderString = "文件名称"
+        field.stringValue = L("未命名")
+        field.placeholderString = L("文件名称")
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
         NSApp.activate(ignoringOtherApps: true)

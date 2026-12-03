@@ -54,9 +54,9 @@ struct OrbitPanel: Codable, Identifiable, Equatable {
     static let allID = "orbit.panel.all"
     static let recentID = "orbit.panel.recent"
     static let frequentID = "orbit.panel.frequent"
-    static var all: OrbitPanel { OrbitPanel(id: allID, name: "全部", appIDs: nil) }
-    static var recent: OrbitPanel { OrbitPanel(id: recentID, name: "最近使用", appIDs: nil) }
-    static var frequent: OrbitPanel { OrbitPanel(id: frequentID, name: "常用", appIDs: nil) }
+    static var all: OrbitPanel { OrbitPanel(id: allID, name: L("全部"), appIDs: nil) }
+    static var recent: OrbitPanel { OrbitPanel(id: recentID, name: L("最近使用"), appIDs: nil) }
+    static var frequent: OrbitPanel { OrbitPanel(id: frequentID, name: L("常用"), appIDs: nil) }
 }
 
 /// 收纳盘的中转目录：拖进来的文件/文件夹真移动到这里，药丸指向新位置。
@@ -161,7 +161,7 @@ final class PanelStore: ObservableObject {
         panels = Self.load()
         if ProcessInfo.processInfo.environment["ORBIT_EMPTY_APPS"] == "1" {
             demoEmpty = true
-            panels = [OrbitPanel(id: "demo-empty", name: "空页预览", appIDs: [])]
+            panels = [OrbitPanel(id: "demo-empty", name: L("空页预览"), appIDs: [])]
         } else {
             let defaults = UserDefaults.standard
             // 0.7.x 以前每页把文件放在 ~/Sidle 收藏/<页ID>/ 子目录，访达里要多点一层。
@@ -291,7 +291,7 @@ final class PanelStore: ObservableObject {
     @discardableResult
     func addPanel(named raw: String? = nil) -> String? {
         guard panels.count < Self.maxPages else { return nil }
-        let name = uniqueName(raw ?? "面板 \(panels.count + 1)")
+        let name = uniqueName(raw ?? String(format: L("面板 %d"), panels.count + 1))
         let created = OrbitPanel(id: UUID().uuidString, name: name, appIDs: [])
         panels.append(created)
         save()
@@ -304,7 +304,7 @@ final class PanelStore: ObservableObject {
     func addFolderPanel(path: String, name: String? = nil) -> String? {
         guard panels.count < Self.maxPages else { return nil }
         let derived = (path as NSString).lastPathComponent
-        let folderName = name ?? (derived.isEmpty ? "文件夹" : derived)
+        let folderName = name ?? (derived.isEmpty ? L("文件夹") : derived)
         let paths = path.isEmpty ? [] : [path]
         let created = OrbitPanel.folder(id: OrbitPanel.folderIDPrefix + UUID().uuidString,
                                         name: uniqueName(folderName), paths: paths)
@@ -320,7 +320,7 @@ final class PanelStore: ObservableObject {
         guard panels.count < Self.maxPages else { return nil }
         let first = paths.first.map { ($0 as NSString).lastPathComponent } ?? ""
         let created = OrbitPanel.files(id: OrbitPanel.fileIDPrefix + UUID().uuidString,
-                                       name: uniqueName(name ?? (first.isEmpty ? "文件" : first)),
+                                       name: uniqueName(name ?? (first.isEmpty ? L("文件") : first)),
                                        paths: paths)
         panels.append(created)
         save()
@@ -353,7 +353,7 @@ final class PanelStore: ObservableObject {
         let fm = FileManager.default
         var base = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "/", with: "-")
-        if base.isEmpty { base = "未命名" }
+        if base.isEmpty { base = L("未命名") }
         if (base as NSString).pathExtension.isEmpty { base += ".txt" }
         var dest = dir.appendingPathComponent(base)
         var suffix = 2
@@ -728,10 +728,10 @@ final class AppCatalog: ObservableObject {
         } else {
             // 纯文件夹页顶层：「添加文件夹」+「新建文件夹」入口。
             entries = [
-                RingItem(id: "__folder_add__", name: "添加文件夹",
+                RingItem(id: "__folder_add__", name: L("添加文件夹"),
                          url: URL(fileURLWithPath: NSHomeDirectory()),
                          hue: 0.55, icon: nil, kind: .addFolder),
-                RingItem(id: "__folder_new__", name: "新建文件夹",
+                RingItem(id: "__folder_new__", name: L("新建文件夹"),
                          url: URL(fileURLWithPath: NSHomeDirectory()),
                          hue: 0.42, icon: nil, kind: .newFolder)
             ]
@@ -783,12 +783,12 @@ final class AppCatalog: ObservableObject {
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
         // 当前目录里也能直接新建子文件夹：给它一颗入口，url 指向「要建在哪」的目录。
-        sorted.append(RingItem(id: "__folder_new__", name: "新建文件夹",
+        sorted.append(RingItem(id: "__folder_new__", name: L("新建文件夹"),
                                url: dir.standardizedFileURL, hue: 0.42,
                                icon: nil, kind: .newFolder))
         // 浏览子目录时最前面插「返回上级」；根目录时由 pageItemsFor 补一颗回收纳盘的。
         if !subPath.isEmpty {
-            let up = RingItem(id: "__folder_go_up__", name: "返回上级",
+            let up = RingItem(id: "__folder_go_up__", name: L("返回上级"),
                               url: rootURL, hue: 0.6, icon: nil, kind: .goUp)
             return [up] + sorted
         }
@@ -845,7 +845,7 @@ final class PageState: ObservableObject {
     /// 拨盘内搜索态：显示搜索框（文字 + 光标），盘上是过滤结果。
     @Published var searchActive = false
     /// 搜索框占位提示：一次搜全部 app + 收藏文件。
-    @Published var searchHint = "搜索…"
+    @Published var searchHint = L("搜索…")
 }
 
 // MARK: - 设置面板的临时状态

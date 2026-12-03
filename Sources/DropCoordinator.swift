@@ -223,7 +223,7 @@ extension RingController {
 
     /// 纯核：无状态构造，测试直接调（Tier 2④ 前置安全网）。
     static func fileDropChipItems() -> [RingItem] {
-        [RingItem(id: fileDropChipID, name: "添加文件",
+        [RingItem(id: fileDropChipID, name: L("添加文件"),
                   url: URL(fileURLWithPath: NSHomeDirectory()),
                   hue: 0.55, icon: nil, kind: .addFile)]
     }
@@ -375,7 +375,7 @@ extension RingController {
             targetIndex = at
             targetID = panels.panels[at].id
             targetPanel = panels.panels[at]
-        } else if let id = panels.addFilePage(paths: [], name: "文件收藏") {
+        } else if let id = panels.addFilePage(paths: [], name: L("文件收藏")) {
             targetID = id
             targetIndex = panels.panels.firstIndex { $0.id == id }
             targetPanel = targetIndex.flatMap { panels.panels.indices.contains($0) ? panels.panels[$0] : nil }
@@ -454,7 +454,7 @@ extension RingController {
         let appInfos = appInfo(from: urls)
         guard !appInfos.isEmpty else { return }
         var target = panels.panels.first(where: { $0.appIDs != nil })
-        if target == nil, let id = panels.addPanel(named: "应用") {
+        if target == nil, let id = panels.addPanel(named: L("应用")) {
             target = panels.panels.first(where: { $0.id == id })
         }
         guard let target else { return }
@@ -474,7 +474,7 @@ extension RingController {
         // 可编辑的 app 页：appIDs != nil（自动页为 nil，文件页/文件夹页也排除）。
         var editable = panels.panels.filter { $0.appIDs != nil }
         // 一个可编辑 app 页都没有：先建一个，别让拖进来的 app 无处可去、窗口弹不出来。
-        if editable.isEmpty, let id = panels.addPanel(named: "应用") {
+        if editable.isEmpty, let id = panels.addPanel(named: L("应用")) {
             editable = panels.panels.filter { $0.id == id }
         }
         let pages = editable.map {

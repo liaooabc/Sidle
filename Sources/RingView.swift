@@ -1262,41 +1262,41 @@ struct RingView: View {
                             : layout.edge == .top ? p.y + inset : p.y
             VStack(spacing: 8) {
                 if searchActive {
-                    Text("没有匹配的结果")
+                    Text(L("没有匹配的结果"))
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(chipInk.opacity(0.9))
                 } else if isFolderPage {
-                    Text(folderAtTop ? "还没有添加文件夹" : "这个文件夹是空的")
+                    Text(folderAtTop ? L("还没有添加文件夹") : L("这个文件夹是空的"))
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(chipInk.opacity(0.9))
                     if folderAtTop {
-                        Text("拖文件夹到拨盘上，或点下面的按钮")
+                        Text(L("拖文件夹到拨盘上，或点下面的按钮"))
                             .font(.system(size: 11.5, weight: .regular))
                             .foregroundStyle(chipInk.opacity(0.62))
                             .multilineTextAlignment(.center)
                     }
                 } else if isFilePage {
                     // 常驻「添加文件」入口已去掉：直接把文件 / 文件夹拖到拨盘上即可收录。
-                    Text("还没有文件")
+                    Text(L("还没有文件"))
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(chipInk.opacity(0.9))
-                    Text("把文件或文件夹拖到这里")
+                    Text(L("把文件或文件夹拖到这里"))
                         .font(.system(size: 11.5, weight: .regular))
                         .foregroundStyle(chipInk.opacity(0.62))
                         .multilineTextAlignment(.center)
                 } else if isRecentPage || isFrequentPage {
-                    Text("还没有使用记录")
+                    Text(L("还没有使用记录"))
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(chipInk.opacity(0.9))
                 } else {
-                    Text("这页还没有 app")
+                    Text(L("这页还没有 app"))
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(chipInk.opacity(0.9))
                     Button { onOpenSettings() } label: {
                         HStack(spacing: 3) {
                             Image(systemName: "plus")
                                 .font(.system(size: 10, weight: .bold))
-                            Text("点击添加 app")
+                            Text(L("点击添加 app"))
                                 .font(.system(size: 12.5, weight: .medium))
                         }
                         .foregroundStyle(.white)
@@ -2202,7 +2202,7 @@ struct FolderActionMenu: View {
     let onShowInFinder: () -> Void
     let onRemove: () -> Void
     /// 文件夹页是「移出收纳盘」，文件收藏页是「移出收藏」，app 页是「从本页移除」。
-    var removeTitle: String = "移出收纳盘"
+    var removeTitle: String = L("移出收纳盘")
     var removeIcon: String = "folder.badge.minus"
     /// 自动页的 app 移不掉，只留「在访达中显示」一行。
     var showsRemove: Bool = true
@@ -2212,7 +2212,7 @@ struct FolderActionMenu: View {
 
     var body: some View {
         VStack(spacing: 1) {
-            row(0, icon: "folder", title: "在访达中显示", action: onShowInFinder)
+            row(0, icon: "folder", title: L("在访达中显示"), action: onShowInFinder)
             if showsRemove {
                 row(1, icon: removeIcon, title: removeTitle, action: onRemove)
             }
@@ -2287,7 +2287,7 @@ struct AppPagePicker: View {
                 Image(systemName: "app.badge")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Color.primary.opacity(0.7))
-                Text("把「\(appName)」加入哪一页？")
+                Text(String(format: L("把「%@」加入哪一页？"), appName))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(Color.primary.opacity(0.92))
                 Spacer(minLength: 0)
@@ -2307,7 +2307,7 @@ struct AppPagePicker: View {
                         Text(page.name)
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(Color.primary.opacity(0.94))
-                        Text("\(page.appCount) 个 app")
+                        Text(String(format: L("%d 个 app"), page.appCount))
                             .font(.system(size: 10, weight: .regular))
                             .foregroundStyle(Color.primary.opacity(0.55))
                     }
@@ -2331,7 +2331,7 @@ struct AppPagePicker: View {
             Button {
                 onCancel()
             } label: {
-                Text("取消")
+                Text(L("取消"))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Color.primary.opacity(0.7))
                     .frame(maxWidth: .infinity)
