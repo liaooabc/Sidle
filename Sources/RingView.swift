@@ -1142,6 +1142,8 @@ struct RingView: View {
     /// 拨盘内搜索态：显示搜索框（文字 + 光标），盘上是过滤结果。
     let searchActive: Bool
     let searchHint: String
+    /// 键盘钩子没装成（缺辅助功能权限）：搜索药丸改显提示 + 跳转按钮，不静默失效。
+    let searchKeyboardBlocked: Bool
     /// 搜索药丸里的真输入框。由控制器持有同一实例（键盘事件要直接喂它），
     /// 这里通过 NSViewRepresentable 把它嵌进药丸自己的视图树：
     /// 药丸移动 / 淡出 / 缩放 / 旋转时，文字和光标一起走，不再是一层独立贴纸。
@@ -1150,6 +1152,8 @@ struct RingView: View {
     let onOpenSettings: () -> Void
     /// 混合页提示卡片点击：打开文件/文件夹选择器。
     let onAddFiles: () -> Void
+    /// 搜索键盘钩子装不上时，点药丸里的按钮跳系统设置开辅助功能权限。
+    let onOpenAccessibility: () -> Void
 
     private var center: CGPoint { layout.center }
     private var angle: CGFloat { layout.angle }
@@ -1768,6 +1772,34 @@ struct RingView: View {
                     .scaleEffect(isSelected ? 1.02 : 0.98)
                     .opacity(vis)
                     .zIndex(2)
+
+                // 键盘钩子没装上（缺辅助功能权限）：输入框能点开但打字全无反应。
+                // 盖一条提示 + 跳转按钮，点击直达系统设置的辅助功能页。
+                // zIndex 3 压在 NSTextField 之上；这是 ZStack 里的兄弟视图，
+                // 不是嵌在药丸 Button 内，所以按钮点击不会被 onLaunch 吞掉。
+                if searchKeyboardBlocked {
+                    // 提示占满整颗药丸（~140pt），不沿输入框 textWidth（~79pt）——
+                    // 那点宽度放不下「需辅助功能权限 + 去开启」，会被截掉。
+                    // 盖住图标没关系：没权限时搜索本就用不了。
+                    HStack(spacing: 6) {
+                        Text(L("需辅助功能权限"))
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(dialAppearance.theme == .native
+                                             ? ink : Color(dialAppearance.theme.chipText))
+                            .lineLimit(1)
+                        Button { onOpenAccessibility() } label: {
+                            Text(L("去开启"))
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .underline()
+                        }
+                        .buttonStyle(.plain)
+                        .focusEffectDisabled()
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    .frame(width: w, height: h)
+                    .opacity(vis)
+                    .zIndex(3)
+                }
             }
         }
         .rotationEffect(chipRotation)

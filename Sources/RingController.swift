@@ -589,7 +589,11 @@ final class RingController {
                                                          onAddFiles: { [weak self] in
                                                              self?.addFilesViaPicker()
                                                          },
-                                                         searchField: search.searchInput))
+                                                         search: search,
+                                                         searchField: search.searchInput,
+                                                         onOpenAccessibility: { [weak self] in
+                                                             self?.openAccessibilitySettings()
+                                                         }))
         // 只有按在「页面按钮」（页码圆点条）上才允许拖动换边；别处按下照旧是滚动/点击。
         // 命中矩形按版面几何算，跟 RingView.dotsAnchor 一一对应（见 pageGripRect）。
         hosting.panGripRect = Self.pageGripRect(layout: layout, metrics: metrics,
@@ -1862,6 +1866,14 @@ final class RingController {
         guard panels.createEmptyFile(in: panelID, named: field.stringValue) != nil else { return }
         refreshPage()
     }
+
+    /// 搜索键盘钩子装不上（缺辅助功能权限）时，从药丸上的按钮跳到系统设置。
+    /// x-apple.systempreferences 是稳定的私有 scheme，macOS 14/26 都能直达隐私面板；
+    /// 跳不过去也不影响拨盘本身，只是停在原地。
+    func openAccessibilitySettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
+        NSWorkspace.shared.open(url)
+    }
 }
 
 /// 把轮播状态喂给 RingView。
@@ -1880,8 +1892,13 @@ private struct RingRoot: View {
     let onPickPage: (Int) -> Void
     let onOpenSettings: () -> Void
     let onAddFiles: () -> Void
+    /// 搜索键盘钩子状态：装不上辅助功能权限时置位，药丸改显提示 + 跳转按钮。
+    /// 用 @ObservedObject 而非构造时读一次 Bool——keyboardBlocked 是进入搜索后才变化的。
+    @ObservedObject var search: SearchCoordinator
     /// 搜索药丸里的真输入框，由控制器持有同一实例。
     let searchField: NSTextField
+    /// 键盘钩子装不上时，药丸上的按钮跳系统设置开辅助功能权限。
+    let onOpenAccessibility: () -> Void
 
     var body: some View {
         RingView(dialAppearance: dialAppearance,
@@ -1909,8 +1926,10 @@ private struct RingRoot: View {
                  dropHovering: page.dropHovering,
                  searchActive: page.searchActive,
                  searchHint: page.searchHint,
+                 searchKeyboardBlocked: search.keyboardBlocked,
                  searchField: searchField,
                  onOpenSettings: onOpenSettings,
-                 onAddFiles: onAddFiles)
+                 onAddFiles: onAddFiles,
+                 onOpenAccessibility: onOpenAccessibility)
     }
 }

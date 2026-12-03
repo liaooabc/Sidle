@@ -241,3 +241,7 @@
 "面板 %d" = "Page %d";
 "顶部中间" = "Top Center";
 
+
+/* 搜索键盘权限提示 */
+"需辅助功能权限" = "Accessibility permission required";
+"去开启" = "Enable";

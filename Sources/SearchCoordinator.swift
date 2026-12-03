@@ -15,10 +15,14 @@ private final class SearchInputDelegate: NSObject, NSTextFieldDelegate {
 /// RingController 持有一个实例，经 search.xxx 访问；协调器通过 weak controller
 /// 回调控制器的能力（面板 / 盘面 / 滚轮 / 目录 / 启动 / 收起定时）。
 /// 单 module app，weak 避免循环引用。
-final class SearchCoordinator {
+final class SearchCoordinator: ObservableObject {
     weak var controller: RingController?
 
     // MARK: - 搜索状态
+
+    /// 全局键盘钩子装不上（没给辅助功能权限）：搜索药丸能点开但打字无反应。
+    /// 置位后药丸改显「需辅助功能权限」+ 跳转按钮，避免静默失效。
+    @Published var keyboardBlocked = false
 
     var searchActive = false
     var searchSavedItems: [RingItem] = []
@@ -219,7 +223,13 @@ final class SearchCoordinator {
                                           options: .defaultTap,
                                           eventsOfInterest: mask,
                                           callback: Self.keyTapCallback,
-                                          userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return }
+                                          userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
+            // 没辅助功能权限时 tapCreate 返回 nil。置位让药丸显提示 + 跳转按钮，
+            // 不再静默失效（药丸看着正常、打字却全无反应）。
+            keyboardBlocked = true
+            return
+        }
+        keyboardBlocked = false
         searchKeyTap = tap
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
