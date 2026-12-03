@@ -497,12 +497,17 @@ final class RingController {
     /// 把每个可编辑 app 页（appIDs != nil，自动页/文件页/文件夹页排除）做成一颗药丸。
     /// url 用占位，kind=.appPage 不会被启动；真正认页靠 id 里的前缀 + 页 id。
     private func appPageDropChips() -> [RingItem] {
-        let pages = panels.panels.filter { $0.appIDs != nil }
-        return pages.enumerated().map { i, p in
-            RingItem(id: Self.appPageChipPrefix + p.id,
+        Self.appPageDropChipItems(from: panels.panels)
+    }
+
+    /// 纯核：只吃页数组，不碰控制器状态。测试直接调这个（Tier 2④ 前置安全网）。
+    static func appPageDropChipItems(from pages: [OrbitPanel]) -> [RingItem] {
+        let editable = pages.filter { $0.appIDs != nil }
+        return editable.enumerated().map { i, p in
+            RingItem(id: appPageChipPrefix + p.id,
                      name: p.name,
                      url: URL(fileURLWithPath: "/"),
-                     hue: Double(i) / Double(max(pages.count, 1)),
+                     hue: Double(i) / Double(max(editable.count, 1)),
                      icon: nil,
                      kind: .appPage)
         }
@@ -514,7 +519,12 @@ final class RingController {
     /// 拖普通文件/文件夹进来时，盘上临时摆的那一颗「添加文件」药丸。
     /// 复用 .addFile 的渲染（蓝底加号），只是 id 带前缀，launch 时不弹选择器。
     private func fileDropChips() -> [RingItem] {
-        [RingItem(id: Self.fileDropChipID, name: "添加文件",
+        Self.fileDropChipItems()
+    }
+
+    /// 纯核：无状态构造，测试直接调（Tier 2④ 前置安全网）。
+    static func fileDropChipItems() -> [RingItem] {
+        [RingItem(id: fileDropChipID, name: "添加文件",
                   url: URL(fileURLWithPath: NSHomeDirectory()),
                   hue: 0.55, icon: nil, kind: .addFile)]
     }
@@ -611,7 +621,7 @@ final class RingController {
     }
 
     /// 页码条中心，视图坐标 y 向下。跟 RingView.dotsAnchor 一一对应。
-    private static func dotsCenter(layout: BandLayout, metrics: RingMetrics) -> CGPoint {
+    static func dotsCenter(layout: BandLayout, metrics: RingMetrics) -> CGPoint {
         let inset = metrics.cardInset + 8
         switch layout.edge {
         case .left:   return CGPoint(x: inset, y: layout.size.height / 2)
@@ -622,7 +632,7 @@ final class RingController {
     }
 
     /// 页码条本体尺寸（含内边距），跟 PageDotsView 的排版一致。
-    private static func pageDotsSize(pageCount: Int, vertical: Bool) -> CGSize {
+    static func pageDotsSize(pageCount: Int, vertical: Bool) -> CGSize {
         if pageCount <= 5 {
             return vertical
                 ? CGSize(width: 10 + 8, height: CGFloat(pageCount) * 11 + 6)

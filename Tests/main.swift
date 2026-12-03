@@ -89,6 +89,74 @@ expect("动词大小写不敏感", SidleCommand.parse(URL(string: "sidle://LAUNC
 expect("非 sidle scheme → nil", SidleCommand.parse(URL(string: "https://example.com")!) == nil)
 expect("未知动词 → nil", SidleCommand.parse(URL(string: "sidle://frobnicate/x")!) == nil)
 
+// MARK: - 拖拽落点纯函数（Tier 2④ 前置安全网）
+
+section("pageDotsSize（拖文件时的页码圆点条）")
+
+// 防 >5 页时圆点条仍逐页铺开、超出拨盘长度（老版折叠阈值写错）。
+expect("竖排 1 页 18×17", RingController.pageDotsSize(pageCount: 1, vertical: true) == CGSize(width: 18, height: 17))
+expect("竖排 5 页逐页 11px", RingController.pageDotsSize(pageCount: 5, vertical: true) == CGSize(width: 18, height: 5 * 11 + 6))
+expect("竖排 6 页折叠成固定尺寸", RingController.pageDotsSize(pageCount: 6, vertical: true) == CGSize(width: 26, height: 34))
+expect("横排 5 页逐页 10px", RingController.pageDotsSize(pageCount: 5, vertical: false) == CGSize(width: 5 * 10 + 6, height: 19))
+expect("横排 6 页折叠成固定尺寸", RingController.pageDotsSize(pageCount: 6, vertical: false) == CGSize(width: 34, height: 26))
+// 防 count=0 时 height 为负导致窗口 frame 翻转。
+expect("0 页尺寸非负", {
+    let s = RingController.pageDotsSize(pageCount: 0, vertical: true)
+    return s.width > 0 && s.height >= 0
+}())
+
+section("dotsCenter（四边落点中心）")
+
+let dm = RingMetrics()
+let dInset = dm.cardInset + 8
+// 防换边后圆点条跑到窗口外：四边都按 cardInset+8 往内缩，取各自布局尺寸的中轴。
+let dl = BandLayout(edge: .left, metrics: dm)
+let dr = BandLayout(edge: .right, metrics: dm)
+let db = BandLayout(edge: .bottom, metrics: dm)
+let dt = BandLayout(edge: .top, metrics: dm)
+expect("贴左", RingController.dotsCenter(layout: dl, metrics: dm) == CGPoint(x: dInset, y: dl.size.height / 2))
+expect("贴右", RingController.dotsCenter(layout: dr, metrics: dm) == CGPoint(x: dr.size.width - dInset, y: dr.size.height / 2))
+expect("贴下", RingController.dotsCenter(layout: db, metrics: dm) == CGPoint(x: db.size.width / 2, y: db.size.height - dInset))
+expect("贴上", RingController.dotsCenter(layout: dt, metrics: dm) == CGPoint(x: dt.size.width / 2, y: dInset))
+// 纵向和横向的居中轴不同，防四边共用一套坐标。
+expect("竖边居 y 中", {
+    let l = BandLayout(edge: .left, metrics: dm)
+    return RingController.dotsCenter(layout: l, metrics: dm).y == l.size.height / 2
+}())
+expect("横边居 x 中", {
+    let l = BandLayout(edge: .bottom, metrics: dm)
+    return RingController.dotsCenter(layout: l, metrics: dm).x == l.size.width / 2
+}())
+
+section("appPageDropChipItems（拖 .app 的可编辑页落点）")
+
+// 防拖 app 时自动页/文件夹页/文件页也变成落点，app 被塞进不该去的地方。
+let pages: [OrbitPanel] = [
+    .all, .recent, .frequent,
+    OrbitPanel(id: "p1", name: "工作", appIDs: ["a"]),
+    .folder(id: "f1", name: "收纳", paths: ["/tmp"]),
+    .files(id: "ff1", name: "文件", paths: []),
+    OrbitPanel(id: "p2", name: "空页", appIDs: [])
+]
+let chips = RingController.appPageDropChipItems(from: pages)
+// 防把 app 拖进来后松手时按 chip id 找不到原页（前缀是认页的唯一凭据）。
+expect("只留 appIDs != nil 的页", chips.count == 2)
+expect("页 id 带 __apppage_drop__ 前缀", chips.map(\.id) == ["__apppage_drop__p1", "__apppage_drop__p2"])
+expect("页名原样保留", chips.map(\.name) == ["工作", "空页"])
+expect("空 appIDs 的页也可选", chips[1].kind == .appPage)
+// 防 hue 全 0 导致落点药丸颜色一样、看不出是哪一页。
+expect("hue 按页数均分", chips[0].hue == 0 && chips[1].hue == 0.5)
+expect("全是自动页时无落点", RingController.appPageDropChipItems(from: [.all, .recent]).isEmpty)
+
+section("fileDropChipItems（拖普通文件的落点）")
+
+// 防落点药丸被当成普通 app 启动 / 或 id 对不上导致松手认不出。
+let fileChips = RingController.fileDropChipItems()
+expect("恰好一颗", fileChips.count == 1)
+expect("id 带 __file_drop__ 前缀", fileChips[0].id == "__file_drop__")
+expect("kind 是 addFile", fileChips[0].kind == .addFile)
+expect("名字是添加文件", fileChips[0].name == "添加文件")
+
 // MARK: - 汇总
 
 print("\n────────────────────────")
