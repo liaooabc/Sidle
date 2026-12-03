@@ -157,6 +157,58 @@ expect("id 带 __file_drop__ 前缀", fileChips[0].id == "__file_drop__")
 expect("kind 是 addFile", fileChips[0].kind == .addFile)
 expect("名字是添加文件", fileChips[0].name == "添加文件")
 
+// MARK: - 滚动推进纯核（Wheel）
+
+section("Wheel.accumulateTarget（目标值累积与钳制）")
+
+// 防越界后选中项落到不存在的格、空页算出负坐标。
+expect("中间位置正常累加", Wheel.accumulateTarget(0.2, delta: 0.3, count: 5) == 0.5)
+expect("往头钳到 0", Wheel.accumulateTarget(0.2, delta: -1, count: 5) == 0)
+expect("往尾钳到 count-1", Wheel.accumulateTarget(4.8, delta: 1, count: 5) == 4)
+expect("空页恒为 0", Wheel.accumulateTarget(0, delta: 3, count: 0) == 0)
+expect("单页恒为 0", Wheel.accumulateTarget(0, delta: 3, count: 1) == 0)
+
+section("Wheel.projectLanding（投影落点）")
+
+// 防甩动落点差半格 / 静止时误启动滑行。
+expect("零速度不滑且落点不变", Wheel.projectLanding(target: 2, v0: 0, count: 8).landing == 2)
+expect("零速度 shouldCoast=false", !Wheel.projectLanding(target: 2, v0: 0, count: 8).shouldCoast)
+let forwardLanding = Wheel.projectLanding(target: 0, v0: 2.5, count: 8)
+expect("向前甩投影 1.25 格落到 1", forwardLanding.landing == 1)
+expect("向前甩启动滑行", forwardLanding.shouldCoast)
+let backLanding = Wheel.projectLanding(target: 3, v0: -2.5, count: 8)
+expect("向后甩落到 2", backLanding.landing == 2)
+expect("投影不足半格不滑", !Wheel.projectLanding(target: 2, v0: 0.6, count: 8).shouldCoast)
+expect("落点撞头钳到 0", Wheel.projectLanding(target: 0, v0: -2.5, count: 8).landing == 0)
+expect("落点撞尾钳到 count-1", Wheel.projectLanding(target: 7, v0: 2.5, count: 8).landing == 7)
+expect("空页落点恒为 0", Wheel.projectLanding(target: 0, v0: 2.5, count: 0).landing == 0)
+
+section("Wheel.coastStep（滑行推进与帧率无关）")
+
+// 防丢帧时步长跳变、终点留亚像素尾巴、count 中途变小冲出边界。
+let oneTau = Wheel.coastStep(cur: 0, toward: 1, count: 8, dt: 0.499)
+expect("过 τ 走 63.2%", abs(oneTau.cur - 0.632) < 0.002)
+expect("过 τ 衰减到 1/e", abs(oneTau.decay - 0.3679) < 0.001)
+expect("一帧未到终点不落位", !oneTau.settled)
+let nearEnd = Wheel.coastStep(cur: 9.999, toward: 10, count: 12, dt: 1.0 / 120.0)
+expect("距终点 0.004 内落位", nearEnd.settled && nearEnd.cur == 10)
+let overEdge = Wheel.coastStep(cur: 8, toward: 9, count: 3, dt: 1.0 / 60.0)
+expect("count 中途变小撞边界即落位", overEdge.settled)
+var fastCur: CGFloat = 0
+var slowCur: CGFloat = 0
+for _ in 0..<2 { fastCur = Wheel.coastStep(cur: fastCur, toward: 10, count: 12, dt: 1.0 / 60.0).cur }
+for _ in 0..<4 { slowCur = Wheel.coastStep(cur: slowCur, toward: 10, count: 12, dt: 1.0 / 120.0).cur }
+expect("60Hz 两帧 ≈ 120Hz 四帧", abs(fastCur - slowCur) < 0.0001)
+
+section("Wheel.ease（帧率归一化）")
+
+// 防帧率波动时收敛忽快忽慢（Timer 时代的旧病）。
+let frame = 1.0 / 60.0
+expect("60Hz 基准等于原系数", abs(Wheel.ease(0.4, dt: frame) - 0.4) < 1e-9)
+expect("两帧按平方收敛", abs(Wheel.ease(0.4, dt: frame * 2) - 0.64) < 1e-9)
+expect("极小 dt 夹到 0.25 帧", abs(Wheel.ease(0.4, dt: 0.0001) - (1 - pow(0.6, 0.25))) < 1e-9)
+expect("超大 dt 夹到 8 帧", abs(Wheel.ease(0.4, dt: 5) - (1 - pow(0.6, 8))) < 1e-9)
+
 // MARK: - 汇总
 
 print("\n────────────────────────")

@@ -171,8 +171,7 @@ final class Wheel: ObservableObject {
         // 若这里再带 delta≈0 进来，会把刚启动的 coasting 取消、还刷新 lastInput。
         self.precise = precise
         let now = Date()
-        let raw = target + delta
-        target = min(max(raw, 0), CGFloat(max(count - 1, 0)))
+        target = Self.accumulateTarget(target, delta: delta, count: count)
         guard target.isFinite else { target = 0; samples.removeAll(); return }
         recordSample(target)
         // 鼠标滚轮是离散事件（一次滚动一个点），回归窗口里凑不够 2 个点。
@@ -192,22 +191,15 @@ final class Wheel: ObservableObject {
         let raw = measured != 0 ? measured : (precise ? 0 : velocity)
         // 鼠标滚轮的离散 delta 比触控板粗，压到 35%，尾巴短一些。
         let v0 = raw * (precise ? 1 : 0.35)
-        var projected = target + v0 * CGFloat(Self.coastTau)
-        // 轻甩也要认：投影不足半格时按方向补一格，像 iOS 滚轮的分页。
-        if abs(projected - target) < 0.5, abs(v0) >= Self.minFlickVelocity {
-            projected = target + (v0 > 0 ? 0.51 : -0.51)
-        }
-        let lo: CGFloat = 0
-        let hi = CGFloat(max(count - 1, 0))
-        let snapped = min(max(projected.rounded(), lo), hi)
+        let landing = Self.projectLanding(target: target, v0: v0, count: count)
         velocity = v0
         // 没跨过半格 / 没速度：不滑，交给 settleIfIdle 把当前位置吸到最近格。
-        guard abs(v0) > Self.coastStop, abs(snapped - target) > 0.01 else {
+        guard landing.shouldCoast else {
             coasting = false
             samples.removeAll()
             return
         }
-        coastTarget = snapped
+        coastTarget = landing.landing
         coasting = true
         settling = false
         samples.removeAll()   // 一次手势只启动一次，免得滑完又用旧速度重启
@@ -273,12 +265,53 @@ final class Wheel: ObservableObject {
     /// 帧率变了手感也不变。定时器实际跑在屏幕刷新率（见 FrameTicker）。
     private static let frame60: TimeInterval = 1.0 / 60.0
 
+    // MARK: - 滚动推进纯核（补测试用，实例方法只留采样与状态翻转）
+
+    /// 目标值累积：nudge 收到一格位移后的新 target，钳在 [0, count-1]。
+    /// 防越界后选中项落到不存在的格、或空页算出负坐标。
+    static func accumulateTarget(_ current: CGFloat, delta: CGFloat, count: Int) -> CGFloat {
+        let raw = current + delta
+        return min(max(raw, 0), CGFloat(max(count - 1, 0)))
+    }
+
+    /// 投影落点：松手位置 + v0·τ，轻甩补一格，取整后钳到合法格。
+    /// shouldCoast=false 时不启动惯性，交给 settleIfIdle 把当前位置吸附到最近格。
+    static func projectLanding(target: CGFloat, v0: CGFloat, count: Int)
+        -> (landing: CGFloat, shouldCoast: Bool) {
+        var projected = target + v0 * CGFloat(coastTau)
+        if abs(projected - target) < 0.5, abs(v0) >= minFlickVelocity {
+            projected = target + (v0 > 0 ? 0.51 : -0.51)
+        }
+        let lo: CGFloat = 0
+        let hi = CGFloat(max(count - 1, 0))
+        let snapped = min(max(projected.rounded(), lo), hi)
+        let shouldCoast = abs(v0) > coastStop && abs(snapped - target) > 0.01
+        return (snapped, shouldCoast)
+    }
+
+    /// 滑行推进一帧：cur 指数逼近 landing，返回本帧衰减值供实例层同步 velocity。
+    /// settled=true 表示已到终点或撞边界，实例层直接落位收尾。
+    static func coastStep(cur: CGFloat, toward landing: CGFloat, count: Int, dt: TimeInterval)
+        -> (cur: CGFloat, decay: CGFloat, settled: Bool) {
+        let decay = CGFloat(exp(-dt / coastTau))
+        var next = cur + (landing - cur) * (1 - decay)
+        let lo: CGFloat = 0
+        let hi = CGFloat(max(count - 1, 0))
+        var hitEdge = false
+        if next < lo { next = lo; hitEdge = true }
+        if next > hi { next = hi; hitEdge = true }
+        if abs(landing - next) < 0.004 || hitEdge {
+            return (landing, decay, true)
+        }
+        return (next, decay, false)
+    }
+
     /// 把「每帧系数」按真实 dt 换算成指数收敛系数。
     /// 原写法 `cur += delta * 0.40` 隐含稳定 60Hz：一旦帧率被事件挤到 50fps，
     /// 每帧步长还是 0.40，收敛就忽快忽慢，看着一顿一顿。
     /// 换成 1-(1-f)^(dt/frame60)，dt=1/60 时数值与原来完全相同，帧率波动时
     /// 单位时间内的收敛量恒定。dt 夹在 [0.25, 8] 帧，防后台恢复时一步跳到底。
-    private static func ease(_ perFrame: CGFloat, dt: TimeInterval) -> CGFloat {
+    static func ease(_ perFrame: CGFloat, dt: TimeInterval) -> CGFloat {
         let steps = min(max(dt / frame60, 0.25), 8)
         return 1 - pow(1 - perFrame, CGFloat(steps))
     }
@@ -320,19 +353,11 @@ final class Wheel: ObservableObject {
         // 但用「剩余距离 × 衰减因子」逐步逼近：帧率无关，且终点精确锁在投影格。
         if coasting {
             let prev = cur
-            let decay = CGFloat(exp(-dt / Self.coastTau))
-            cur += (coastTarget - cur) * (1 - decay)
-            velocity *= decay
-            // 列表有限：投影时已钳过，这里只兜底防 count 中途变小。
-            let lo: CGFloat = 0
-            let hi = CGFloat(max(count - 1, 0))
-            var hitEdge = false
-            if cur < lo { cur = lo; hitEdge = true }
-            if cur > hi { cur = hi; hitEdge = true }
+            let step = Self.coastStep(cur: cur, toward: coastTarget, count: count, dt: dt)
+            cur = step.cur
+            velocity *= step.decay
             target = cur   // 跟住，边界判定（consumeEdgeScroll）读的是 target
-
-            // 距离终点不足 0.004 格（约 0.2pt）：直接落位，不留亚像素尾巴。
-            if abs(coastTarget - cur) < 0.004 || hitEdge {
+            if step.settled {
                 cur = coastTarget
                 target = coastTarget
                 velocity = 0
