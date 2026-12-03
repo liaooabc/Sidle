@@ -75,39 +75,84 @@ final class RingController {
     private var folderSubPath = ""
     /// 收纳盘当前打开的是哪个根文件夹（绝对路径）。nil = 停在收纳盘顶层（列文件夹）。
     var folderBrowseRoot: String?
-    /// 正在从桌面/访达拖动文件：poll 里靠 dragPboard 判定，用来让面板自动弹出。
-    private var fileDragActive = false
-    /// 拖进来的是纯 .app：不切到文件收藏页，盘上摆出「各页」药丸当落点。
-    private var draggingAppOnly = false
-    /// 盘面正处于「app 拖入选页落点」状态（pageItems 是页药丸）。
-    private var appPageDropMode = false
-    private var appPageDropSavedItems: [RingItem] = []
-    private var appPageDropSavedCursor: CGFloat = 0
-    /// 拖 app 悬停时最后高亮的那颗药丸序号。松手时优先认它，保证「看着哪颗就进哪页」；
-    /// 只有它失效（盘面变了 / 从没悬停过）才退回按落点坐标重算。
-    private var dragHoverTargetIndex: Int?
-    /// 盘面正处于「文件拖入落点」状态（pageItems 是一颗「添加文件」药丸）。
-    /// 跟 app 落点对称：拖进来时显示，松手/取消后恢复原盘面。
-    private var fileDropMode = false
-    private var fileDropSavedItems: [RingItem] = []
-    private var fileDropSavedCursor: CGFloat = 0
-    /// 下一次 show 时强制切到文件夹页（拖文件靠近屏幕边时置位）。
-    private var revealFolderOnShow = false
-    /// 拖文件但面板还没展开时，先钉一块「页码圆点条」当落点指示，
-    /// 让用户一眼看到要拖去哪儿；指针进到面板范围再展开完整拨盘。
-    private var dropGuide: NSPanel?
-    /// guide 的位置/页数签名，没变就不重建窗口。
-    private var dropGuideKey = ""
+    // MARK: 拖拽状态（真身住 DropCoordinator，这里只转发，调用点不动）
+
+    /// Tier 2④：拖拽落点的 17 个瞬时状态全部搬到 DropCoordinator。
+    /// 计算属性转发让 poll/show/hide/hosting 回调保持原样；internal 供新文件里的 extension 访问。
+    private let drop = DropCoordinator()
+    var fileDragActive: Bool {
+        get { drop.fileDragActive }
+        set { drop.fileDragActive = newValue }
+    }
+    var draggingAppOnly: Bool {
+        get { drop.draggingAppOnly }
+        set { drop.draggingAppOnly = newValue }
+    }
+    var appPageDropMode: Bool {
+        get { drop.appPageDropMode }
+        set { drop.appPageDropMode = newValue }
+    }
+    var appPageDropSavedItems: [RingItem] {
+        get { drop.appPageDropSavedItems }
+        set { drop.appPageDropSavedItems = newValue }
+    }
+    var appPageDropSavedCursor: CGFloat {
+        get { drop.appPageDropSavedCursor }
+        set { drop.appPageDropSavedCursor = newValue }
+    }
+    var dragHoverTargetIndex: Int? {
+        get { drop.dragHoverTargetIndex }
+        set { drop.dragHoverTargetIndex = newValue }
+    }
+    var fileDropMode: Bool {
+        get { drop.fileDropMode }
+        set { drop.fileDropMode = newValue }
+    }
+    var fileDropSavedItems: [RingItem] {
+        get { drop.fileDropSavedItems }
+        set { drop.fileDropSavedItems = newValue }
+    }
+    var fileDropSavedCursor: CGFloat {
+        get { drop.fileDropSavedCursor }
+        set { drop.fileDropSavedCursor = newValue }
+    }
+    var revealFolderOnShow: Bool {
+        get { drop.revealFolderOnShow }
+        set { drop.revealFolderOnShow = newValue }
+    }
+    var dropGuide: NSPanel? {
+        get { drop.dropGuide }
+        set { drop.dropGuide = newValue }
+    }
+    var dropGuideKey: String {
+        get { drop.dropGuideKey }
+        set { drop.dropGuideKey = newValue }
+    }
+    var appPicker: NSPanel? {
+        get { drop.appPicker }
+        set { drop.appPicker = newValue }
+    }
+    var appPickerMonitor: Any? {
+        get { drop.appPickerMonitor }
+        set { drop.appPickerMonitor = newValue }
+    }
+    var pendingApp: (id: String, name: String)? {
+        get { drop.pendingApp }
+        set { drop.pendingApp = newValue }
+    }
+    var dragPressPoint: NSPoint? {
+        get { drop.dragPressPoint }
+        set { drop.dragPressPoint = newValue }
+    }
+    var dragPasteboardAtPress: Int {
+        get { drop.dragPasteboardAtPress }
+        set { drop.dragPasteboardAtPress = newValue }
+    }
+
     /// 文件夹页右键的自绘小菜单：跟拨盘同一套玻璃材质，贴着药丸弹、不遮挡。
     var actionMenu: NSPanel?
     /// 点菜单外面就收起；菜单一关就摘掉监视器。
     var actionMenuMonitor: Any?
-
-    /// 拖 .app 进来后的选页窗口：跟右键菜单同一套玻璃，点页加入、点外面取消。
-    private var appPicker: NSPanel?
-    private var appPickerMonitor: Any?
-    /// 当前等待选页的 app（bundle id + 显示名）。
-    private var pendingApp: (id: String, name: String)?
 
     /// 上次展开的位置：记页 id + 页内序号。用 id 不用序号——设置里能增删/重排页，
     /// 序号会错位；id 才认得出是哪一页。只存起来，读写靠 UserDefaults。
@@ -342,11 +387,6 @@ final class RingController {
             candidate = (anchor, Date())
         }
     }
-
-    /// 左键按下瞬间的屏幕位置和 drag 剪贴板版本号。
-    /// 用来把「真的在拖文件」跟「剪贴板残留 fileURL + 只是按了一下鼠标」区分开。
-    private var dragPressPoint: NSPoint?
-    private var dragPasteboardAtPress = -1
 
     /// 读拖动剪贴板判断「用户正在拖文件」。
     ///
