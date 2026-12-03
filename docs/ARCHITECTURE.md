@@ -64,7 +64,7 @@
 - **贴边**：30 Hz 轮询指针位置，命中「贴着屏幕边的窄带 × 沿边中段」后在 `dwell` 内不移开就展开。触发区两个维度独立可调（进深统一、沿边长度取面板中段）
 - **滚轮**：本地监听（`addLocalMonitorForEvents`）+ 全局监听（`addGlobalMonitorForEvents`）双路。本地那条解决 SwiftUI 命中测试偶尔吃掉事件的问题，用事件对象本身去重；全局那条只在指针落在面板矩形内时处理。两者都**不吞事件**（原样放行）
 - **热键**：Carbon `RegisterEventHotKey`，不申请辅助功能权限，不弹系统授权窗
-- **搜索键盘**：accessory app 拿不到系统键盘焦点，搜索态用一个 `CGEventTap`（`.defaultTap`，keyDown）抓按键，Esc / 回车 / 方向键自己处理，其余字符直接喂给药丸里嵌的 `NSTextField`（`NSViewRepresentable` 挂进 SwiftUI 树，输入法组合完整）。tap 创建失败时目前没有兜底路径
+- **搜索键盘**：accessory app 拿不到系统键盘焦点，搜索态用一个 `CGEventTap`（`.defaultTap`，keyDown）抓按键，Esc / 回车 / 方向键自己处理，其余字符直接喂给药丸里嵌的 `NSTextField`（`NSViewRepresentable` 挂进 SwiftUI 树，输入法组合完整）。`tapCreate` 返回 nil（缺辅助功能权限）时置 `keyboardBlocked`，药丸改显提示 + 跳「系统设置 › 隐私与安全性 › 辅助功能」，并挂 `didBecomeActive` 观察者，切回来自动重试安装
 - **URL scheme**：`sidle://open|page/<id|名>|launch/<bundleID|名>`，在 `App.swift` 里路由，找不到目标静默
 - **拖放**：`NSDraggingSource` / `NSDraggingDestination` 组合，App、文件、文件夹三类载荷分别处理
 
@@ -107,7 +107,7 @@
 
 - **bundle id 仍是 `com.hushixiong.Orbit`**、偏好键仍是 `orbit.*`：改名要迁移偏好与 `~/Sidle 收藏/` 的引用，还没做
 - **测试只覆盖纯函数**：交互路径（拖拽、搜索键盘、切页）仍靠 `ORBIT_*` 环境变量钩子手工验，没有自动化
-- **搜索依赖 `CGEventTap`**：`tapCreate` 返回 nil（系统未授权键盘事件捕获）时静默失效，没有降级提示，也没在界面上引导授权
+- **搜索依赖 `CGEventTap`**：没权限时靠药丸提示引导授权，但没有「纯原生键盘」降级路径——`NSApp.activate` 那条路能不能收到字符尚未验证
 - **`RingController` 仍 1.9k 行**：拖放、右键、搜索已拆出，剩下的贴边轮询与滚动物理还值得再分一层
 - **更新检查只比 tag 字符串**（`releases/latest` + 数值比较），没有签名校验、也不做增量，只给一个「去看看」按钮
 - `LSMinimumSystemVersion` 写 14.0，玻璃分支需要 26.0，靠运行时可用来回退

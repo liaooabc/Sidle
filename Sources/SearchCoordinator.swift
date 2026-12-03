@@ -23,6 +23,9 @@ final class SearchCoordinator: ObservableObject {
     /// 全局键盘钩子装不上（没给辅助功能权限）：搜索药丸能点开但打字无反应。
     /// 置位后药丸改显「需辅助功能权限」+ 跳转按钮，避免静默失效。
     @Published var keyboardBlocked = false
+    /// 被权限拦下时挂着的 didBecomeActive 观察者：用户在系统设置里勾上权限、
+    /// 切回 Sidle 就会收到通知，这里补装一次键盘钩子，不用退出重进搜索。
+    private var activationObserver: NSObjectProtocol?
 
     var searchActive = false
     var searchSavedItems: [RingItem] = []
@@ -227,9 +230,11 @@ final class SearchCoordinator: ObservableObject {
             // 没辅助功能权限时 tapCreate 返回 nil。置位让药丸显提示 + 跳转按钮，
             // 不再静默失效（药丸看着正常、打字却全无反应）。
             keyboardBlocked = true
+            watchActivationWhileBlocked()
             return
         }
         keyboardBlocked = false
+        stopWatchingActivation()
         searchKeyTap = tap
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
@@ -289,7 +294,27 @@ final class SearchCoordinator: ObservableObject {
         return nil
     }
 
+    /// 权限刚勾上时，App 回到前台会收到 didBecomeActive：补装一次键盘钩子。
+    /// 仍装不上（用户没勾或 TCC 要重启才生效）就继续保持提示，不反复弹窗。
+    private func watchActivationWhileBlocked() {
+        guard activationObserver == nil else { return }
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self, self.searchActive, self.keyboardBlocked else { return }
+            self.installSearchKeyboard()
+        }
+    }
+
+    private func stopWatchingActivation() {
+        if let observer = activationObserver {
+            NotificationCenter.default.removeObserver(observer)
+            activationObserver = nil
+        }
+    }
+
     func removeSearchKeyboard() {
+        stopWatchingActivation()
         if let tap = searchKeyTap {
             CGEvent.tapEnable(tap: tap, enable: false)
             if let source = searchKeyTapSource {
