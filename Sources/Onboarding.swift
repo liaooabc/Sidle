@@ -23,17 +23,17 @@ private struct OnboardingPage: Identifiable {
 }
 
 private let onboardingPages: [OnboardingPage] = [
-    .init(kicker: "欢迎", title: "把常用的，放在手边",
-          body: "Sidle 贴着屏幕边缘待命。一个热键或一次悬停，常用的 app、文件和文件夹就沿边展开。",
+    .init(kicker: L("欢迎"), title: L("把常用的，放在手边"),
+          body: L("Sidle 贴着屏幕边缘待命。一个热键或一次悬停，常用的 app、文件和文件夹就沿边展开。"),
           art: .welcome),
-    .init(kicker: "呼出与切页", title: "一键呼出，滚动切换",
-          body: "按 ⌥空格 呼出拨盘，滚轮沿边滑动挑 app，点一下启动。左右滑动还能翻到下一页。",
+    .init(kicker: L("呼出与切页"), title: L("一键呼出，滚动切换"),
+          body: L("按 ⌥空格 呼出拨盘，滚轮沿边滑动挑 app，点一下启动。左右滑动还能翻到下一页。"),
           art: .hotkey),
-    .init(kicker: "拖拽整理", title: "拖进去收好，拖出去移除",
-          body: "把 app 或文件直接拖到拨盘上就归到当前页；反过来拖出去就移除。长按可拖到别的页。",
+    .init(kicker: L("拖拽整理"), title: L("拖进去收好，拖出去移除"),
+          body: L("把 app 或文件直接拖到拨盘上就归到当前页；反过来拖出去就移除。长按可拖到别的页。"),
           art: .drag),
-    .init(kicker: "搜索与更多", title: "第一颗，搜遍所有",
-          body: "最近页搜 app，文件页搜全部收藏文件。设置 → 关于 里能随时打开「使用指南」再看一遍。",
+    .init(kicker: L("搜索与更多"), title: L("第一颗，搜遍所有"),
+          body: L("最近页搜 app，文件页搜全部收藏文件。设置 → 关于 里能随时打开「使用指南」再看一遍。"),
           art: .search),
 ]
 
@@ -86,15 +86,15 @@ struct OnboardingView: View {
                     }
                 }
                 // 原先孤零零落在文案区底部的小字，挪到圆点旁，位置合理也不空。
-                Text(isFirstRun ? "首次启动引导" : "使用指南")
+                Text(isFirstRun ? L("首次启动引导") : L("使用指南"))
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
                 Spacer()
                 if index > 0 {
-                    Button("上一步") { state.index -= 1 }
+                    Button(L("上一步")) { state.index -= 1 }
                         .buttonStyle(GuideCapsuleButton())
                 }
-                Button(isLast ? (isFirstRun ? "开始使用" : "知道了") : "下一步") {
+                Button(isLast ? (isFirstRun ? L("开始使用") : L("知道了")) : L("下一步")) {
                     if isLast { onFinish() }
                     else { state.index += 1 }
                 }
@@ -267,7 +267,7 @@ struct OnboardingView: View {
 
                 // 第二页：热键说明放正文下方，跟文案一起读
                 if page.art == .hotkey {
-                    Text("⌥ 空格")
+                    Text(L("⌥ 空格"))
                         .font(.system(size: 13, weight: .medium))
                         .padding(.horizontal, 12).padding(.vertical, 6)
                         .background(Capsule().fill(Color.primary.opacity(0.08)))

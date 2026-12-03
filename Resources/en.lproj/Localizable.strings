@@ -1,0 +1,62 @@
+/* Sidle 英文文案：key = 中文原文（中文界面直接显示 key，不走查表）。
+   每段注释对应一个源文件，后续批次往各自段落追加即可。 */
+
+/* App.swift — 菜单栏 / 主菜单 / 检测更新 */
+"关于 Sidle" = "About Sidle";
+"设置 Sidle" = "Sidle Settings";
+"重新扫描" = "Rescan";
+"检测更新" = "Check for Updates";
+"退出 Sidle" = "Quit Sidle";
+"设置…" = "Settings…";
+"隐藏 Sidle" = "Hide Sidle";
+"编辑" = "Edit";
+"剪切" = "Cut";
+"拷贝" = "Copy";
+"粘贴" = "Paste";
+"全选" = "Select All";
+"窗口" = "Window";
+"关闭窗口" = "Close Window";
+"最小化" = "Minimize";
+"发现新版本 %@，当前是 %@。是否打开发布页下载？" = "Version %@ is available (you have %@). Open the releases page to download?";
+"去看看" = "View";
+"稍后" = "Later";
+"当前已是最新版本 %@。" = "You're up to date (%@).";
+"好" = "OK";
+"当前版本 %@。暂时没能读到最新版本信息，要打开发布页看看吗？" = "Current version: %@. Could not retrieve the latest release info. Open the releases page?";
+"打开发布页" = "Open Releases Page";
+
+/* ConfigTransfer.swift — 配置导入导出 */
+"导出 Sidle 配置" = "Export Sidle Configuration";
+"Sidle 配置备份.%@" = "Sidle Backup.%@";
+"导出失败" = "Export Failed";
+"导入 Sidle 配置" = "Import Sidle Configuration";
+"导入失败" = "Import Failed";
+"这个文件不是有效的 Sidle 配置备份。" = "This is not a valid Sidle configuration backup.";
+"导入成功" = "Import Successful";
+"页面收藏、使用记录和偏好已恢复。" = "Pages, recents, and preferences have been restored.";
+
+/* Onboarding.swift — 首次引导 / 使用指南 */
+"欢迎" = "Welcome";
+"把常用的，放在手边" = "Your favorites, within reach";
+"Sidle 贴着屏幕边缘待命。一个热键或一次悬停，常用的 app、文件和文件夹就沿边展开。" = "Sidle waits at the edge of your screen. A hotkey or a hover reveals your apps, files, and folders.";
+"呼出与切页" = "Open & Switch Pages";
+"一键呼出，滚动切换" = "One key to open, scroll to switch";
+"按 ⌥空格 呼出拨盘，滚轮沿边滑动挑 app，点一下启动。左右滑动还能翻到下一页。" = "Press ⌥Space to open the dial, scroll along the edge to pick an app, and click to launch. Swipe sideways to switch pages.";
+"拖拽整理" = "Drag to Organize";
+"拖进去收好，拖出去移除" = "Drag in to add, drag out to remove";
+"把 app 或文件直接拖到拨盘上就归到当前页；反过来拖出去就移除。长按可拖到别的页。" = "Drag an app or file onto the dial to add it to the current page; drag it off to remove. Long-press to move it to another page.";
+"搜索与更多" = "Search & More";
+"第一颗，搜遍所有" = "The first chip searches everything";
+"最近页搜 app，文件页搜全部收藏文件。设置 → 关于 里能随时打开「使用指南」再看一遍。" = "Search apps on the Recents page, or all saved files on the Files page. Reopen this guide anytime from Settings → About.";
+"首次启动引导" = "First-run Guide";
+"使用指南" = "User Guide";
+"上一步" = "Previous";
+"开始使用" = "Get Started";
+"知道了" = "Got It";
+"下一步" = "Next";
+"⌥ 空格" = "⌥ Space";
+
+/* HotKeyManager.swift — 热键预设标题 */
+"关闭" = "Off";
+"⌃⌥ 空格" = "⌃⌥ Space";
+"⌃ 空格" = "⌃ Space";

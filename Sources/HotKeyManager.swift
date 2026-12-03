@@ -15,10 +15,10 @@ enum HotKeyPreset: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .off:                 return "关闭"
-        case .optionSpace:         return "⌥ 空格"
-        case .controlOptionSpace:  return "⌃⌥ 空格"
-        case .controlSpace:        return "⌃ 空格"
+        case .off:                 return L("关闭")
+        case .optionSpace:         return L("⌥ 空格")
+        case .controlOptionSpace:  return L("⌃⌥ 空格")
+        case .controlSpace:        return L("⌃ 空格")
         }
     }
 

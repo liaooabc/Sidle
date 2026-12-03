@@ -32,6 +32,14 @@ swiftc -swift-version 5 -O -whole-module-optimization \
 mv -f "$BUILD/Sidle.new" "$APP/Contents/MacOS/Sidle"
 cp "$ROOT/Info.plist" "$APP/Contents/Info.plist"
 
+# en.lproj 放 Localizable.strings：L() 查不到时原样返回中文 key，
+# 所以中文界面不需要 zh.lproj，英文模式才走这张表。
+if [ -f "$ROOT/Resources/en.lproj/Localizable.strings" ]; then
+  mkdir -p "$APP/Contents/Resources/en.lproj"
+  cp "$ROOT/Resources/en.lproj/Localizable.strings" "$APP/Contents/Resources/en.lproj/"
+  echo "  英文文案 $(grep -c '^"' "$ROOT/Resources/en.lproj/Localizable.strings") 条"
+fi
+
 # macOS 26+ 新图标格式：.icon（SVG 矢量图层）用 Xcode 的 actool 编成 Assets.car，
 # 系统按新网格渲染、深浅自动切换，圆盘不会被归一化缩小（对齐 Sentry 的做法）。
 # 输出先写 /tmp：直接在「文稿」下写会被 BOMStorageCompact 沙箱拦，留下半成品。
@@ -76,6 +84,10 @@ if [[ " $* " != *" --no-install "* ]]; then
   cp "$APP/Contents/MacOS/Sidle" "$INSTALLED/Contents/MacOS/Sidle"
   cp "$APP/Contents/Info.plist" "$INSTALLED/Contents/Info.plist"
   cp "$APP/Contents/Resources/Assets.car" "$INSTALLED/Contents/Resources/"
+  if [ -f "$APP/Contents/Resources/en.lproj/Localizable.strings" ]; then
+    mkdir -p "$INSTALLED/Contents/Resources/en.lproj"
+    cp "$APP/Contents/Resources/en.lproj/Localizable.strings" "$INSTALLED/Contents/Resources/en.lproj/"
+  fi
   cp "$APP/Contents/Resources/QR-WeChat.png" "$APP/Contents/Resources/QR-Alipay.png" "$INSTALLED/Contents/Resources/"
   rm -f "$INSTALLED/Contents/Resources/WeChatPay.jpg" "$INSTALLED/Contents/Resources/WeChatPay-round.png"
   rm -f "$INSTALLED/Contents/Resources/Sidle.icns" \

@@ -204,12 +204,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 手绘栅格化符号又会发虚，索性全部去掉，清爽利落。
     private func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(menuItem("关于 Sidle", action: #selector(showAbout)))
-        menu.addItem(menuItem("设置 Sidle", action: #selector(openSettings), key: ","))
-        menu.addItem(menuItem("重新扫描", action: #selector(rescan)))
-        menu.addItem(menuItem("检测更新", action: #selector(checkForUpdates)))
+        menu.addItem(menuItem(L("关于 Sidle"), action: #selector(showAbout)))
+        menu.addItem(menuItem(L("设置 Sidle"), action: #selector(openSettings), key: ","))
+        menu.addItem(menuItem(L("重新扫描"), action: #selector(rescan)))
+        menu.addItem(menuItem(L("检测更新"), action: #selector(checkForUpdates)))
         menu.addItem(.separator())
-        menu.addItem(menuItem("退出 Sidle", action: #selector(quit), key: "q"))
+        menu.addItem(menuItem(L("退出 Sidle"), action: #selector(quit), key: "q"))
         return menu
     }
 
@@ -316,32 +316,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "Sidle")
-        appMenu.addItem(withTitle: "关于 Sidle",
+        appMenu.addItem(withTitle: L("关于 Sidle"),
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                         keyEquivalent: "")
-        let settings = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+        let settings = NSMenuItem(title: L("设置…"), action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         appMenu.addItem(settings)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "隐藏 Sidle", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: L("隐藏 Sidle"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 Sidle", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: L("退出 Sidle"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
 
         let editItem = NSMenuItem()
-        let editMenu = NSMenu(title: "编辑")
-        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let editMenu = NSMenu(title: L("编辑"))
+        editMenu.addItem(withTitle: L("剪切"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: L("拷贝"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: L("粘贴"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: L("全选"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = editMenu
         main.addItem(editItem)
 
         let windowItem = NSMenuItem()
-        let windowMenu = NSMenu(title: "窗口")
-        windowMenu.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        windowMenu.addItem(withTitle: "最小化",
+        let windowMenu = NSMenu(title: L("窗口"))
+        windowMenu.addItem(withTitle: L("关闭窗口"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: L("最小化"),
                            action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowItem.submenu = windowMenu
         main.addItem(windowItem)
@@ -392,7 +392,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         URLSession.shared.dataTask(with: url) { data, response, error in
             DispatchQueue.main.async {
                 let alert = NSAlert()
-                alert.messageText = "检测更新"
+                alert.messageText = L("检测更新")
                 var remote: String?
                 if let data,
                    let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -400,21 +400,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     remote = tag.trimmingCharacters(in: CharacterSet(charactersIn: "v"))
                 }
                 if let remote, remote.compare(local, options: .numeric) == .orderedDescending {
-                    alert.informativeText = "发现新版本 \(remote)，当前是 \(local)。是否打开发布页下载？"
-                    alert.addButton(withTitle: "去看看")
-                    alert.addButton(withTitle: "稍后")
+                    alert.informativeText = String(format: L("发现新版本 %@，当前是 %@。是否打开发布页下载？"), remote, local)
+                    alert.addButton(withTitle: L("去看看"))
+                    alert.addButton(withTitle: L("稍后"))
                     if alert.runModal() == .alertFirstButtonReturn {
                         NSWorkspace.shared.open(Self.releasesURL)
                     }
                 } else if remote != nil {
-                    alert.informativeText = "当前已是最新版本 \(local)。"
-                    alert.addButton(withTitle: "好")
+                    alert.informativeText = String(format: L("当前已是最新版本 %@。"), local)
+                    alert.addButton(withTitle: L("好"))
                     alert.runModal()
                 } else {
                     // 没网 / API 限流 / 还没发过 release：直接给个入口，别让用户以为没反应。
-                    alert.informativeText = "当前版本 \(local)。暂时没能读到最新版本信息，要打开发布页看看吗？"
-                    alert.addButton(withTitle: "打开发布页")
-                    alert.addButton(withTitle: "稍后")
+                    alert.informativeText = String(format: L("当前版本 %@。暂时没能读到最新版本信息，要打开发布页看看吗？"), local)
+                    alert.addButton(withTitle: L("打开发布页"))
+                    alert.addButton(withTitle: L("稍后"))
                     if alert.runModal() == .alertFirstButtonReturn {
                         NSWorkspace.shared.open(Self.releasesURL)
                     }
