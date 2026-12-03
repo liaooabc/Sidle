@@ -52,6 +52,7 @@ Sidle 是常驻菜单栏的小工具：不占 Dock、没有主窗口，装好启
   药丸
     点一下 → 启动 App / 打开文件
     双击 → 就地改名（只改显示名，不碰磁盘文件）
+    右键 App 药丸 → 在访达中显示 / 从本页移除
     拖出面板 → 取消收录（App 本体不动）
 
   文件与文件夹
@@ -86,7 +87,11 @@ Sidle 是常驻菜单栏的小工具：不占 Dock、没有主窗口，装好启
 唯一的联网动作：你在菜单栏右键里点「检测更新」时，向 GitHub 取一次最新版本号做比较。
 不点就不会联网。
 
-六、许可
+六、界面语言
+------------
+界面跟随系统首选语言：中文系统显示中文，其他语言显示英文。
+
+七、许可
 --------
 PolyForm Noncommercial License 1.0.0，仅限非商业用途：
 
@@ -97,7 +102,7 @@ PolyForm Noncommercial License 1.0.0，仅限非商业用途：
 
 许可证全文见仓库根目录的 LICENSE（https://github.com/liaooabc/Sidle/blob/main/LICENSE）。
 
-七、提醒
+八、提醒
 --------
 官方版本只有 https://github.com/liaooabc/Sidle/releases 这一处，永久免费。
 如果你遇到的「Sidle」要求付费、卡密或开通会员，那不是官方版本，请勿付费。

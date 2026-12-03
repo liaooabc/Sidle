@@ -5,7 +5,7 @@
 ## 1. 运行形态
 
 - `LSUIElement = true`，accessory app：没有 Dock 图标、没有主窗口，常驻的是 `NSStatusItem`
-- 单进程、单模块（`-module-name Orbit`，10 个文件，约 10.9k 行 Swift），没有 SPM 依赖、也没有第三方库
+- 单进程、单模块（`-module-name Orbit`，15 个文件，约 11.2k 行 Swift + 一套纯函数测试），没有 SPM 依赖、也没有第三方库
 - 全部 UI 是 SwiftUI，宿主在自建的 `NSPanel` 里（`RingPanel` / `NativeGlassWindow`），不是 `WindowGroup`
 - bundle id 仍是内部名 `com.hushixiong.Orbit`（历史原因，见 §10），偏好键一律 `orbit.*`
 
@@ -32,7 +32,24 @@
 
 `DialTheme`（定义在 `Settings.swift`）有原生 / 霓虹 / 樱花 / 春节·烟花 / 春节·剪纸 / 马卡龙 / 星空七套，各自给强调色、盘底 tint 与是否浅底盘。粒子类效果（烟花、窗花、泡泡、星点、流星）都在 `RingView.swift` 里用 `TimelineView(.animation)` 逐帧算，没有粒子引擎；拨盘收起后这些视图不再存在，也就不会继续计时。
 
-## 5. 玻璃
+## 5. 模块拆分
+
+`RingController` 原来一个文件包办，0.1.6 起按职责拆开（行为不变，靠 80 条断言兜底）：
+
+| 模块 | 职责 |
+| --- | --- |
+| `PanelViews.swift` | `RingPanel` / `RingHostingView` 与拖出依赖 |
+| `ItemActions.swift` | 药丸右键菜单、双击改名 |
+| `SearchCoordinator.swift` | 搜索态：键盘捕获、输入框、结果投影 |
+| `DropCoordinator.swift` | 拖入 / 拖出判定、落点模式与指示 |
+
+纯函数（滚动物理、聚焦位置、URL 解析、配置类型还原、落点计算）抽在 `Geometry.swift` / `ConfigTransfer.swift` / `App.swift` 里，由 `Tests/main.swift` 直接断言，`./Tests/run.sh` 或 `./build.sh --test` 运行。
+
+## 6. 本地化
+
+`L("…")` 在 `Localization.swift` 里按系统首选语言选中文原文或 `Resources/en.lproj/Localizable.strings` 的英文；查不到表就返回中文原文，不会出现空串。`tools/check_localization.py` 在构建时比对两边的 key，缺译只告警。
+
+## 7. 玻璃
 
 `Sources/NativeGlass.swift` 封装 macOS 26 的 `NSGlassEffectView`：
 
@@ -42,7 +59,7 @@
 - 失焦变白磨砂与「只透不雾」是两个独立问题，分别处理（见文件头注释）
 - 图标侧同理：`Resources/SidleIcon.icon` 编译成 `Assets.car` 后只装 `Assets.car`，不装 actool 顺带产出的 `.icns`（只有浅色一套，会在外观切换时顶上来）
 
-## 6. 输入路径
+## 8. 输入路径
 
 - **贴边**：30 Hz 轮询指针位置，命中「贴着屏幕边的窄带 × 沿边中段」后在 `dwell` 内不移开就展开。触发区两个维度独立可调（进深统一、沿边长度取面板中段）
 - **滚轮**：本地监听（`addLocalMonitorForEvents`）+ 全局监听（`addGlobalMonitorForEvents`）双路。本地那条解决 SwiftUI 命中测试偶尔吃掉事件的问题，用事件对象本身去重；全局那条只在指针落在面板矩形内时处理。两者都**不吞事件**（原样放行）
@@ -51,7 +68,7 @@
 - **URL scheme**：`sidle://open|page/<id|名>|launch/<bundleID|名>`，在 `App.swift` 里路由，找不到目标静默
 - **拖放**：`NSDraggingSource` / `NSDraggingDestination` 组合，App、文件、文件夹三类载荷分别处理
 
-## 7. 数据模型与持久化
+## 9. 数据模型与持久化
 
 | 位置 | 内容 |
 | --- | --- |
@@ -65,11 +82,11 @@
 
 配置备份 `.sidleconfig` 是 JSON（`Sources/ConfigTransfer.swift`）：`format = "SidleConfig"`、`version = 1`，打包含页模型、改名表、使用记录与全部偏好；导入前校验 format 与 version，未知字段忽略，`~/Sidle 收藏/` 里的实体文件不进备份包。
 
-## 8. 应用扫描
+## 10. 应用扫描
 
 `Catalog.scan()` 扫 `/Applications`、`/System/Applications`、`~/Applications`，每个目录再看一层子目录（Google / Adobe 这类装在同名子文件夹里的 App）。读的是 `Bundle` 的名字、bundle id 与图标，30 秒内不重复扫；只读本地，不上报。
 
-## 9. 构建管线
+## 11. 构建管线
 
 `build.sh` → `package.sh`，顺序固定：
 
@@ -80,17 +97,17 @@
 
 三个已知坑，都写在脚本注释里：不删旧包目录（删目录会被系统权限拦，中途失败还会留下 `.BC*` / `cstemp` 污染签名，导致 `codesign` 报 "code object is not signed at all"）；不装 actool 顺带产出的 icns；装完清掉同 bundle id 的旧包（`/Applications/Orbit.app`），否则两个包互踢。
 
-## 10. 签名与分发
+## 12. 签名与分发
 
 - ad-hoc 签名、无 notarization，所以首次打开要「右键 › 打开」或 `xattr -dr com.apple.quarantine`
 - 非沙盒，文件中转站直接 `moveItem` 到真实路径；沙盒下这条路走不通
 - 分发只在 GitHub Releases，`Sidle-<版本>-arm64.dmg` + `.sha256`
 
-## 11. 技术债与后续
+## 13. 技术债与后续
 
 - **bundle id 仍是 `com.hushixiong.Orbit`**、偏好键仍是 `orbit.*`：改名要迁移偏好与 `~/Sidle 收藏/` 的引用，还没做
-- **没有测试**：几何（`Geometry.swift`）与滚动换算最值得补单元测试，目前只靠 `ORBIT_*` 环境变量钩子手工验（`ORBIT_PAGE` / `ORBIT_APPEARANCE`）
+- **测试只覆盖纯函数**：交互路径（拖拽、搜索键盘、切页）仍靠 `ORBIT_*` 环境变量钩子手工验，没有自动化
 - **搜索依赖 `CGEventTap`**：`tapCreate` 返回 nil（系统未授权键盘事件捕获）时静默失效，没有降级提示，也没在界面上引导授权
-- **`RingController` 3.3k 行**偏胖：贴边轮询、面板生命周期、滚动物理、拖放、右键菜单都在一起，值得按职责拆成 3–4 个 object
+- **`RingController` 仍 1.9k 行**：拖放、右键、搜索已拆出，剩下的贴边轮询与滚动物理还值得再分一层
 - **更新检查只比 tag 字符串**（`releases/latest` + 数值比较），没有签名校验、也不做增量，只给一个「去看看」按钮
 - `LSMinimumSystemVersion` 写 14.0，玻璃分支需要 26.0，靠运行时可用来回退

@@ -4,7 +4,7 @@
 
 # Sidle
 
-**贴边拨盘启动器 · 10,900 行纯原生 SwiftUI · 零第三方依赖**
+**贴边拨盘启动器 · 11,200 行纯原生 SwiftUI · 零第三方依赖**
 
 鼠标甩到屏幕边缘停一下，拨盘从边上滑出来，滚一下就切 App。
 
@@ -30,6 +30,8 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 **文件中转站** — 拖进拨盘即**移动**到 `~/Sidle 收藏/`（不按页套 UUID 子目录），拖出即移动到落点，拖空原地回来；同名自动加序号，不覆盖。
 
 **七套拨盘主题** — 原生之外还有霓虹、樱花、春节·烟花、春节·剪纸、马卡龙、星空六套：各自的强调色、盘底色调与逐帧光效（烟花、窗花、泡泡、星点与流星）。马卡龙是唯一的浅底盘，图标不跟随深色模式压暗。
+
+**中英双语界面** — 跟随系统首选语言：中文系统用中文，其余走 `en.lproj` 的英文表；构建时检查缺译，漏一条就告警。
 
 **原生玻璃** — macOS 26 上走 `NSGlassEffectView` 的 dock variant，底板色、明暗自动的 1 px 亮边、内折射全由系统绘制，不叠任何手绘 tint / 描边；低版本回退到 `NSVisualEffectView` 材质。
 
@@ -66,6 +68,7 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 - 每页第一颗是搜索药丸，点开就地变成输入框：直接打字，实时过滤全部 App 与全部收藏文件（按显示名、真名、bundle id 与路径去重），App 在前、文件在后；滚轮 / 方向键翻结果，回车启动或打开，Esc 或点面板外退出，支持中文输入法
 - 空词时盘面保持原样，不会把全部结果一次铺满
 - 双击任意药丸（App / 文件 / 文件夹）就地改名，只改拨盘里的显示名，留空恢复原名，不碰磁盘文件
+- 右键 App 药丸：「在访达中显示」「从本页移除」；自动页只给查看入口。菜单贴着药丸弹出，滚动或点外面即收
 
 ### 文件与文件夹
 
@@ -91,17 +94,24 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 
 | 文件 | 行数 | 职责 |
 | --- | ---: | --- |
-| `Sources/RingController.swift` | 3,412 | 拨盘状态机：贴边轮询、面板窗口、滚动物理、搜索输入、拖放、右键菜单 |
-| `Sources/RingView.swift` | 2,361 | 拨盘与药丸的视图层、布局、动画、七套拨盘主题 |
-| `Sources/Settings.swift` | 2,229 | 设置窗口与三个页签、偏好读写、胶囊控件、主题定义、关于页 |
+| `Sources/RingView.swift` | 2,391 | 拨盘与药丸的视图层、布局、动画、七套拨盘主题 |
+| `Sources/Settings.swift` | 2,237 | 设置窗口与三个页签、偏好读写、胶囊控件、主题定义、关于页 |
+| `Sources/RingController.swift` | 1,916 | 拨盘状态机：贴边轮询、面板生命周期、滚动物理、启动与切页 |
 | `Sources/Panels.swift` | 896 | 页模型、自动页（全部 / 最近 / 常用）、收藏目录、文件收纳 |
-| `Sources/Geometry.swift` | 502 | 吸附锚点、拨盘几何、应用扫描与图标 |
+| `Sources/DropCoordinator.swift` | 787 | 拖入 / 拖出判定、落点模式与落点指示 |
+| `Sources/Geometry.swift` | 511 | 吸附锚点、拨盘几何、滚动物理内核、应用扫描与图标 |
+| `Sources/App.swift` | 429 | 入口、菜单栏项、关于 / 更新检查、URL scheme 路由 |
 | `Sources/NativeGlass.swift` | 406 | `NSGlassEffectView` 私有 variant 封装与材质回退 |
-| `Sources/App.swift` | 414 | 入口、菜单栏项、关于 / 更新检查、URL scheme 路由 |
+| `Sources/PanelViews.swift` | 377 | 拨盘面板、宿主视图与拖出依赖 |
 | `Sources/Onboarding.swift` | 371 | 首次引导与「使用指南」窗口（四页） |
-| `Sources/ConfigTransfer.swift` | 167 | `.sidleconfig` 导出 / 导入与校验 |
+| `Sources/SearchCoordinator.swift` | 337 | 搜索态：键盘捕获、输入框、结果投影 |
+| `Sources/ItemActions.swift` | 209 | 药丸右键菜单、双击改名 |
+| `Sources/ConfigTransfer.swift` | 178 | `.sidleconfig` 导出 / 导入与校验 |
 | `Sources/HotKeyManager.swift` | 107 | Carbon 全局热键 |
-| 合计 | **10,865** | 单模块，无 SPM 依赖，无第三方库 |
+| `Sources/Localization.swift` | 28 | `L()` 文案查表与语言判定 |
+| 合计 | **11,180** | 单模块，无 SPM 依赖，无第三方库 |
+
+另有 `Tests/main.swift`（80 条纯函数断言）与 `tools/check_localization.py`（构建时检查缺译），不编进 App。
 
 构建链路：`swiftc` 单次编译（`-O -whole-module-optimization`）→ `actool` 把 `Resources/SidleIcon.icon` 编成 `Assets.car`（Aqua / DarkAqua / Tinted 三套）→ ad-hoc 签名 → `hdiutil` 打 UDZO dmg。细节与时序坑记在 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 
