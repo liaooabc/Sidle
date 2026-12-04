@@ -1139,6 +1139,9 @@ struct RingView: View {
     let stripItems: [RingItem]?
     let stripFocus: CGFloat
     let stripSelected: Int
+    /// 带子里的空白区间：这段索引上有占位元素但不出药丸，
+    /// 让旧页退干净、新页才开始进，任何时刻弧上只有一页。
+    let stripGapRange: ClosedRange<Int>?
     let pageIndex: Int
     let pageCount: Int
     let onLaunch: (RingItem) -> Void
@@ -1596,6 +1599,9 @@ struct RingView: View {
         return ZStack(alignment: .topLeading) {
             if low <= high {
                 ForEach(low...high, id: \.self) { idx in
+                    // 空档区不画药丸：焦点经过这段时弧上是空的，
+                    // 保证旧页退干净之前新页不会露头，不会两页并排。
+                    if stripGapRange?.contains(idx) != true {
                     let rel = (CGFloat(idx) - focus) * step
                     let ratio = abs(rel)
                     if ratio < half {
@@ -1615,6 +1621,7 @@ struct RingView: View {
                         chip(item: displayItems[idx], rel: rel, vis: vis,
                              isSelected: selected,
                              isDropTarget: stripItems == nil && dropTargetIndex == idx)
+                    }
                     }
                 }
             }

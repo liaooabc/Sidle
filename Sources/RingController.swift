@@ -259,9 +259,19 @@ final class RingController {
     /// 当前页在带子里的起始索引。连翻时用它把「带子焦点」换算回「页内焦点」，
     /// 让新带子从上一趟滚到的位置接着走，而不是从头再来。
     private var stripCurrentOffset: CGFloat = 0
-    /// 滚动时长：一页弧长 8~10 格，要能看清药丸从弧的一端铺到另一端，
-    /// 0.28s 太快像闪过，放慢到 0.55s；连翻靠帧循环接力，不会堆在一起。
-    private let stripDuration: TimeInterval = 0.55
+    /// 上一趟带子里「当前页」的起点。连翻换算必须用上一次的偏移，
+    /// 不能用这次的——反向连翻时两页前后顺序对调，用这次的会把焦点甩出去。
+    private var stripPrevOffset: CGFloat = 0
+    /// 带子上的两个里程碑焦点：旧页退干净的焦点、新页开始进的焦点。
+    /// 焦点走这两点之间的空档时弧上没有药丸——这就是「零重叠」的窗口。
+    private var stripFocusA: CGFloat = 0
+    private var stripFocusB: CGFloat = 0
+    /// 里程碑对应的时间进度。空档只占 12%（约 0.1s），其余时间给两页滚。
+    private let stripMarkA: CGFloat = 0.42
+    private let stripMarkB: CGFloat = 0.54
+    /// 滚动时长：一页弧长 8~10 格，要能看清药丸从弧的一端铺到另一端。
+    /// 0.55s 还是太快，放慢到 0.9s；连翻靠帧循环接力，不会堆在一起。
+    private let stripDuration: TimeInterval = 0.9
 
     // 边界「下拉刷新式续翻」：最近一次有位移的滚动输入时刻。
     // 鼠标滚轮没有 phase，靠它判断「停手了」；触控板走 .ended/.cancelled。
@@ -1125,6 +1135,7 @@ final class RingController {
         // 帧循环已停，半截滚动带子不会自己收尾；清掉，下次展开从干净盘面开始。
         if page.stripItems != nil {
             page.stripItems = nil
+            page.stripGapRange = nil
             page.stripFocus = 0
             stripProgress = 1
         }
@@ -1587,33 +1598,44 @@ final class RingController {
             // 「当前页内的焦点」，作为新带子的起点，滚动就接着走不回退。
             let startFocus: CGFloat
             if page.stripItems != nil, stripProgress < 1 {
-                startFocus = stripCurrentOffset > 0
-                    ? page.stripFocus - stripCurrentOffset  // 上次新页在后
-                    : page.stripFocus                       // 上次新页在前
+                startFocus = page.stripFocus - stripPrevOffset
             } else {
                 startFocus = oldFocus
             }
 
             let newFocus = metrics.focusPosition(cur: wheel.cur, rubber: 0,
                                                  count: items.count)
+            // 零重叠：两页之间插一段空档。空档要够长——焦点从这里经过时，
+            // 旧页最靠边的药丸已经滚出可见弧，新页最靠边的还没露头。
+            // 空档长度取一屏可见格数的两倍有余（reach≈6，取 13）。
+            let gap = 13
+            let blank = Array(repeating: oldItems[0], count: gap)
             if direction > 0 {
-                // 新页接在旧页后面：焦点从 oldFocus 走到 oldCount+newFocus
-                page.stripItems = oldItems + items
-                stripCurrentOffset = CGFloat(oldItems.count)
+                // 往下翻：旧页在前、空档、新页在后。焦点增大，内容往上滚。
+                // 里程碑 A = 旧页最后一颗滚出上缘；B = 新页第一颗从下缘露头。
+                page.stripItems = oldItems + blank + items
+                page.stripGapRange = oldItems.count...(oldItems.count + gap - 1)
+                stripCurrentOffset = CGFloat(oldItems.count + gap)
                 stripFrom = startFocus
-                stripTo = CGFloat(oldItems.count) + newFocus
-                page.stripSelected = oldItems.count + Int(wheel.cur.rounded())
+                stripFocusA = CGFloat(oldItems.count) - 1 + 6
+                stripFocusB = stripCurrentOffset - 6
+                stripTo = stripCurrentOffset + newFocus
+                page.stripSelected = Int(stripCurrentOffset) + Int(wheel.cur.rounded())
             } else {
-                // 新页放在旧页前面：焦点从 newCount+oldFocus 走到 newFocus
-                page.stripItems = items + oldItems
+                // 往上翻：新页在前、空档、旧页在后。焦点减小，内容往下滚。
+                page.stripItems = items + blank + oldItems
+                page.stripGapRange = items.count...(items.count + gap - 1)
                 // 当前页（目标页）排在带子最前面，它的起点是 0。
                 stripCurrentOffset = 0
-                stripFrom = CGFloat(items.count) + startFocus
+                stripFrom = CGFloat(items.count + gap) + startFocus
+                stripFocusA = CGFloat(items.count + gap) - 6
+                stripFocusB = CGFloat(items.count) - 1 + 6
                 stripTo = newFocus
                 page.stripSelected = Int(wheel.cur.rounded())
             }
             page.stripFocus = stripFrom
             stripProgress = 0
+            stripPrevOffset = stripCurrentOffset
             // 页码点、提示照常同步切换；只有药丸层走带子。
             withTransaction(snap) {
                 page.opacity = 1
@@ -1623,6 +1645,7 @@ final class RingController {
             // 动效关闭（或空页）：退回同步换内容，不留半路带子。
             withTransaction(snap) {
                 page.stripItems = nil
+                page.stripGapRange = nil
                 page.stripFocus = 0
                 page.opacity = 1
                 page.shift = 0
@@ -1738,12 +1761,27 @@ final class RingController {
             if self.stripProgress < 1 {
                 self.stripProgress = min(1, self.stripProgress + CGFloat(dt / self.stripDuration))
                 let t = self.stripProgress
-                // easeInOutSine：cubic 中段速度是均速的 1.5 倍，头尾发黏、
-                // 中间「嗖」一下就接上了。正弦曲线全程接近匀速，
-                // 药丸一颗一颗匀着从弧的一端铺到另一端，才像滚轮。
-                let eased = 0.5 - 0.5 * cos(CGFloat.pi * t)
-                self.page.stripFocus = self.stripFrom + (self.stripTo - self.stripFrom) * eased
-                if t >= 1 { self.page.stripItems = nil }
+                // 三段推进：旧页退场 → 空档（弧上没药丸）→ 新页进场。
+                // 每段各自 easeInOutSine，段内匀速，药丸一颗颗匀着铺过去；
+                // 空档只占 12% 时间，旧页退干净才轮到新页露头，绝不两页并排。
+                // 连翻时 t 从当前值续走，不会把已退场的旧页拽回来。
+                let ease: (CGFloat) -> CGFloat = { 0.5 - 0.5 * cos(CGFloat.pi * $0) }
+                let focus: CGFloat
+                if t < self.stripMarkA {
+                    let u = t / self.stripMarkA
+                    focus = self.stripFrom + (self.stripFocusA - self.stripFrom) * ease(u)
+                } else if t < self.stripMarkB {
+                    let u = (t - self.stripMarkA) / (self.stripMarkB - self.stripMarkA)
+                    focus = self.stripFocusA + (self.stripFocusB - self.stripFocusA) * ease(u)
+                } else {
+                    let u = (t - self.stripMarkB) / (1 - self.stripMarkB)
+                    focus = self.stripFocusB + (self.stripTo - self.stripFocusB) * ease(u)
+                }
+                self.page.stripFocus = focus
+                if t >= 1 {
+                    self.page.stripItems = nil
+                    self.page.stripGapRange = nil
+                }
             }
             // 停手 0.8 秒后把位置条淡出（淡出动画由视图层的 .animation 负责）。
             // 挂在帧回调上而不是另起 Timer：面板收起时一起停，不留后台计时器。
@@ -1842,6 +1880,7 @@ final class RingController {
     private func showFolderItems(_ items: [RingItem], anchorSlot: CGFloat? = nil) {
         // 换内容前先收掉可能未滚完的带子，否则会闪一下上一页的药丸。
         page.stripItems = nil
+        page.stripGapRange = nil
         stripProgress = 1
         pageItems = items
         page.items = items
@@ -2070,6 +2109,7 @@ private struct RingRoot: View {
                  stripItems: page.stripItems,
                  stripFocus: page.stripFocus,
                  stripSelected: page.stripSelected,
+                 stripGapRange: page.stripGapRange,
                  pageIndex: page.index,
                  pageCount: page.total,
                  onLaunch: onLaunch,

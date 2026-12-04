@@ -835,6 +835,9 @@ final class PageState: ObservableObject {
     @Published var stripFocus: CGFloat = 0
     /// 带子里「当前选中项」的索引，过渡期也保持高亮连续。
     @Published var stripSelected: Int = 0
+    /// 带子里两页之间的空白区间（占位元素，不渲染）。零重叠的关键：
+    /// 旧页药丸完全滚出可见窗口之后，焦点才走过这段空档，新页才从另一端进来。
+    @Published var stripGapRange: ClosedRange<Int>? = nil
     /// 当前页是不是「最近使用」：空页提示要按类型换文案。
     @Published var isRecent = false
     /// 当前页是不是「常用」。
