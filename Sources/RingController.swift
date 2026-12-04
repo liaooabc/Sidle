@@ -262,9 +262,9 @@ final class RingController {
     /// 上一趟带子里「当前页」的起点。连翻换算必须用上一次的偏移，
     /// 不能用这次的——反向连翻时两页前后顺序对调，用这次的会把焦点甩出去。
     private var stripPrevOffset: CGFloat = 0
-    /// 滚动时长：两页首尾相接、同时滚动，一气呵成。0.6s 的串行交接太拖，
-    /// 重叠版接得更紧，0.5s 走完一页既不磨蹭也看得清沿弧铺过。
-    private let stripDuration: TimeInterval = 0.5
+    /// 滚动时长：两页首尾相接、同时滚动，一气呵成。拉伸阶段不再预滚，
+    /// 位移并进翻页动画后行程变长，0.5s 走完显得赶，放到 0.6s 看清整段铺过。
+    private let stripDuration: TimeInterval = 0.6
 
     // 边界「下拉刷新式续翻」：最近一次有位移的滚动输入时刻。
     // 鼠标滚轮没有 phase，靠它判断「停手了」；触控板走 .ended/.cancelled。
@@ -1555,7 +1555,9 @@ final class RingController {
 
         // 滚动带子的起点必须在换数据前抓：旧页的焦点位置 + 旧页内容。
         // 焦点用带子坐标（旧页在带子里的起点是 0），这样第一帧与翻页前完全重合。
-        let oldFocus = metrics.focusPosition(cur: wheel.cur, rubber: wheel.rubber,
+        // rubber 不计入：拉伸阶段药丸停在原位，动画起点要与那一帧重合，
+        // 把 rubber 那段位移并进滚动里走完，而不是松手就"接上"。
+        let oldFocus = metrics.focusPosition(cur: wheel.cur, rubber: 0,
                                              count: page.items.count)
         let oldItems = page.items
 
