@@ -530,10 +530,6 @@ final class SettingsStore: ObservableObject {
     /// swiftc 编译，@State 不可用。
     @Published var pageColorOpen = false
 
-    /// 「细节」折叠（刻度样式 / 动效样式）是否展开。默认收起：
-    /// 这两项设一次就不动，不该跟主题色、尺寸一起占首屏。
-    @Published var detailOpen = false
-
     /// 改过一次色就 +1：让设置面板自己重算（「恢复」按钮的显隐靠它）。
     @Published var pageColorRevision = 0
 
@@ -960,72 +956,72 @@ struct SettingsView: View {
             .foregroundStyle(Color.accentColor.opacity(0.9))
     }
 
-    // MARK: 细节折叠
+    // MARK: 主题接管提示
 
-    /// 「细节」折叠入口：一行标题 + 右侧箭头，展开后是刻度样式和动效样式。
-    /// 收起状态不渲染内部控件，省下的高度留给上面的主题色和页面配色。
-    private var detailDisclosure: some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.18)) { store.detailOpen.toggle() }
-        } label: {
-            HStack {
-                settingLabel(L("细节"))
-                Spacer(minLength: 12)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(store.detailOpen ? 90 : 0))
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+    /// 非原生主题接管盘底/配色时，右侧换成这行灰字。位置和行高都不变，
+    /// 用户切回原生时能按原位找到控件，也不会怀疑上次设的值被清掉了。
+    private var themeOverrideHint: some View {
+        Text(L("由主题控制"))
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
     }
 
     // MARK: 页面配色
 
-    /// 默认收起成一行；展开后逐页给一个系统取色器。
-    /// 颜色本身存在 UserDefaults（PagePalette 读），这里只负责交互和刷新。
-    /// 视觉上是「页面主题色」的下级：左缩进 + 一条细竖线，总开关关掉时整块不渲染。
+    /// 一行「页面配色」：标题在左，右侧「自定义…」+ 总开关。
+    /// 开关本身就是原来的「主题色」——开着时页码点、图标环、刻度都取当前页颜色。
+    /// 关掉即刻回墨色，展开态一起收起；展开后的逐页行用左缩进 + 竖线表示从属。
     @ViewBuilder
     private var pageColorSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             settingRow(L("页面配色")) {
-                HStack(spacing: 12) {
-                    if store.pageColorOpen {
+                HStack(spacing: 10) {
+                    if store.themeColor {
+                        Button(store.pageColorOpen ? L("收起") : L("自定义")) {
+                            store.pageColorOpen.toggle()
+                            if store.pageColorOpen { store.refreshPageTitles() }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    Toggle(L("页面配色"), isOn: Binding(
+                        get: { store.themeColor },
+                        set: { on in
+                            withAnimation(.easeInOut(duration: 0.18)) { store.themeColor = on }
+                            if !on { store.pageColorOpen = false }
+                        }))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+            }
+            if store.themeColor && store.pageColorOpen {
+                VStack(alignment: .leading, spacing: 10) {
+                    if store.pageTitles.isEmpty {
+                        captionText(L("先在拨盘里加一页，再回来配色。"))
+                    } else {
+                        ForEach(Array(store.pageTitles.enumerated()), id: \.offset) { index, title in
+                            pageColorRow(index: index, title: title)
+                        }
                         Button(L("全部恢复默认")) { store.resetAllPageColors() }
                             .buttonStyle(.plain)
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                     }
-                    Button(store.pageColorOpen ? L("收起") : L("自定义…")) {
-                        store.pageColorOpen.toggle()
-                        if store.pageColorOpen { store.refreshPageTitles() }
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
                 }
-            }
-            if store.pageColorOpen {
-                if store.pageTitles.isEmpty {
-                    captionText(L("还没有页面。先在拨盘里加一页，再回来配色。"))
-                } else {
-                    ForEach(Array(store.pageTitles.enumerated()), id: \.offset) { index, title in
-                        pageColorRow(index: index, title: title)
-                    }
-                    captionText(L("点色块选色，立即生效；右侧箭头恢复这一页的默认色。这套颜色用于页码点、选中环、刻度选中段和选中药丸的光，被「页面主题色」开关统一控制。"))
+                .padding(.leading, 14)
+                // 子项的竖线：从缩进起点往下延伸，比纯缩进更能说明从属关系。
+                // 用 primary 12% 而不是 hairline（0.5pt 分隔线那个色）——深色下
+                // hairline 几乎与背景同色，一条看不见的引导线等于没有。
+                .overlay(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.primary.opacity(0.12))
+                        .frame(width: 1)
+                        .padding(.vertical, 1)
                 }
+                .transition(.opacity)
             }
-        }
-        .padding(.leading, 14)
-        // 子项的竖线：从缩进起点往上延伸，比纯缩进更能说明从属关系。
-        // 用 primary 12% 而不是 hairline（0.5pt 分隔线那个色）——深色下
-        // hairline 几乎与背景同色，一条看不见的引导线等于没有。
-        .overlay(alignment: .leading) {
-            Capsule()
-                .fill(Color.primary.opacity(0.12))
-                .frame(width: 1)
-                .padding(.vertical, 1)
         }
     }
 
@@ -1127,7 +1123,6 @@ struct SettingsView: View {
                                             set: { store.dialTheme = $0 }))
                             .frame(width: 190)
                     }
-                    captionText(L("非原生主题会换整套配色和氛围动效。"))
                     rowDivider
                     settingRow(L("尺寸")) {
                         CapsuleSegmented(options: ["small", "medium", "large"],
@@ -1142,126 +1137,43 @@ struct SettingsView: View {
                             .frame(width: 190)
                     }
                     rowDivider
-                    // 非原生主题会接管盘底、配色和刻度配色（RingView 里是
-                    // `theme == .native ? 用户值 : 主题值`）。这几种情况下把三个
-                    // 控件摆出来、点了没反应，比不摆更糟——收成一行说明，
-                    // 想调就切回原生。
-                    if store.dialTheme == .native {
-                        settingRow(L("盘底")) {
+                    // 非原生主题接管盘底和配色时，这两行不隐藏——整行置灰写「由主题控制」。
+                    // 隐藏的话，用户切回原生会找不到开关，也不知道上次设的值去哪了；
+                    // 位置固定、状态可预期，比「干净」更重要。
+                    settingRow(L("圆盘背景")) {
+                        if store.dialTheme == .native {
                             CapsuleMenuPicker(options: DialBase.allCases,
                                               optionTitle: { $0.title },
                                               selection: Binding(
                                                 get: { store.dialBase },
                                                 set: { store.setDialBase($0) }))
                                 .frame(width: 190)
+                        } else {
+                            themeOverrideHint
                         }
-                        captionText(L("整盘磨砂开着时刻度玻璃自动让位，两层不叠加。"))
+                    }
+                    if store.dialTheme == .native {
+                        captionText(L("磨砂与刻度玻璃互斥，只生效一层。"))
                         rowDivider
-                        settingRow(L("主题色")) {
-                            Toggle(L("主题色"), isOn: Binding(
-                                get: { store.themeColor },
-                                set: { on in
-                                    // 配色是这项的下级：跟着总开关一起淡入淡出，不要硬跳。
-                                    withAnimation(.easeInOut(duration: 0.18)) { store.themeColor = on }
-                                }))
-                                .labelsHidden()
-                                .toggleStyle(.switch)
-                                .controlSize(.small)
-                        }
-                        captionText(L("图标环、页码点和刻度用当前页的颜色；关掉统一回墨色。"))
-                        // 「页面配色」挂在它下面：关掉主题色时整块收起，不留一行
-                        // 孤零零的「自定义…」——两行平级摆着，看着像两个独立开关。
-                        if store.themeColor {
-                            rowDivider
-                            pageColorSection
-                                .transition(.opacity.combined(with: .move(edge: .top)))
-                        }
+                        pageColorSection
                     } else {
-                        settingRow(L("盘底与配色")) {
-                            Text(L("由主题接管"))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                        }
-                        captionText(L("非原生主题自带盘底和整套配色，切回原生后可逐项调整。"))
-                    }
-                    rowDivider
-                    detailDisclosure
-                    if store.detailOpen {
                         rowDivider
-                        settingRow(L("刻度")) {
-                            CapsuleSegmented(options: TickStyle.allCases,
-                                             title: { $0.title },
-                                             selection: $store.tickStyle)
-                                .frame(width: 190)
-                        }
-                        rowDivider
-                        settingRow(L("动效")) {
-                            CapsuleSegmented(options: MotionStyle.allCases,
-                                             title: { $0.title },
-                                             selection: $store.motionStyle)
-                                .frame(width: 190)
-                        }
-                        captionText(L("紧凑：刻度收在中间一簇；经典：通栏等长。动效作用于选中药丸和拖放提示条。"))
+                        settingRow(L("页面配色")) { themeOverrideHint }
                     }
-                }
-
-                sectionCard {
-                    groupTitle(L("系统"))
-                    settingRow(L("开机启动")) {
-                        Toggle(L("开机启动"), isOn: $store.launchAtLogin)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                    }
-                    captionText(L("登录时自动运行，与系统登录项同步。"))
-                }
-                // 最后一张卡吃掉左列的剩余高度，SectionCard 内部的 Spacer 把内容顶在上方、背景铺到底。
-                .frame(maxHeight: .infinity)
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
-
-            VStack(spacing: 12) {
-                sectionCard {
-                    groupTitle(L("交互"))
-                    AnchorPicker(selection: $store.anchor)
-                        .frame(height: 118)
-                    captionText(L("鼠标甩到屏幕边缘停一下就展开。"))
                     rowDivider
-                    VStack(spacing: 4) {
-                        HStack {
-                            settingLabel(L("停留"))
-                            Spacer()
-                            Text(String(format: L("%.2f 秒"), store.dwell))
-                                .font(.system(size: 10.5))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: $store.dwell, in: 0...0.4, step: 0.02)
-                        HStack {
-                            Text(L("立即"))
-                            Spacer()
-                            Text(L("慢"))
-                        }
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.tertiary)
-                    }
-                    captionText(L("太短容易误触。"))
-                    rowDivider
-                    settingRow(L("常驻")) {
-                        Toggle(L("常驻"), isOn: $store.persistent)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                    }
-                    captionText(L("像 Dock 一样一直挂着，不自动收起；热键或菜单栏可临时收起。"))
-                    rowDivider
-                    settingRow(L("热键")) {
-                        CapsuleMenuPicker(options: HotKeyPreset.allCases,
-                                          optionTitle: { $0.title },
-                                          selection: $store.hotKey)
+                    settingRow(L("刻度")) {
+                        CapsuleSegmented(options: TickStyle.allCases,
+                                         title: { $0.title },
+                                         selection: $store.tickStyle)
                             .frame(width: 190)
                     }
-                    captionText(L("再按一次收起。⌃ 空格可能与输入法切换冲突。"))
+                    rowDivider
+                    settingRow(L("动效")) {
+                        CapsuleSegmented(options: MotionStyle.allCases,
+                                         title: { $0.title },
+                                         selection: $store.motionStyle)
+                            .frame(width: 190)
+                    }
                 }
 
                 sectionCard {
@@ -1295,12 +1207,68 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 34, alignment: .trailing)
                     }
-                    captionText(L("竖向滚过每颗 app 时发声；换音色会试听一声。"))
                 }
-                // 最后一张卡吃掉右列的剩余高度，背景铺到底。
-                .frame(maxHeight: .infinity)
             }
-            .frame(maxHeight: .infinity, alignment: .top)
+            // 垂直方向钉死成内容高度：外层 HStack 会被拉到满高并把高度提议下来，
+            // 卡片里的 Spacer 会老实吃掉——内容不够就变成一张底下空一大片的卡。
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .top)
+
+            VStack(spacing: 12) {
+                sectionCard {
+                    groupTitle(L("操作"))
+                    AnchorPicker(selection: $store.anchor)
+                        .frame(height: 118)
+                    captionText(L("鼠标甩到屏幕边缘停一下就展开。"))
+                    rowDivider
+                    VStack(spacing: 4) {
+                        HStack {
+                            settingLabel(L("唤出延迟"))
+                            Spacer()
+                            Text(String(format: L("%.2f 秒"), store.dwell))
+                                .font(.system(size: 10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(value: $store.dwell, in: 0...0.4, step: 0.02)
+                        HStack {
+                            Text(L("立即"))
+                            Spacer()
+                            Text(L("慢"))
+                        }
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.tertiary)
+                    }
+                    rowDivider
+                    settingRow(L("常驻")) {
+                        Toggle(L("常驻"), isOn: $store.persistent)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                    captionText(L("像 Dock 一样一直挂着，不自动收起；热键或菜单栏可临时收起。"))
+                    rowDivider
+                    settingRow(L("热键")) {
+                        CapsuleMenuPicker(options: HotKeyPreset.allCases,
+                                          optionTitle: { $0.title },
+                                          selection: $store.hotKey)
+                            .frame(width: 190)
+                    }
+                    captionText(L("再按一次收起。⌃ 空格可能与输入法切换冲突。"))
+                    rowDivider
+                    settingRow(L("开机启动")) {
+                        Toggle(L("开机启动"), isOn: $store.launchAtLogin)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                    }
+                }
+            }
+            // 垂直方向钉死成内容高度：外层 HStack 会被拉到满高并把高度提议下来，
+            // 卡片里的 Spacer 会老实吃掉——内容不够就变成一张底下空一大片的卡。
+            // 两列都钉住，窗口高度按内容给（见 setContentSize），底边就自然齐平。
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .top)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
@@ -2430,9 +2398,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         case "dark": window.appearance = NSAppearance(named: .darkAqua)
         default: window.appearance = nil
         }
-        // 默认高度按通用页两列卡片的实际内容高度给足（约 670），打开即铺平、无需滚动；
-        // 最小尺寸仍保留 480，用户手动缩小窗口时才回退到滚动。
-        window.setContentSize(NSSize(width: 900, height: 690))
+        // 默认高度按通用页两列卡片的实际内容高度给足（约 620），打开即铺平、无需滚动；
+        // 给多了窗口底下就是一整片空白，反而显得没做完。最小尺寸仍保留 480，
+        // 用户手动缩小窗口时才回退到滚动。
+        window.setContentSize(NSSize(width: 900, height: 640))
         window.contentMinSize = NSSize(width: 780, height: 480)
         window.center()
         self.window = window

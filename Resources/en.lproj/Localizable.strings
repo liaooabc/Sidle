@@ -71,7 +71,6 @@
 "Sidle 设置" = "Sidle Settings";
 "中" = "Medium";
 "乒乓" = "Ping";
-"交互" = "Interaction";
 "从本页移除" = "Remove from Page";
 "从这个列表移除" = "Remove from List";
 "低音" = "Basso";
@@ -139,7 +138,6 @@
 "瓶声" = "Bottle";
 "用默认程序打开" = "Open with Default App";
 "立即" = "Instant";
-"系统" = "System";
 "经典提示" = "Sosumi";
 "触控板左右横扫，或按住 Option 滚轮，切换拨盘的页" = "Swipe left or right on the trackpad, or hold Option while scrolling, to switch dial pages";
 "请我喝杯咖啡" = "Buy Me a Coffee";
@@ -230,39 +228,28 @@
 
 /* 页面配色 */
 "页面配色" = "Page Colors";
-"自定义…" = "Customize…";
+"自定义" = "Customize";
 "收起" = "Collapse";
 "全部恢复默认" = "Reset All";
 "恢复这一页的默认颜色" = "Restore this page's default color";
-"还没有页面。先在拨盘里加一页，再回来配色。" = "No pages yet. Add one from the dial first, then come back to set colors.";
-"点色块选色，立即生效；右侧箭头恢复这一页的默认色。这套颜色用于页码点、选中环、刻度选中段和选中药丸的光，被「页面主题色」开关统一控制。" = "Click a swatch to pick a color — it applies immediately. The arrow on the right restores that page's default. These colors drive the page dots, selection ring, active tick segment and selected chip glow, all governed by the Page Accent Color switch.";
+"先在拨盘里加一页，再回来配色。" = "Add a page from the dial first, then come back to set colors.";
 
 /* 设置瘦身：合并盘底、缩短名称与说明 */
 "主题" = "Theme";
-"主题色" = "Accent color";
-"停留" = "Dwell";
 "像 Dock 一样一直挂着，不自动收起；热键或菜单栏可临时收起。" = "Stays put like the Dock and never auto-hides; the hotkey or menu bar can hide it temporarily.";
 "再按一次收起。⌃ 空格可能与输入法切换冲突。" = "Press again to hide. ⌃ Space may conflict with input source switching.";
 "刻度" = "Ticks";
 "刻度玻璃" = "Tick glass";
 "动效" = "Motion";
-"图标环、页码点和刻度用当前页的颜色；关掉统一回墨色。" = "Icon rings, page dots and ticks use the current page color; turn off to go back to plain ink.";
-"太短容易误触。" = "Too short causes accidental triggers.";
+"操作" = "Behavior";
 "常驻" = "Always on";
 "整盘磨砂" = "Full frosted";
-"整盘磨砂开着时刻度玻璃自动让位，两层不叠加。" = "Tick glass steps aside while full frosted is on, so the two layers never stack.";
 "深浅色" = "Appearance";
 "热键" = "Hotkey";
-"登录时自动运行，与系统登录项同步。" = "Runs at login, synced with system login items.";
-"盘底" = "Backing";
-"竖向滚过每颗 app 时发声；换音色会试听一声。" = "Plays a tick as you scroll past each app; changing the sound previews it.";
-"紧凑：刻度收在中间一簇；经典：通栏等长。动效作用于选中药丸和拖放提示条。" = "Compact: ticks cluster in the middle. Classic: full-length, even ticks. Motion applies to the selected chip and the drag hint.";
-"细节" = "Details";
+"圆盘背景" = "Backing";
 "透明" = "Clear";
-"非原生主题会换整套配色和氛围动效。" = "Non-native themes swap the whole palette and ambience.";
 "音效" = "Sound";
+"唤出延迟" = "Open delay";
 "鼠标甩到屏幕边缘停一下就展开。" = "Fling the pointer to a screen edge and pause to open.";
-
-"盘底与配色" = "Backing & colors";
-"由主题接管" = "Set by theme";
-"非原生主题自带盘底和整套配色，切回原生后可逐项调整。" = "Non-native themes bring their own backing and full palette; switch back to Native to adjust each one.";
+"磨砂与刻度玻璃互斥，只生效一层。" = "Frosted and tick glass are exclusive; only one applies.";
+"由主题控制" = "Set by theme";
