@@ -262,18 +262,9 @@ final class RingController {
     /// 上一趟带子里「当前页」的起点。连翻换算必须用上一次的偏移，
     /// 不能用这次的——反向连翻时两页前后顺序对调，用这次的会把焦点甩出去。
     private var stripPrevOffset: CGFloat = 0
-    /// 带子上的两个里程碑焦点：旧页退干净的焦点、新页开始进的焦点。
-    /// 焦点走这两点之间的空档时弧上没有药丸——这就是「零重叠」的窗口。
-    private var stripFocusA: CGFloat = 0
-    private var stripFocusB: CGFloat = 0
-    /// 里程碑对应的时间进度。空档压到 2%（约 0.02s）：仍是旧页退干净
-    /// 新页才进的零重叠，但间隔短到看不出停顿，松手后就是连贯的一滚。
-    private let stripMarkA: CGFloat = 0.49
-    private let stripMarkB: CGFloat = 0.51
-    /// 滚动时长：一页弧长 8~10 格，要能看清药丸从弧的一端铺到另一端。
-    /// 0.9s 走完整行程显得拖（之前嫌 0.55s 快是行程被夹住、只闪一小段），
-    /// 现在行程完整且零重叠，压到 0.6s 既有来向又不磨蹭。
-    private let stripDuration: TimeInterval = 0.6
+    /// 滚动时长：两页首尾相接、同时滚动，一气呵成。0.6s 的串行交接太拖，
+    /// 重叠版接得更紧，0.5s 走完一页既不磨蹭也看得清沿弧铺过。
+    private let stripDuration: TimeInterval = 0.5
 
     // 边界「下拉刷新式续翻」：最近一次有位移的滚动输入时刻。
     // 鼠标滚轮没有 phase，靠它判断「停手了」；触控板走 .ended/.cancelled。
@@ -1607,31 +1598,24 @@ final class RingController {
 
             let newFocus = metrics.focusPosition(cur: wheel.cur, rubber: 0,
                                                  count: items.count)
-            // 零重叠：两页之间插一段空档。空档要够长——焦点从这里经过时，
-            // 旧页最靠边的药丸已经滚出可见弧，新页最靠边的还没露头。
-            // 空档长度取一屏可见格数的两倍有余（reach≈6，取 13）。
-            let gap = 13
-            let blank = Array(repeating: oldItems[0], count: gap)
+            // 两页首尾相接、没有空档：焦点连续走过交界时，旧页从一端退出、
+            // 新页从另一端进入，同帧都在弧上各滚各的，接成一气不停顿。
+            // 代价是交界那一小段两页会短暂同时可见（用户明确选了这个）。
             if direction > 0 {
-                // 往下翻：旧页在前、空档、新页在后。焦点增大，内容往上滚。
-                // 里程碑 A = 旧页最后一颗滚出上缘；B = 新页第一颗从下缘露头。
-                page.stripItems = oldItems + blank + items
-                page.stripGapRange = oldItems.count...(oldItems.count + gap - 1)
-                stripCurrentOffset = CGFloat(oldItems.count + gap)
+                // 往下翻：旧页在前、新页在后。焦点增大，内容往上滚。
+                page.stripItems = oldItems + items
+                page.stripGapRange = nil
+                stripCurrentOffset = CGFloat(oldItems.count)
                 stripFrom = startFocus
-                stripFocusA = CGFloat(oldItems.count) - 1 + 6
-                stripFocusB = stripCurrentOffset - 6
                 stripTo = stripCurrentOffset + newFocus
-                page.stripSelected = Int(stripCurrentOffset) + Int(wheel.cur.rounded())
+                page.stripSelected = oldItems.count + Int(wheel.cur.rounded())
             } else {
-                // 往上翻：新页在前、空档、旧页在后。焦点减小，内容往下滚。
-                page.stripItems = items + blank + oldItems
-                page.stripGapRange = items.count...(items.count + gap - 1)
+                // 往上翻：新页在前、旧页在后。焦点减小，内容往下滚。
+                page.stripItems = items + oldItems
+                page.stripGapRange = nil
                 // 当前页（目标页）排在带子最前面，它的起点是 0。
                 stripCurrentOffset = 0
-                stripFrom = CGFloat(items.count + gap) + startFocus
-                stripFocusA = CGFloat(items.count + gap) - 6
-                stripFocusB = CGFloat(items.count) - 1 + 6
+                stripFrom = CGFloat(items.count) + startFocus
                 stripTo = newFocus
                 page.stripSelected = Int(wheel.cur.rounded())
             }
@@ -1763,25 +1747,13 @@ final class RingController {
             if self.stripProgress < 1 {
                 self.stripProgress = min(1, self.stripProgress + CGFloat(dt / self.stripDuration))
                 let t = self.stripProgress
-                // 三段推进：旧页退场 → 空档（弧上没药丸）→ 新页进场。
-                // 每段各自 easeInOutSine，段内匀速，药丸一颗颗匀着铺过去；
-                // 空档只占 12% 时间，旧页退干净才轮到新页露头，绝不两页并排。
-                // 连翻时 t 从当前值续走，不会把已退场的旧页拽回来。
-                let ease: (CGFloat) -> CGFloat = { 0.5 - 0.5 * cos(CGFloat.pi * $0) }
-                let focus: CGFloat
-                if t < self.stripMarkA {
-                    let u = t / self.stripMarkA
-                    focus = self.stripFrom + (self.stripFocusA - self.stripFrom) * ease(u)
-                } else if t < self.stripMarkB {
-                    // 空档段用线性匀速掠过，不再 ease：ease 两头慢会让这一小段
-                    // 又拖出停顿感，线性才像一口气滚过去。
-                    let u = (t - self.stripMarkA) / (self.stripMarkB - self.stripMarkA)
-                    focus = self.stripFocusA + (self.stripFocusB - self.stripFocusA) * u
-                } else {
-                    let u = (t - self.stripMarkB) / (1 - self.stripMarkB)
-                    focus = self.stripFocusB + (self.stripTo - self.stripFocusB) * ease(u)
-                }
-                self.page.stripFocus = focus
+                // 单段连续推进：焦点从旧页那颗一路走到新页那颗，中间不分段、
+                // 不留空档。两页首尾接在同一条带子上，交界时旧页退出与新页
+                // 进入同时发生，看着是一口气滚过去。
+                // easeInOutSine 全程近匀速，药丸一颗颗匀着沿弧铺过。
+                // 连翻时 t 从当前值续走，几次翻页不会互相拽。
+                let eased = 0.5 - 0.5 * cos(CGFloat.pi * t)
+                self.page.stripFocus = self.stripFrom + (self.stripTo - self.stripFrom) * eased
                 if t >= 1 {
                     self.page.stripItems = nil
                     self.page.stripGapRange = nil
