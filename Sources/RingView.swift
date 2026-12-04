@@ -13,8 +13,7 @@ final class DragState: ObservableObject {
 /// - 松手：从最近 100ms 的轨迹点做时间加权回归求真实初速度（不是相邻两帧差分，
 ///   那样 8ms 内 1px 抖动就能造出上百格/秒的假速度）；按 WWDC18 的投影公式
 ///   `landing = target + v0·τ` 算出落点，吸附到最近整数格，再以「刚好滑到该格」
-///   的有效初速度做指数衰减。τ=0.35s，比 iOS `.normal` 的 0.499s 短一截——
-///   位移主要交给「滚的当下」，只留一点滑行缓冲，避免完全停死或滑不停。
+///   的有效初速度做指数衰减。τ=0.499s 是 iOS `.normal` (0.998/ms) 的精确换算。
 /// - 每帧用精确积分 `cur += v·τ·(1-e^(-dt/τ))`，帧率无关；终点锁在整数格，
 ///   不再等速度自然耗尽再突兀吸附。
 /// - 系统的 momentum 事件由控制器吞掉，不喂进来，避免两套惯性打架。
@@ -66,10 +65,10 @@ final class Wheel: ObservableObject {
     private var coasting = false
     /// 投影落点：松手瞬间由 `target + v0·τ` 投影并吸附到最近整数格。
     private var coastTarget: CGFloat = 0
-    /// 松手后的滑行时间常数。iOS `.normal` = 0.998/ms → τ = 0.499s（半衰期 346ms），
-    /// 那条长尾在小拨盘上拖沓；0.25s 又收得太死、像滑不动，折中取 0.35s
-    /// （半衰期 243ms），留一点缓冲。非 private 是给 Tests 直接引用，断言自动跟随。
-    static let coastTau: TimeInterval = 0.35
+    /// iOS `.normal` = 0.998 /ms → τ = -1/ln(0.998) = 0.499s。
+    /// 每过 τ 速度衰减到 1/e；半衰期 346ms。
+    /// 非 private 是给 Tests 直接引用，断言自动跟随。
+    static let coastTau: TimeInterval = 0.499
     /// 低于此速度（格/秒）不启动惯性，免得静止时微微一抖也滑半格。
     private static let coastStop: CGFloat = 0.30
     /// 明显甩动至少走一格（iOS 滚轮的分页手感：投影不足半格也认这次甩）。
@@ -384,8 +383,7 @@ final class Wheel: ObservableObject {
                 settling = false
                 return true
             }
-            // 吸附 0.28 → 0.45：落位不拖泥带水，别滚完还被慢慢往回拽一下。
-            cur += delta * Self.ease(0.45, dt: dt)
+            cur += delta * Self.ease(0.28, dt: dt)
             return true
         }
         if abs(delta) < 0.0005 {
