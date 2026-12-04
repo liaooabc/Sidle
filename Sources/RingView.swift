@@ -1401,64 +1401,55 @@ struct RingView: View {
         // rubber 让整盘沿弧多转出去一点（橡皮筋），和药丸的 focusPosition 同步。
         let dial = -(cur + rubber) * metrics.chipStep
         let step = metrics.tickStep
-        // 刻度半径(400)比药丸弧半径(448)小，若沿用 tickSpan 当可见半角，
-        // 同样角度下刻度的纵向端点会比药丸多出一截（400·sin0.60=226 > 448·sin0.50=215）。
-        // 按纵向像素反算可见半角，让刻度渐隐终点跟首末药丸齐平——窗口尺寸/布局都不动。
-        let chipEdgeY = metrics.arcRadius * sin(metrics.chipSpan)
-        let half = min(metrics.tickSpan, asin(min(1.0, chipEdgeY / rt)))
-        // 淡出起点比例跟药丸一致：药丸 chipFade/chipSpan = 0.35/0.50 = 0.7。
-        // 刻度原来从 0.6 就开始淡，两端半淡的刻度也比药丸露得多。
-        let fadeStart = metrics.chipFade / metrics.chipSpan
-        let count = Int(ceil(half / step)) + 2
+        // 只画选中项附近 ±3 颗药丸。原来铺满整条扇区（约 ±11 根），两端那些
+        // 没有对应药丸，纯是噪点；收成一簇之后刻度才像「读数」，不像刻度尺。
+        let reach = min(metrics.tickSpan, 3 * metrics.chipStep)
+        let count = Int(ceil(reach / step)) + 2
         // 用「刻度序号」定位：rel = i*step + dial，序号随盘连续移动，
         // 长刻度的身份也跟着刻度走，不会在换序号时闪。
         let base = Int((-dial / step).rounded())
+        // 选中段：以弧顶为中心、约一颗药丸宽（= 2 根刻度），用强调色标出当前项。
+        let coreSpan = metrics.chipStep * 0.55
 
         return ZStack(alignment: .topLeading) {
             ForEach((base - count)...(base + count), id: \.self) { i in
                 let rel = CGFloat(i) * step + dial
-                if abs(rel) <= half {
+                if abs(rel) <= reach {
                     let a = layout.arcAngle(for: rel)
-                    let t = abs(rel) / half
-                    let dim = 1 - t * t
-                    // 端头虚化，跟药丸同一套比例：fadeStart 之前原样，之后按 1.6 次
-                    // 幂渐隐到 0。不然一列实线一直顶到扇区尽头，比药丸还抢眼。
-                    let tail = max(0, (t - fadeStart) / (1 - fadeStart))
-                    let vis = pow(1 - tail, 1.6)
-                    // 浅色模式下是黑刻度压在亮底上，同样的透明度会比深色模式
-                    // 显得淡一截，最外侧那几根几乎只剩一层灰。所以浅色模式
-                    // 起点抬到 0.75、衰减放缓，最深那根直接到实黑。
-                    let base: Double = scheme == .dark ? 0.42 : 0.75
-                    let gain: Double = scheme == .dark ? 0.48 : 0.25
-                    // 长度/粗细都读共享常量，滚动条读同一组，保证规格一致。
-                    // 长刻度 3.9 只是刻度自身的强调；原来 16×2.4 在 Retina 上偏细碎。
-                    let w = tickLineLength * (0.88 + 0.12 * dim)
-                    let h = abs(i) % 3 == 0 ? 3.9 : tickLineWeight
-                    // 墨色刻度 + 一圈很淡的反色描边：浅雪山/深湖水这种混搭壁纸上，
-                    // 纯黑刻度在深色区域会融进去，白边把轮廓勾出来（深色模式反过来）。
-                    // 描边透明度乘 vis，跟刻度一起在两端渐隐，不会突然冒出一圈边。
-                    let bodyAlpha = (base + gain * dim) * vis
+                    // t：0 = 弧顶正中，1 = 最外那一根。长度和透明度都按它衰减。
+                    let t = abs(rel) / reach
+                    let isCore = abs(rel) <= coreSpan
+                    // 长度：中心最长，到 ±3 颗缩到 45%——中间一簇密、往外散开，
+                    // 不再是一根根等长的通栏短棒。
+                    let len = isCore ? tickLineLength * 0.95
+                                    : tickLineLength * (1 - 0.45 * t)
+                    let thick: CGFloat = isCore ? 3.9
+                                       : (abs(i) % 3 == 0 ? 3.4 : tickLineWeight)
+                    // 前景色 30%：浅色模式是黑、深色模式是白，都靠 primary 自动切。
+                    // 越靠外越淡（最低约 10%），两端自然收尾，不用再做整段渐隐。
+                    let alpha: Double = isCore ? 0.50 : 0.30 * (1 - 0.45 * t)
+                    let tint = isCore ? Color.accentColor : themeInk
                     Capsule()
-                        .fill(themeInk.opacity(bodyAlpha))
+                        .fill(tint.opacity(alpha))
                         .overlay(
                             Capsule()
-                                .stroke(themeEdge.opacity(bodyAlpha * 0.55), lineWidth: 0.9)
+                                .stroke(themeEdge.opacity(alpha * 0.5), lineWidth: 0.9)
                         )
-                        .frame(width: w, height: h)
+                        .frame(width: len, height: thick)
                         .rotationEffect(.radians(a))
                         .position(x: center.x + cos(a) * rt, y: center.y + sin(a) * rt)
                 }
             }
             // 固定中心刻度：永远停在弧顶正中（rel=0），不跟着 dial 转。
             // 动态刻度经过正中时会与它重合，但同色同材质，叠加后只是更实一点，
-            // 不会像两根错位的线。比普通刻度长、用长刻度的粗细，作稳定的中心标记。
+            // 不会像两根错位的线。用强调色加长加粗，作稳定的「当前项」标记。
             Capsule()
-                .fill(themeInk.opacity(scheme == .dark ? 0.9 : 1.0))
+                .fill(Color.accentColor.opacity(0.75))
                 .overlay(
                     Capsule()
-                        .stroke(themeEdge.opacity(scheme == .dark ? 0.5 : 0.55), lineWidth: 0.9)
+                        .stroke(themeEdge.opacity(0.45), lineWidth: 0.9)
                 )
-                .frame(width: tickLineLength * 1.7, height: 3.9)
+                .frame(width: tickLineLength * 1.15, height: 3.9)
                 .rotationEffect(.radians(angle))
                 .position(x: center.x + cos(angle) * rt, y: center.y + sin(angle) * rt)
         }
