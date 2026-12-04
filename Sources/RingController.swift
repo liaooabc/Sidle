@@ -244,6 +244,11 @@ final class RingController {
     /// 上一次翻页的时刻。触控板一次横扫能发几十个事件，靠它限速，
     /// 否则高速滑动会 0.1 秒内连跳好几页。
     private var lastFlip = Date.distantPast
+    /// 上一次切页滚动的方向与时刻。横扫限速 0.12s 短于滚入动画 0.26s，
+    /// 同方向连翻时让上一次滚动接着收尾，别把内容甩回起点反复抖；
+    /// 反向翻页才重置到新页该来的一侧。
+    private var lastScrollDir = 0
+    private var lastScrollAt = Date.distantPast
 
     // 边界「下拉刷新式续翻」：最近一次有位移的滚动输入时刻。
     // 鼠标滚轮没有 phase，靠它判断「停手了」；触控板走 .ended/.cancelled。
@@ -1508,14 +1513,16 @@ final class RingController {
         defaults.set(Int(wheel.cur.rounded()), forKey: LastSpot.cursor)
     }
 
-    /// 换页：内容立刻替换，视觉上用「压暗 → 回亮 + 小幅回弹」表现切换。
+    /// 换页：内容立刻替换，只动内容层做方向性滚入 + 提亮。
     ///
     /// 原来是「淡出 0.10s → 异步换内容 → 从另一侧滑入」。连续翻页时那段
     /// asyncAfter 会让两次翻页的回调抢着改 pageIndex，页数就乱跳；而且
     /// 每个手势只翻一页加上两段动画，滑起来发木、不跟手。
     ///
-    /// 改成同步换内容 + 一段动画：任意连续触发都只是覆盖上一次的状态，
-    /// 不会错位。位移只有 12pt，窗口边缘裁不到。
+    /// 现在是同步换内容 + 一段动画：任意连续触发都只是覆盖状态，不会错位。
+    /// 位移 22pt 只作用于内容层（页码点是独立一层，钉在原地），整盘不动，
+    /// 避免旧版「整盘沿边弹一下」那种跳。曾试过药丸错峰显影，没有来向、
+    /// 不像翻页，已撤掉。
     private func transition(to items: [RingItem], index: Int, direction: Int, fromEdge: Bool = false) {
         guard panel != nil else { return }
 
@@ -1541,28 +1548,37 @@ final class RingController {
         rememberSpot()
         Debug.log("flip -> \(index) items=\(items.count) first=\(items.first?.name ?? "-")")
 
-        // 不做位移。整盘沿屏幕边弹 12pt 再回来，就是刚才那种「跳」。
-        // 改用两层都在内容换完才起的效果：整层提亮 + 药丸按离中心的距离错峰显影。
-        // 两者都由同步换内容后的状态驱动，连续翻页只是覆盖状态，不会错位。
-        // 「动效=关闭」时退回原来的极简提亮，不额外错峰。
+        // 内容层沿屏幕边滚入：往上翻（direction<0）新页从上方下来，
+        // 往下翻（direction>0）新页从下方上来。只动内容层——页码点是独立一层，
+        // 钉在原地不动；也不碰整盘位置，上次整盘沿边弹 12pt 再回去是「跳」不是滚。
         let animated = dialAppearance.motionStyle != .off
-        // 横扫限速 0.12s，比错峰动画 0.26s 短。连翻时上一次还没演完就再来一次，
-        // 要是每帧都把 phase 打回 0，药丸会一直停在半透明。上一次没到位就别重置，
-        // 让它按当前进度继续收尾——连翻时本来也看不清每次的错峰。
-        let restartPhase = animated && page.phase > 0.98
+        let scrollDuration = 0.26
         var snap = Transaction()
         snap.disablesAnimations = true
-        withTransaction(snap) {
-            page.shift = 0
-            page.opacity = 0.78
-            if animated {
-                if restartPhase { page.phase = 0 }
-            } else {
-                page.phase = 1
+        if animated {
+            let now = Date()
+            let ongoing = now.timeIntervalSince(lastScrollAt) < scrollDuration
+            let resetScroll = !(ongoing && direction == lastScrollDir)
+            withTransaction(snap) {
+                page.opacity = 0.78
+                // 同方向连翻：别把内容甩回起点，让上一次滚动接着收尾，
+                // 否则 0.12s 的横扫限速会在动画演完前反复重置，看着一直在抖。
+                // 反方向才把内容放到新页该来的一侧。
+                if resetScroll { page.shift = CGFloat(direction) * 22 }
             }
-        }
-        if animated && restartPhase {
-            withAnimation(.easeOut(duration: 0.26)) { page.phase = 1 }
+            if resetScroll {
+                withAnimation(.easeOut(duration: scrollDuration)) { page.shift = 0 }
+            }
+            lastScrollDir = direction
+            lastScrollAt = now
+        } else {
+            // 动效关闭：退回极简提亮，不留半路位移。
+            withTransaction(snap) {
+                page.shift = 0
+                page.opacity = 0.78
+            }
+            lastScrollDir = 0
+            lastScrollAt = .distantPast
         }
         withAnimation(.easeOut(duration: 0.20)) {
             page.opacity = 1
@@ -1989,7 +2005,6 @@ private struct RingRoot: View {
                                  pullHint: wheel.pullHint,
                                  barVisible: wheel.barVisible,
                  contentOpacity: page.opacity,
-                 pagePhase: page.phase,
                  shift: page.shift,
                  pageIndex: page.index,
                  pageCount: page.total,
