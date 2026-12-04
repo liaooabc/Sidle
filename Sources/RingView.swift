@@ -1133,6 +1133,8 @@ struct RingView: View {
     let barVisible: Bool
     /// 切页过渡：整层的不透明度与沿屏幕边方向的位移。
     let contentOpacity: Double
+    /// 切页错峰相位（0→1）。只压药丸的透明度，靠离中心的距离错开显影顺序。
+    let pagePhase: Double
     let shift: CGFloat
     let pageIndex: Int
     let pageCount: Int
@@ -1410,7 +1412,8 @@ struct RingView: View {
                      vertical: layout.edge == .left || layout.edge == .right,
                      themeColor: dialAppearance.themeColor,
                      theme: dialAppearance.theme,
-                     onPick: onPickPage)
+                     onPick: onPickPage,
+                     motionStyle: dialAppearance.motionStyle)
             .position(dotsAnchor)
     }
 
@@ -1601,7 +1604,16 @@ struct RingView: View {
                         // 一个像断崖。改成线性之后两端是同一条斜坡，最外一格正好归零，
                         // 不会在可见边界上硬切。
                         let vis = selected ? 1 : (ratio <= fade ? 1 : 1 - tail)
-                        chip(item: items[idx], rel: rel, vis: vis,
+                        // 切页错峰：中心那颗先显影，越靠外起步越晚；phase=1 时
+                        // entrance 恒为 1，静止状态与改前完全一致。只乘在 vis 上，
+                        // 不改 chip 内部逻辑，搜索药丸分支也会跟着一起显影。
+                        let stagger = min(0.45, ratio / max(metrics.chipFade, 0.001) * 0.45)
+                        // 动效关闭时直接取 1：万一用户在动画途中关掉开关、phase 停在半路，
+                        // 也不会让药丸一直半透明。
+                        let entrance = dialAppearance.motionStyle == .off
+                            ? 1
+                            : min(1, max(0, (pagePhase - stagger) / (1 - stagger)))
+                        chip(item: items[idx], rel: rel, vis: vis * entrance,
                              isSelected: selected, isDropTarget: dropTargetIndex == idx)
                     }
                 }
@@ -2085,6 +2097,12 @@ struct PageDotsView: View {
             .fill(fill)
             .frame(width: 5.5, height: 5.5)
             .scaleEffect(active ? 1.14 : 1)
+            // 切页时当前点轻轻弹一下，明确交代「页变了」。页码点留在原地、
+            // 不跟内容滑走，避免看着像整块指示牌也在翻页。「动效=关闭」时不弹。
+            .animation(motionStyle == .off
+                       ? nil
+                       : .spring(response: 0.24, dampingFraction: 0.75),
+                       value: active)
             .frame(width: 10, height: 11)
             .contentShape(Rectangle())
             .onTapGesture { onPick?(index) }

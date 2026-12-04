@@ -2378,8 +2378,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                                 },
                                 onGuide: { [weak self] in self?.onGuide() })
         let hosting = NSHostingController(rootView: view)
-        // 不让 SwiftUI 内容高度反推窗口尺寸。顶栏与页签行收紧后，
-        // 默认从 900×640 压到 900×560：同样的信息不再摊在那么高的窗口里。
+        // 不让 SwiftUI 内容高度反推窗口尺寸。默认 900×640 按通用页两列卡片的
+        // 实际内容高度给足，打开即铺平、不用滚动。
         hosting.sizingOptions = []
         let window = NSWindow(contentViewController: hosting)
         window.title = L("Sidle 设置")

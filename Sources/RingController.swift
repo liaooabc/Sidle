@@ -1542,14 +1542,29 @@ final class RingController {
         Debug.log("flip -> \(index) items=\(items.count) first=\(items.first?.name ?? "-")")
 
         // 不做位移。整盘沿屏幕边弹 12pt 再回来，就是刚才那种「跳」。
-        // 只留一次很浅的提亮，用来交代「内容换过了」。
+        // 改用两层都在内容换完才起的效果：整层提亮 + 药丸按离中心的距离错峰显影。
+        // 两者都由同步换内容后的状态驱动，连续翻页只是覆盖状态，不会错位。
+        // 「动效=关闭」时退回原来的极简提亮，不额外错峰。
+        let animated = dialAppearance.motionStyle != .off
+        // 横扫限速 0.12s，比错峰动画 0.26s 短。连翻时上一次还没演完就再来一次，
+        // 要是每帧都把 phase 打回 0，药丸会一直停在半透明。上一次没到位就别重置，
+        // 让它按当前进度继续收尾——连翻时本来也看不清每次的错峰。
+        let restartPhase = animated && page.phase > 0.98
         var snap = Transaction()
         snap.disablesAnimations = true
         withTransaction(snap) {
             page.shift = 0
-            page.opacity = 0.82
+            page.opacity = 0.78
+            if animated {
+                if restartPhase { page.phase = 0 }
+            } else {
+                page.phase = 1
+            }
         }
-        withAnimation(.easeOut(duration: 0.14)) {
+        if animated && restartPhase {
+            withAnimation(.easeOut(duration: 0.26)) { page.phase = 1 }
+        }
+        withAnimation(.easeOut(duration: 0.20)) {
             page.opacity = 1
         }
     }
@@ -1974,6 +1989,7 @@ private struct RingRoot: View {
                                  pullHint: wheel.pullHint,
                                  barVisible: wheel.barVisible,
                  contentOpacity: page.opacity,
+                 pagePhase: page.phase,
                  shift: page.shift,
                  pageIndex: page.index,
                  pageCount: page.total,

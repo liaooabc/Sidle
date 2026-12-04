@@ -825,6 +825,11 @@ final class PageState: ObservableObject {
     @Published var total = 1
     @Published var opacity: Double = 1
     @Published var shift: CGFloat = 0
+    /// 切页错峰相位：0 = 新页刚换上、药丸还没显影，1 = 全部到位。
+    /// 只驱动药丸的透明度（按离中心的距离错开），不做位移——整盘沿边位移
+    /// 曾经的观感是「跳」，见 RingController.transition 的注释。
+    /// 连续翻页时每次都从 0 重新覆盖，不会有两个动画抢着写。
+    @Published var phase: Double = 1
     /// 当前页是不是「最近使用」：空页提示要按类型换文案。
     @Published var isRecent = false
     /// 当前页是不是「常用」。
