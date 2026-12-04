@@ -1083,12 +1083,19 @@ struct SettingsView: View {
                     captionText(L("关掉后去掉整盘那圈磨砂，背景变透明；每个 app 图标自己的玻璃底始终保留。只作用于 Sidle，不改变系统外观。"))
                     rowDivider
                     settingRow(L("刻度玻璃底")) {
-                        Toggle(L("刻度玻璃底"), isOn: $store.dialTickGlass)
+                        // 显示的是「有效值」：整盘磨砂开着时这块玻璃被自动关掉，
+                        // 开关跟着显示为关并置灰。存的值不动——磨砂一关，
+                        // 用户原来的选择自动回来，不用重设一次。
+                        Toggle(L("刻度玻璃底"), isOn: Binding(
+                            get: { store.dialTickGlass && !store.dialBackdrop },
+                            set: { store.dialTickGlass = $0 }))
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
+                            .disabled(store.dialBackdrop)
+                            .opacity(store.dialBackdrop ? 0.45 : 1)
                     }
-                    captionText(L("给刻度那圈单独垫一块同款液态玻璃，深浅混搭的壁纸上刻度更清楚。默认关闭；开启后会跟整盘磨砂叠在一起。"))
+                    captionText(L("给刻度那圈单独垫一块同款液态玻璃，深浅混搭的壁纸上刻度更清楚。默认关闭。整盘磨砂背景打开时这项自动关闭——两层玻璃叠在同一片像素上只会互相糊，磨砂关掉后会恢复你原来的选择。"))
                     rowDivider
                     settingRow(L("刻度样式")) {
                         CapsuleSegmented(options: TickStyle.allCases,

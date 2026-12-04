@@ -157,7 +157,7 @@
 "竖向滚动经过每一颗 app 时播放提示音。音色切换时会试听一声。" = "Plays a tick as each app scrolls by. Switching sounds plays a preview.";
 "系统" = "System";
 "经典提示" = "Sosumi";
-"给刻度那圈单独垫一块同款液态玻璃，深浅混搭的壁纸上刻度更清楚。默认关闭；开启后会跟整盘磨砂叠在一起。" = "Adds the same liquid glass backing under the tick arc for better contrast on mixed wallpapers. Off by default; when on it stacks with the dial background.";
+"给刻度那圈单独垫一块同款液态玻璃，深浅混搭的壁纸上刻度更清楚。默认关闭。整盘磨砂背景打开时这项自动关闭——两层玻璃叠在同一片像素上只会互相糊，磨砂关掉后会恢复你原来的选择。" = "Adds the same liquid glass backing under the tick arc for better contrast on mixed wallpapers. Off by default. Turns off automatically while the dial background is on — two layers of glass over the same pixels just blur each other — and your previous choice comes back when you turn the dial background off.";
 "触发停留" = "Dwell Time";
 "触控板左右横扫，或按住 Option 滚轮，切换拨盘的页" = "Swipe left or right on the trackpad, or hold Option while scrolling, to switch dial pages";
 "请我喝杯咖啡" = "Buy Me a Coffee";

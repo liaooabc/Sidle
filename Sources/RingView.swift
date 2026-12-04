@@ -1250,7 +1250,11 @@ struct RingView: View {
             DialBackdrop(metrics: metrics,
                          layout: layout,
                          showBackdrop: dialAppearance.backdrop || dialAppearance.theme != .native,
-                         showTickGlass: dialAppearance.tickGlass || dialAppearance.theme != .native,
+                         // 刻度玻璃底在整盘磨砂开着时自动失效：两层玻璃叠在同一片
+                         // 像素上，只会互相糊成一块，谁也读不出来。这里是「有效值」，
+                         // 不动用户存的那个值——磨砂一关，他原来的选择自动回来。
+                         showTickGlass: (dialAppearance.tickGlass && !dialAppearance.backdrop)
+                             || dialAppearance.theme != .native,
                          theme: dialAppearance.theme,
                          scheme: scheme)
                 .equatable()
