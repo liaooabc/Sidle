@@ -186,7 +186,7 @@ expect("空页落点恒为 0", Wheel.projectLanding(target: 0, v0: 2.5, count: 0
 section("Wheel.coastStep（滑行推进与帧率无关）")
 
 // 防丢帧时步长跳变、终点留亚像素尾巴、count 中途变小冲出边界。
-let oneTau = Wheel.coastStep(cur: 0, toward: 1, count: 8, dt: 0.499)
+let oneTau = Wheel.coastStep(cur: 0, toward: 1, count: 8, dt: Wheel.coastTau)
 expect("过 τ 走 63.2%", abs(oneTau.cur - 0.632) < 0.002)
 expect("过 τ 衰减到 1/e", abs(oneTau.decay - 0.3679) < 0.001)
 expect("一帧未到终点不落位", !oneTau.settled)

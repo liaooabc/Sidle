@@ -1287,10 +1287,11 @@ final class RingController {
         // 触控板的 delta 是精确像素；鼠标滚轮的单位是「行」，1 行 ≈ 16pt。
         let precise = event.hasPreciseScrollingDeltas
         let points = precise ? event.scrollingDeltaY : event.scrollingDeltaY * 16
-        // 灵敏度 1.6：原来滚 chipPitch(≈46pt) 才走一颗，药丸是离散几颗，
-        // 视觉上比列表滚同样距离弱得多，滚不到半格还会被吸附弹回（阻尼感）。
-        // 提到 1.6 后约 29pt 走一颗，小幅滚动也能过半格落位，跟手更接近原生 app。
-        let delta = -points / metrics.chipPitch * 1.6   // 正=往列表后面滚
+        // 灵敏度 2.2：原来滚 chipPitch(≈46pt) 才走一颗，药丸是离散几颗，
+        // 视觉上比列表滚同样距离弱得多；1.6 倍仍觉得拖，因为位移被松手后的
+        // 长尾滑行吃掉。把「滚的当下」给足（约 21pt 走一颗）+ 缩短惯性尾巴，
+        // 才是「滚多少走多少」的跟手感。
+        let delta = -points / metrics.chipPitch * 2.2   // 正=往列表后面滚
 
         // 下拉刷新式边界：拉伸、到位提示、松手翻页统一在 consumeEdgeScroll 里处理。
         // 被它接管的事件不再喂给 app 列表；单页只回弹、不翻页。
