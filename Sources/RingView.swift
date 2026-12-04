@@ -1416,11 +1416,14 @@ struct RingView: View {
         // rubber 让整盘沿弧多转出去一点（橡皮筋），和药丸的 focusPosition 同步。
         let dial = -(cur + rubber) * metrics.chipStep
         let step = metrics.tickStep
-        // 只画选中项附近 ±3.4 颗药丸。原来铺满整条扇区（约 ±11 根），两端那些
-        // 没有对应药丸，纯是噪点；收成一簇之后刻度才像「读数」，不像刻度尺。
-        // 3.4 而不是 3：药丸从 chipFade（3.38 颗）开始淡出，刻度正好收到同一个
-        // 位置，两条带在全实区末端的转折点就齐平了。
-        let reach = min(metrics.tickSpan, 3.4 * metrics.chipStep)
+        // 刻度带和药丸带是两条平行的带，端头要齐平。药丸是**按颗离散**排的：
+        // 最外那颗的中心落在 floor(chipSpan/chipStep) 颗处，再加半颗高度才是
+        // 药丸带的真实上下沿。不能直接拿连续的 chipSpan 当边界——那个角度上
+        // 并没有药丸，只剩一圈空气，刻度会白白伸出去一截。
+        // 刻度半径比药丸小，同样的纵向高度要用更大的角（asin 反算）。
+        let outerIndex = (metrics.chipSpan / metrics.chipStep).rounded(.down)
+        let chipEdgeY = metrics.arcRadius * sin(outerIndex * metrics.chipStep) + metrics.chipHeight / 2
+        let reach = min(metrics.tickSpan, asin(min(1, chipEdgeY / rt)))
         let count = Int(ceil(reach / step)) + 2
         // 用「刻度序号」定位：rel = i*step + dial，序号随盘连续移动，
         // 长刻度的身份也跟着刻度走，不会在换序号时闪。
@@ -1436,14 +1439,14 @@ struct RingView: View {
                     // t：0 = 弧顶正中，1 = 最外那一根。长度和透明度都按它衰减。
                     let t = abs(rel) / reach
                     let isCore = abs(rel) <= coreSpan
-                    // 长度：中心最长，到 ±3 颗缩到 45%——中间一簇密、往外散开，
+                    // 长度：中心最长，到最外一根缩到 55%——中间一簇密、往外散开，
                     // 不再是一根根等长的通栏短棒。
                     let len = isCore ? tickLineLength * 0.95
                                     : tickLineLength * (1 - 0.45 * t)
                     let thick: CGFloat = isCore ? 3.9
                                        : (abs(i) % 3 == 0 ? 3.4 : tickLineWeight)
                     // 前景色 30%：浅色模式是黑、深色模式是白，都靠 primary 自动切。
-                    // 越靠外越淡（最低约 10%），两端自然收尾，不用再做整段渐隐。
+                    // 越靠外越淡（最外约 16.5%），两端自然收尾，不用再做整段渐隐。
                     let alpha: Double = isCore ? 0.50 : 0.30 * (1 - 0.45 * t)
                     let tint = isCore ? tickAccent : themeInk
                     Capsule()
