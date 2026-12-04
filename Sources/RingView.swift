@@ -66,9 +66,8 @@ final class Wheel: ObservableObject {
     /// 投影落点：松手瞬间由 `target + v0·τ` 投影并吸附到最近整数格。
     private var coastTarget: CGFloat = 0
     /// iOS `.normal` = 0.998 /ms → τ = -1/ln(0.998) = 0.499s。
-    /// 每过 τ 速度衰减到 1/e；半衰期 346ms。
-    /// 非 private 是给 Tests 直接引用，断言自动跟随。
-    static let coastTau: TimeInterval = 0.499
+    /// 每过 τ 速度衰减到 1/e；半衰期 346ms。这就是 iOS 那条长尾。
+    private static let coastTau: TimeInterval = 0.499
     /// 低于此速度（格/秒）不启动惯性，免得静止时微微一抖也滑半格。
     private static let coastStop: CGFloat = 0.30
     /// 明显甩动至少走一格（iOS 滚轮的分页手感：投影不足半格也认这次甩）。
@@ -126,9 +125,6 @@ final class Wheel: ObservableObject {
     var gestureActive = false
     /// 正在吸附到整数格：这期间 cur 走慢速缓动，不再瞬时贴合 target。
     private var settling = false
-    /// 最后一次滚动的方向（正=往列表后面）。停手吸附时顺着它落位，
-    /// 而不是就近 rounded——滚了 0.3 格还被拽回原格，就是"阻尼感"的来源。
-    private var lastScrollDir: CGFloat = 1
 
     func reset(count: Int) {
         self.count = count
@@ -140,7 +136,6 @@ final class Wheel: ObservableObject {
         coastTarget = target
         samples.removeAll()
         settling = false
-        lastScrollDir = 1
         lastInput = .distantPast
         lastEventTime = .distantPast
         gestureActive = false
@@ -186,7 +181,6 @@ final class Wheel: ObservableObject {
         lastEventTime = now
         coasting = false   // 新输入打断正在滑行的尾巴，重新跟手
         settling = false
-        lastScrollDir = delta > 0 ? 1 : -1
     }
 
     /// iOS 的投影吸附：landing = 松手位置 + v0·τ，取最近整数格。
@@ -312,18 +306,6 @@ final class Wheel: ObservableObject {
         return (next, decay, false)
     }
 
-    /// 停手后的落位格：顺着最后滚动方向走一格，不再就近 rounded。
-    /// 滚了 0.3 格还被拽回原格 = 白滚、像有阻尼；顺向落位则小滚也认。
-    /// 极小阈值 0.08 格：只碰了一下（<4pt）不算滚动，仍旧回原格，防误触跳格。
-    static func settleTarget(_ target: CGFloat, direction: CGFloat, count: Int) -> CGFloat {
-        let base = target.rounded()
-        let offset = target - base
-        guard abs(offset) > 0.01 else { return base }
-        guard abs(offset) >= 0.08 else { return base }
-        let snapped = direction > 0 ? ceil(target) : floor(target)
-        return min(max(snapped, 0), CGFloat(max(count - 1, 0)))
-    }
-
     /// 把「每帧系数」按真实 dt 换算成指数收敛系数。
     /// 原写法 `cur += delta * 0.40` 隐含稳定 60Hz：一旦帧率被事件挤到 50fps，
     /// 每帧步长还是 0.40，收敛就忽快忽慢，看着一顿一顿。
@@ -426,7 +408,7 @@ final class Wheel: ObservableObject {
         guard !gestureActive else { return }
         guard Date().timeIntervalSince(lastInput) > 0.22 else { return }
         guard abs(target - cur) < 0.02 else { return }
-        let snapped = Self.settleTarget(target, direction: lastScrollDir, count: count)
+        let snapped = target.rounded()
         guard abs(target - snapped) > 0.01 else { return }
         target = snapped
         settling = true
@@ -1259,6 +1241,12 @@ struct RingView: View {
                     .offset(shiftSize)
                 pageDots
             }
+            // 缺辅助功能权限时的独立覆盖层：与 content 平级，content 内部一行都不改。
+            // 权限正常时这个分支根本不存在，视图树与平时完全一致——滚动每帧重建的
+            // 那几层（chips/ticks/scrollBar）上不会多出任何合成层或 modifier。
+            if searchKeyboardBlocked && !drag.dragging {
+                accessibilityOverlay
+            }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
         // 出现/消失动画统一在窗口层做（alpha + 贴边方向 8pt 位移，见
@@ -1294,20 +1282,7 @@ struct RingView: View {
             ticks
             // 药丸照常显示；文件拖入时盘上临时摆的「添加文件」落点也是一颗普通药丸。
             // 搜索态不再另画浮层：搜索药丸本身就是原生输入框的位置。
-            // 缺辅助功能权限时其余药丸虚化退到背景，让位给提示卡。
-            // 注意：blur/opacity/hitTest 只在拦截时套。不能常驻哪怕 radius=0——
-            // SwiftUI 会为整层建离屏合成，而 chips 是滚动时每帧重建的最快路径，
-            // 多一次合成就掉帧，触控板 1:1 跟手的手感立刻变钝。
-            if searchKeyboardBlocked {
-                chips
-                    .blur(radius: 3)
-                    .opacity(0.42)
-                    .allowsHitTesting(false)
-            } else {
-                chips
-            }
-            // 权限提示卡画在搜索药丸原位，和空页提示同款，不被上面的虚化影响。
-            accessibilityHint
+            chips
             // 空页时在药丸该在的位置画一行引导（不再有拖入提示卡）。
             emptyHint
             // 下拉刷新式翻页提示：贴着被拉出的那一端，拉够变「松开翻页」。
@@ -1340,63 +1315,75 @@ struct RingView: View {
         }
     }
 
-    /// 辅助功能权限提示：搜索键盘钩子装不上时，搜索药丸不画（本来也用不了），
-    /// 在它的位置画一张和空页提示同款的玻璃卡，其余药丸虚化退到背景。
-    /// 这样说明文字有地方铺开，不会再挤在药丸图标上挡字。
+    /// 缺辅助功能权限：整盘压暗 + 一张和空页提示同款的玻璃卡。
+    /// 独立挂在 body 层、与 content 平级，不包住也不修饰 chips——权限正常时
+    /// 本分支根本不存在，滚动每帧重建的内容层上零改动。
+    /// 压暗只用半透明色，绝不用 .blur：blur 会让底下那几层走离屏合成，
+    /// 曾把触控板 1:1 跟手的手感拖钝，这正是要避开的坑。
     @ViewBuilder
-    private var accessibilityHint: some View {
-        if searchKeyboardBlocked {
-            // 画在弧顶（当前焦点），也就是搜索药丸原先所在的位置。
-            let a = layout.arcAngle(for: 0)
-            let p = arcPoint(a)
-            // 贴左/右时把卡片放到药丸那条中线上，避开外侧刻度带；
-            // 贴上下时仍用原来的小幅内移。和 emptyHint 同一套定位。
-            let inset: CGFloat = (layout.edge == .left || layout.edge == .right)
-                ? metrics.chipWidth / 2 : 26
-            let cx: CGFloat = layout.edge == .left ? p.x + inset
-                            : layout.edge == .right ? p.x - inset : p.x
-            let cy: CGFloat = layout.edge == .bottom ? p.y - inset
-                            : layout.edge == .top ? p.y + inset : p.y
-            VStack(spacing: 8) {
-                Text(L("需辅助功能权限"))
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(chipInk.opacity(0.9))
-                Text(L("开启后可搜索应用"))
-                    .font(.system(size: 11.5, weight: .regular))
-                    .foregroundStyle(chipInk.opacity(0.62))
-                    .multilineTextAlignment(.center)
-                Button { onOpenAccessibility() } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 10, weight: .bold))
-                        Text(L("去开启"))
-                            .font(.system(size: 12.5, weight: .medium))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 4.5)
-                    .background(Capsule().fill(Color.blue))
-                    .contentShape(Capsule())
+    private var accessibilityOverlay: some View {
+        // 遮罩不吞点击：点盘外退出搜索走控制器层，别把交互锁死；卡片按钮单独可点。
+        Rectangle()
+            .fill(scheme == .dark ? Color.black.opacity(0.46) : Color.white.opacity(0.55))
+            .frame(width: layout.size.width, height: layout.size.height)
+            .allowsHitTesting(false)
+            .zIndex(190)
+
+        // 画在弧顶（当前焦点），也就是搜索药丸原先所在的位置。
+        let a = layout.arcAngle(for: 0)
+        let p = arcPoint(a)
+        // 贴左/右时把卡片放到药丸那条中线上，避开外侧刻度带；贴上下时小幅内移。
+        let inset: CGFloat = (layout.edge == .left || layout.edge == .right)
+            ? metrics.chipWidth / 2 : 26
+        let cx: CGFloat = layout.edge == .left ? p.x + inset
+                        : layout.edge == .right ? p.x - inset : p.x
+        let cy: CGFloat = layout.edge == .bottom ? p.y - inset
+                        : layout.edge == .top ? p.y + inset : p.y
+        VStack(spacing: 8) {
+            Text(L("需辅助功能权限"))
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(chipInk.opacity(0.9))
+            Text(L("开启后可搜索应用"))
+                .font(.system(size: 11.5, weight: .regular))
+                .foregroundStyle(chipInk.opacity(0.62))
+                .multilineTextAlignment(.center)
+            Button { onOpenAccessibility() } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 10, weight: .bold))
+                    Text(L("去开启"))
+                        .font(.system(size: 12.5, weight: .medium))
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
+                .foregroundStyle(.white)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 4.5)
+                .background(Capsule().fill(Color.blue))
+                .contentShape(Capsule())
             }
-            .padding(.vertical, 12)
-            .padding(.horizontal, 14)
-            .frame(width: 170)
-            .background { ChipBackdrop(radius: metrics.chipRadius, theme: dialAppearance.theme, scheme: scheme).equatable() }
-            .overlay {
-                RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
-                    .strokeBorder(dialAppearance.theme == .native
-                                    ? ink.opacity(scheme == .dark ? 0.10 : 0.08)
-                                    : dialAppearance.theme.chipStroke.opacity(0.55), lineWidth: 0.6)
-            }
-            .shadow(color: .black.opacity(scheme == .dark ? 0.26 : 0.14), radius: 12, y: 4)
-            .position(x: cx, y: cy)
-            // 药丸按离焦距离设了最高 100 的 zIndex，这张卡必须压过它们。
-            .zIndex(200)
-            // 权限没开时搜索药丸不画，空页提示也不该跟着冒出来（会和本卡重叠）。
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
         }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 14)
+        .frame(width: 170)
+        .background {
+            ZStack {
+                // 实底：底下那颗搜索药丸透出来会叠字，卡片必须完全盖住它。
+                RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
+                    .fill(scheme == .dark ? Color.black.opacity(0.86) : Color.white.opacity(0.92))
+                ChipBackdrop(radius: metrics.chipRadius, theme: dialAppearance.theme, scheme: scheme)
+                    .equatable()
+            }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
+                .strokeBorder(dialAppearance.theme == .native
+                                ? ink.opacity(scheme == .dark ? 0.10 : 0.08)
+                                : dialAppearance.theme.chipStroke.opacity(0.55), lineWidth: 0.6)
+        }
+        .shadow(color: .black.opacity(scheme == .dark ? 0.26 : 0.14), radius: 12, y: 4)
+        .position(x: cx, y: cy)
+        .zIndex(200)
     }
 
     /// 空页提示：始终保底一页，所以当这页没勾任何 app 时，在药丸该在的位置
@@ -1407,6 +1394,7 @@ struct RingView: View {
         // 每页第 0 槽是搜索药丸，所以「只剩它」就等于没有内容（空页 / 搜索无结果）。
         // 子目录例外：那里没有搜索药丸，空目录就是 items 为空。
         let onlySearch = items.count == 1 && items.first?.kind == .search
+        // 缺权限时盘面已有独立提示卡，别再叠一张空页卡。
         if !searchKeyboardBlocked && (items.isEmpty || onlySearch) {
             // 避开第 0 槽的搜索药丸，画在第 1 颗之后。
             let a = layout.arcAngle(for: metrics.chipStep * 1.4)
@@ -1691,11 +1679,7 @@ struct RingView: View {
                 ForEach(low...high, id: \.self) { idx in
                     // 空档区不画药丸：焦点经过这段时弧上是空的，
                     // 保证旧页退干净之前新页不会露头，不会两页并排。
-                    // 缺辅助功能权限时搜索药丸不画：它用不了，让位给提示卡。
-                    // 只在静止盘面上跳过；翻页过渡期照常画，免得带子索引错位。
-                    let skipSearch = searchKeyboardBlocked && stripItems == nil
-                                     && displayItems[idx].kind == .search
-                    if stripGapRange?.contains(idx) != true && !skipSearch {
+                    if stripGapRange?.contains(idx) != true {
                     let rel = (CGFloat(idx) - focus) * step
                     let ratio = abs(rel)
                     if ratio < half {

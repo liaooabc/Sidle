@@ -186,7 +186,7 @@ expect("空页落点恒为 0", Wheel.projectLanding(target: 0, v0: 2.5, count: 0
 section("Wheel.coastStep（滑行推进与帧率无关）")
 
 // 防丢帧时步长跳变、终点留亚像素尾巴、count 中途变小冲出边界。
-let oneTau = Wheel.coastStep(cur: 0, toward: 1, count: 8, dt: Wheel.coastTau)
+let oneTau = Wheel.coastStep(cur: 0, toward: 1, count: 8, dt: 0.499)
 expect("过 τ 走 63.2%", abs(oneTau.cur - 0.632) < 0.002)
 expect("过 τ 衰减到 1/e", abs(oneTau.decay - 0.3679) < 0.001)
 expect("一帧未到终点不落位", !oneTau.settled)
@@ -208,21 +208,6 @@ expect("60Hz 基准等于原系数", abs(Wheel.ease(0.4, dt: frame) - 0.4) < 1e-
 expect("两帧按平方收敛", abs(Wheel.ease(0.4, dt: frame * 2) - 0.64) < 1e-9)
 expect("极小 dt 夹到 0.25 帧", abs(Wheel.ease(0.4, dt: 0.0001) - (1 - pow(0.6, 0.25))) < 1e-9)
 expect("超大 dt 夹到 8 帧", abs(Wheel.ease(0.4, dt: 5) - (1 - pow(0.6, 8))) < 1e-9)
-
-section("Wheel.settleTarget（顺滚动方向落位，不回拽）")
-
-// 滚了小半格：顺向走到下一格，不再被 rounded 拽回原格（阻尼感来源）。
-expect("正向小滚进一格", Wheel.settleTarget(0.3, direction: 1, count: 8) == 1)
-expect("反向小滚退一格", Wheel.settleTarget(0.7, direction: -1, count: 8) == 0)
-expect("正向过半仍进一格", Wheel.settleTarget(2.6, direction: 1, count: 8) == 3)
-expect("反向过半仍退一格", Wheel.settleTarget(2.6, direction: -1, count: 8) == 2)
-// 极小位移（误触）不算滚动，回原格。
-expect("极小位移回原格", Wheel.settleTarget(2.05, direction: 1, count: 8) == 2)
-expect("已在整数格不动", Wheel.settleTarget(3, direction: -1, count: 8) == 3)
-// 边界钳制：顺向不能越过 count-1，反向不能小于 0。
-expect("尾端顺向不越界", Wheel.settleTarget(6.8, direction: 1, count: 8) == 7)
-expect("头端反向不越界", Wheel.settleTarget(0.2, direction: -1, count: 8) == 0)
-expect("单页恒落 0", Wheel.settleTarget(0.3, direction: 1, count: 1) == 0)
 
 // MARK: - 汇总
 

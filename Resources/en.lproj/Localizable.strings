@@ -220,7 +220,6 @@
 
 /* 搜索键盘权限提示 */
 "需辅助功能权限" = "Accessibility permission required";
-"开启后可搜索应用" = "Enable to search your apps";
 "去开启" = "Enable";
 
 /* 刻度样式 */
@@ -254,3 +253,4 @@
 "鼠标甩到屏幕边缘停一下就展开。" = "Fling the pointer to a screen edge and pause to open.";
 "磨砂与刻度玻璃互斥，只生效一层。" = "Frosted and tick glass are exclusive; only one applies.";
 "由主题控制" = "Set by theme";
+"开启后可搜索应用" = "Enable it to search apps";

@@ -145,10 +145,10 @@ final class SearchCoordinator: ObservableObject {
     func exitSearchMode(rescheduleHide: Bool = true) {
         guard let controller, searchActive else { return }
         searchActive = false
-        removeSearchKeyboard()
-        // 权限提示卡现在画在盘面层（不再嵌在搜索药丸里），退出搜索必须复位，
-        // 否则整盘会一直虚化、搜索药丸一直不画。重新进搜索时会再按权限状态置位。
+        // 权限提示已从药丸内部提到盘面层，退出搜索必须复位拦截态，
+        // 否则整盘会一直压着遮罩。面板切回来时钩子装成功也会清这个标记。
         keyboardBlocked = false
+        removeSearchKeyboard()
         resetSearchInput()
         // Esc / 点外面退出也要归还 key 行为，不能只在 hide() 里恢复：
         // 否则面板会一直当强制 key window，把后续按键吞掉，除非用户手动点回原 app。

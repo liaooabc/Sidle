@@ -1287,8 +1287,6 @@ final class RingController {
         // 触控板的 delta 是精确像素；鼠标滚轮的单位是「行」，1 行 ≈ 16pt。
         let precise = event.hasPreciseScrollingDeltas
         let points = precise ? event.scrollingDeltaY : event.scrollingDeltaY * 16
-        // 灵敏度回到改面板前的原值：滚 chipPitch(≈46pt) 走一颗。
-        // 1.6 / 2.2 都试过，快速滚动会连跳好几格、看着像跳页，退回 1:1。
         let delta = -points / metrics.chipPitch   // 正=往列表后面滚
 
         // 下拉刷新式边界：拉伸、到位提示、松手翻页统一在 consumeEdgeScroll 里处理。
