@@ -20,8 +20,6 @@ enum PrefKey {
     static let soundVolume = "orbit.soundVolume"
     /// 滚动音效音色：存系统音效名（如 Tink），缺省 Tink。
     static let soundName = "orbit.soundName"
-    /// 触控板触觉反馈开关：缺省=开（新功能，默认给手感）。跟音效开关独立。
-    static let hapticEnabled = "orbit.hapticEnabled"
     /// 拨盘玻璃背景开关。缺省=开；只有显式关掉才写 false。
     static let dialBackdrop = "orbit.dialBackdrop"
     /// 刻度弧底下的玻璃底开关。缺省=关（新功能，默认不垫）。
@@ -417,8 +415,6 @@ final class SettingsStore: ObservableObject {
     /// 滚动音效：开关 + 音量（0...1）+ 音色，改了立刻传给拨盘并落盘。
     @Published var soundEnabled: Bool = true { didSet { push() } }
     @Published var soundVolume: Float = 0.5 { didSet { push() } }
-    /// 触控板触觉反馈：滚过一格轻「咔哒」、落页成功重一档。缺省开，跟音效独立。
-    @Published var hapticEnabled: Bool = true { didSet { push() } }
     /// 滚动音色：存 ScrollSound.rawValue，切换时试听一声（开关关着就不响）。
     @Published var soundName: String = ScrollSound.tink.rawValue {
         didSet {
@@ -499,7 +495,6 @@ final class SettingsStore: ObservableObject {
         soundEnabled = controller.soundEnabled
         soundVolume = controller.soundVolume
         soundName = controller.soundName
-        hapticEnabled = controller.hapticEnabled
         persistent = controller.persistent
         // 玻璃背景：DialAppearance 自己从 UserDefaults 读过，这里取真值回填。
         dialBackdrop = controller.dialAppearance.backdrop
@@ -540,8 +535,7 @@ final class SettingsStore: ObservableObject {
         guard ready, let controller else { return }
         controller.apply(anchor: anchor, sizeName: sizeName, dwell: dwell,
                          soundEnabled: soundEnabled, soundVolume: soundVolume,
-                         soundName: soundName, hapticEnabled: hapticEnabled,
-                         persistent: persistent)
+                         soundName: soundName, persistent: persistent)
         let defaults = UserDefaults.standard
         defaults.set(anchor.rawValue, forKey: PrefKey.anchor)
         defaults.set(sizeName, forKey: PrefKey.size)
@@ -549,7 +543,6 @@ final class SettingsStore: ObservableObject {
         defaults.set(soundEnabled, forKey: PrefKey.soundEnabled)
         defaults.set(soundVolume, forKey: PrefKey.soundVolume)
         defaults.set(soundName, forKey: PrefKey.soundName)
-        defaults.set(hapticEnabled, forKey: PrefKey.hapticEnabled)
         defaults.set(persistent, forKey: PrefKey.persistent)
     }
 }
@@ -1038,13 +1031,6 @@ struct SettingsView: View {
                             .controlSize(.small)
                     }
                     rowDivider
-                    settingRow(L("触觉反馈")) {
-                        Toggle(L("触觉反馈"), isOn: $store.hapticEnabled)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                    }
-                    rowDivider
                     settingRow(L("音色")) {
                         CapsuleMenuPicker(options: ScrollSound.allCases,
                                           optionTitle: { $0.title },
@@ -1066,7 +1052,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 34, alignment: .trailing)
                     }
-                    captionText(L("竖向滚动经过每一颗 app 时播放提示音；触觉反馈在 Force Touch 触控板上每过一格轻震一下，落页成功时重一档。两者独立开关。音色切换时会试听一声。"))
+                    captionText(L("竖向滚动经过每一颗 app 时播放提示音。音色切换时会试听一声。"))
                 }
                 // 最后一张卡吃掉右列的剩余高度，背景铺到底。
                 .frame(maxHeight: .infinity)

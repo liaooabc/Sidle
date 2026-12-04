@@ -31,7 +31,6 @@ enum ConfigTransfer {
     private static let prefKeys = [
         PrefKey.anchor, PrefKey.size, PrefKey.dwell, PrefKey.appearance,
         PrefKey.soundEnabled, PrefKey.soundVolume, PrefKey.soundName,
-        PrefKey.hapticEnabled,
         PrefKey.dialBackdrop, PrefKey.dialTickGlass, PrefKey.hotKey,
         PrefKey.persistent, PrefKey.themeColor, PrefKey.motionStyle, PrefKey.dialTheme,
     ]
@@ -115,7 +114,6 @@ enum ConfigTransfer {
         for (key, text) in payload.prefs {
             switch key {
             case PrefKey.soundEnabled, PrefKey.dialBackdrop, PrefKey.dialTickGlass,
-                 PrefKey.hapticEnabled,
                  PrefKey.persistent, PrefKey.themeColor:
                 defaults.set(Self.restoredBool(text), forKey: key)
             case PrefKey.dwell, PrefKey.soundVolume:
@@ -155,9 +153,6 @@ enum ConfigTransfer {
         let vol = defaults.float(forKey: PrefKey.soundVolume)
         controller.soundVolume = vol > 0 ? vol : 0.5
         controller.soundName = ScrollSound.named(defaults.string(forKey: PrefKey.soundName) ?? "").rawValue
-        if defaults.object(forKey: PrefKey.hapticEnabled) != nil {
-            controller.hapticEnabled = defaults.bool(forKey: PrefKey.hapticEnabled)
-        }
         if defaults.object(forKey: PrefKey.persistent) != nil {
             controller.persistent = defaults.bool(forKey: PrefKey.persistent)
         }

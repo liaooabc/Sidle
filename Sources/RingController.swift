@@ -198,13 +198,6 @@ final class RingController {
     /// 滚动音效开关、音量与音色，由设置面板写入；默认开、音量 0.5、Tink。
     var soundEnabled = true
     var soundVolume: Float = 0.5
-    /// 触觉反馈开关，由设置面板写入；默认开。
-    /// 跟音效是两个独立开关：关音效仍要留触觉，所以播放处必须先判它再判音效。
-    var hapticEnabled = true
-    /// 滚动过格用的触觉强度。`.levelChange` 是「档位切换」的脆感，比 `.alignment`
-    /// 的吸附感明显一档，又不像 `.generic` 那么重——连续滚十几格不会烦。落页确认
-    /// 仍固定用最重的 `.generic`，两者体感要能区分开。
-    var tickHaptic: NSHapticFeedbackManager.FeedbackPattern = .levelChange
     var soundName: String = ScrollSound.tink.rawValue {
         didSet { rebuildTickSound() }
     }
@@ -1105,15 +1098,13 @@ final class RingController {
 
     /// 一次性改写各项偏好，设置面板和菜单栏共用。
     func apply(anchor: Anchor, sizeName: String, dwell: Double,
-               soundEnabled: Bool, soundVolume: Float, soundName: String,
-               hapticEnabled: Bool, persistent: Bool) {
+               soundEnabled: Bool, soundVolume: Float, soundName: String, persistent: Bool) {
         self.anchor = anchor
         self.metrics = RingMetrics.preset(sizeName)
         self.dwell = dwell
         self.soundEnabled = soundEnabled
         self.soundVolume = soundVolume
         self.soundName = soundName
-        self.hapticEnabled = hapticEnabled
         self.persistent = persistent
     }
 
@@ -1327,36 +1318,14 @@ final class RingController {
     }
 
     /// 跨格发声：只在竖向滚 app 的帧推进里调用。cur 的整数部分变了才算跨过一格。
-    ///
-    /// 惯性滑行阶段整段跳过：触控板的震动得靠手指压着才能感觉到，松手甩出去
-    /// 之后手指已经离板，震了也白震——而且高频无效请求会挤占系统触觉队列，
-    /// 把下一段「手指在板上」的真实反馈也拖弱。跳过时同步 lastTickIndex，
-    /// 免得滑行结束后补发一串。
-    ///
-    /// 节流 18ms：慢滑每格间隔远大于它，等于不节流；快拖时手指还在板上那
-    /// 一百多毫秒能连续给震，手感是连续的，而不是被压成一下。
+    /// 节流 60ms——一甩到底时 cur 一帧能跳好几格，逐个播会糊成一片噪音。
     private func tickIfCrossed() {
         let index = Int(wheel.cur.rounded())
-        guard !wheel.isCoasting else {
-            lastTickIndex = index
-            return
-        }
         guard index != lastTickIndex else { return }
         let now = Date()
-        guard now.timeIntervalSince(lastTickTime) > 0.018 else { return }
-        let crossed = abs(index - lastTickIndex)
+        guard now.timeIntervalSince(lastTickTime) > 0.06 else { return }
         lastTickIndex = index
         lastTickTime = now
-        // 触觉跟音效是独立开关：音效关掉也要给触觉，所以放在 soundEnabled 的
-        // guard 之前——否则「关音效、留触觉」的用户什么都拿不到。
-        // 只在有 Force Touch 触控板时有感，外接鼠标无感（系统静默跳过）。
-        if hapticEnabled {
-            // 一帧跨两格以上说明是在快速拖动：升级成重一档的 .generic，
-            // 快速运动中一次强震比两次弱震更容易被感知到。
-            let pattern: NSHapticFeedbackManager.FeedbackPattern =
-                crossed >= 2 ? .generic : tickHaptic
-            NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
-        }
         guard soundEnabled, let sound = tickSound else { return }
         sound.volume = soundVolume
         sound.stop()
@@ -1365,10 +1334,6 @@ final class RingController {
 
     /// 文件落进拨盘（存进文件夹 / 收进混合页 / 新建）后的确认音。
     func playDropSound() {
-        // 落页成功的触觉给重一档的 .generic，跟滚动过格的吸附区分开。
-        if hapticEnabled {
-            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-        }
         guard soundEnabled, let sound = dropSound else { return }
         sound.volume = soundVolume
         sound.stop()
