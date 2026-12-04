@@ -262,9 +262,19 @@ struct BandLayout: Equatable {
         edge == .right ? angle - offset : angle + offset
     }
 
+    /// 整盘往屏幕外推的距离。
+    ///
+    /// 刻度带本来离屏幕边还有 58pt 空白（cardInset + apexInset 减去刻度自身半径），
+    /// 面板看着是「浮在屏里」而不是「挂在边上」。往屏幕外推 28pt 后刻度几乎贴边，
+    /// 药丸覆盖范围也从 114pt 收到 86pt，观感变成从边上探出来的抽屉。
+    ///
+    /// 上限约 58pt：再往里推刻度带就被屏幕裁掉了。负值 = 出屏。
+    /// 窗口允许部分在屏幕外，屏幕内那部分的事件、命中、滚动完全正常。
+    private static let offScreen: CGFloat = 28
+
     /// 窗口在屏幕坐标系里的位置（AppKit，原点左下）。
     func frame(on screen: CGRect, anchor: Anchor) -> CGRect {
-        let margin: CGFloat = 0
+        let margin = -Self.offScreen
         var origin = CGPoint.zero
         switch edge {
         case .left:
@@ -282,9 +292,15 @@ struct BandLayout: Equatable {
         }
 
         let rect = CGRect(x: origin.x, y: origin.y, width: size.width, height: size.height)
-        // 夹在屏幕内，避免贴角时溢出。
-        let x = min(max(rect.minX, screen.minX), max(screen.minX, screen.maxX - size.width))
-        let y = min(max(rect.minY, screen.minY), max(screen.minY, screen.maxY - size.height))
+        // 贴边那一轴允许出屏（offScreen），沿边那一轴仍夹在屏幕内，避免贴角时溢出。
+        var x = rect.minX
+        var y = rect.minY
+        switch edge {
+        case .left, .right:
+            y = min(max(y, screen.minY), max(screen.minY, screen.maxY - size.height))
+        case .bottom, .top:
+            x = min(max(x, screen.minX), max(screen.minX, screen.maxX - size.width))
+        }
         return CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
     }
 
