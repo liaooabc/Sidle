@@ -1189,9 +1189,13 @@ struct RingView: View {
     /// 在浅色壁纸上等于看不见；刻度是 30% 的小面积强调，始终保持主题色才认得出
     /// 当前项，也正好是用户要的「三条跟着主题色走」。
     private var tickAccent: Color {
-        dialAppearance.theme == .native
+        if dialAppearance.theme != .native { return dialAppearance.theme.accent }
+        // 「页面主题色」关掉时回墨色，跟页码点、选中环同一个开关、同一句话
+        // （设置里写的是「关闭：统一回到黑白墨色」）。用 themeInk 而不是白色：
+        // 白色在浅色壁纸上等于看不见，墨色是 primary，深浅模式自动切。
+        return dialAppearance.themeColor
             ? PagePalette.color(for: pageIndex, scheme: scheme)
-            : dialAppearance.theme.accent
+            : themeInk
     }
 
     /// 刻度和滚动条共用的一根线的规格，保证两者长度、粗细完全一致。
