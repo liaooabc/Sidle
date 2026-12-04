@@ -154,7 +154,6 @@
 "用默认程序打开" = "Open with Default App";
 "登录 Mac 时自动运行 Sidle。状态与系统设置 > 通用 > 登录项同步。" = "Sidle starts when you log in. This stays in sync with System Settings > General > Login Items.";
 "立即" = "Instant";
-"竖向滚动经过每一颗 app 时播放提示音。音色切换时会试听一声。" = "Plays a tick as each app scrolls by. Switching sounds plays a preview.";
 "系统" = "System";
 "经典提示" = "Sosumi";
 "给刻度那圈单独垫一块同款液态玻璃，深浅混搭的壁纸上刻度更清楚。默认关闭；开启后会跟整盘磨砂叠在一起。" = "Adds the same liquid glass backing under the tick arc for better contrast on mixed wallpapers. Off by default; when on it stacks with the dial background.";
@@ -245,3 +244,7 @@
 /* 搜索键盘权限提示 */
 "需辅助功能权限" = "Accessibility permission required";
 "去开启" = "Enable";
+
+/* 触觉反馈 */
+"触觉反馈" = "Haptic Feedback";
+"竖向滚动经过每一颗 app 时播放提示音；触觉反馈在 Force Touch 触控板上每过一格轻震一下，落页成功时重一档。两者独立开关。音色切换时会试听一声。" = "Plays a tick as each app scrolls by. Haptic feedback gives a light tap per step on Force Touch trackpads, and a firmer one when a drop lands. The two switches are independent. Switching sounds plays a preview.";

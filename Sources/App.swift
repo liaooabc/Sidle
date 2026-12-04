@@ -176,6 +176,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.soundVolume = vol > 0 ? vol : 0.5
         // 滚动音色：没存过 / 无效值都回默认 Pop。
         controller.soundName = ScrollSound.named(defaults.string(forKey: PrefKey.soundName) ?? "").rawValue
+        // 触觉反馈：缺省开，只有显式关过才读 false。
+        if defaults.object(forKey: PrefKey.hapticEnabled) != nil {
+            controller.hapticEnabled = defaults.bool(forKey: PrefKey.hapticEnabled)
+        }
         // 常驻显示：没存过默认关，走贴边自动弹收；显式开过才一直挂着。
         if defaults.object(forKey: PrefKey.persistent) != nil {
             controller.persistent = defaults.bool(forKey: PrefKey.persistent)

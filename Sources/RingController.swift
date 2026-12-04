@@ -198,6 +198,9 @@ final class RingController {
     /// 滚动音效开关、音量与音色，由设置面板写入；默认开、音量 0.5、Tink。
     var soundEnabled = true
     var soundVolume: Float = 0.5
+    /// 触觉反馈开关，由设置面板写入；默认开。
+    /// 跟音效是两个独立开关：关音效仍要留触觉，所以播放处必须先判它再判音效。
+    var hapticEnabled = true
     var soundName: String = ScrollSound.tink.rawValue {
         didSet { rebuildTickSound() }
     }
@@ -1098,13 +1101,15 @@ final class RingController {
 
     /// 一次性改写各项偏好，设置面板和菜单栏共用。
     func apply(anchor: Anchor, sizeName: String, dwell: Double,
-               soundEnabled: Bool, soundVolume: Float, soundName: String, persistent: Bool) {
+               soundEnabled: Bool, soundVolume: Float, soundName: String,
+               hapticEnabled: Bool, persistent: Bool) {
         self.anchor = anchor
         self.metrics = RingMetrics.preset(sizeName)
         self.dwell = dwell
         self.soundEnabled = soundEnabled
         self.soundVolume = soundVolume
         self.soundName = soundName
+        self.hapticEnabled = hapticEnabled
         self.persistent = persistent
     }
 
@@ -1326,6 +1331,13 @@ final class RingController {
         guard now.timeIntervalSince(lastTickTime) > 0.06 else { return }
         lastTickIndex = index
         lastTickTime = now
+        // 触觉跟音效是独立开关：音效关掉也要给触觉，所以放在 soundEnabled 的
+        // guard 之前——否则「关音效、留触觉」的用户什么都拿不到。
+        // .alignment 是「吸附到一格」的反馈，跟滚轮过格语义正好对上，也是
+        // UIDatePicker 那类控件的做法。只在有 Force Touch 触控板时有感，外接鼠标无感。
+        if hapticEnabled {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        }
         guard soundEnabled, let sound = tickSound else { return }
         sound.volume = soundVolume
         sound.stop()
@@ -1334,6 +1346,10 @@ final class RingController {
 
     /// 文件落进拨盘（存进文件夹 / 收进混合页 / 新建）后的确认音。
     func playDropSound() {
+        // 落页成功的触觉给重一档的 .generic，跟滚动过格的吸附区分开。
+        if hapticEnabled {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        }
         guard soundEnabled, let sound = dropSound else { return }
         sound.volume = soundVolume
         sound.stop()
