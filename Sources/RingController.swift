@@ -271,9 +271,9 @@ final class RingController {
     /// 短到看不出停顿，又不至于两页同框。
     private let stripMarkA: CGFloat = 0.49
     private let stripMarkB: CGFloat = 0.51
-    /// 滚动时长：拉伸预滚照旧，行程约 4 格。零重叠的串行交接在 0.6s 显得拖，
-    /// 压到 0.45s 明显加快，仍看得清旧页退干净、新页才进。
-    private let stripDuration: TimeInterval = 0.45
+    /// 滚动时长：拉伸预滚照旧，行程约 4 格。零重叠的串行交接继续提速到 0.3s，
+    /// 三段比例不变，仍看得清旧页退干净、新页才进。
+    private let stripDuration: TimeInterval = 0.3
 
     // 边界「下拉刷新式续翻」：最近一次有位移的滚动输入时刻。
     // 鼠标滚轮没有 phase，靠它判断「停手了」；触控板走 .ended/.cancelled。
