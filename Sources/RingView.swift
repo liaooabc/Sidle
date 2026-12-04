@@ -1412,9 +1412,11 @@ struct RingView: View {
         // rubber 让整盘沿弧多转出去一点（橡皮筋），和药丸的 focusPosition 同步。
         let dial = -(cur + rubber) * metrics.chipStep
         let step = metrics.tickStep
-        // 只画选中项附近 ±3 颗药丸。原来铺满整条扇区（约 ±11 根），两端那些
+        // 只画选中项附近 ±3.4 颗药丸。原来铺满整条扇区（约 ±11 根），两端那些
         // 没有对应药丸，纯是噪点；收成一簇之后刻度才像「读数」，不像刻度尺。
-        let reach = min(metrics.tickSpan, 3 * metrics.chipStep)
+        // 3.4 而不是 3：药丸从 chipFade（3.38 颗）开始淡出，刻度正好收到同一个
+        // 位置，两条带在全实区末端的转折点就齐平了。
+        let reach = min(metrics.tickSpan, 3.4 * metrics.chipStep)
         let count = Int(ceil(reach / step)) + 2
         // 用「刻度序号」定位：rel = i*step + dial，序号随盘连续移动，
         // 长刻度的身份也跟着刻度走，不会在换序号时闪。
@@ -1490,7 +1492,11 @@ struct RingView: View {
                         let selected = abs(CGFloat(idx) - cur) < 0.5
                         // 滚到端头时选中那颗正好落在淡出区里，会淡成一块灰片。
                         // 它是当前要启动的那一颗，永远不许淡。
-                        let vis = selected ? 1 : (ratio <= fade ? 1 : pow(1 - tail, 1.6))
+                        // 刻度的收尾是匀速的（长度线性到 55%、透明度线性到 16.5%），
+                        // 药丸原来用 pow(1.6) 是先撑满再陡降的台阶，放在一起一个像斜坡
+                        // 一个像断崖。改成线性之后两端是同一条斜坡，最外一格正好归零，
+                        // 不会在可见边界上硬切。
+                        let vis = selected ? 1 : (ratio <= fade ? 1 : 1 - tail)
                         chip(item: items[idx], rel: rel, vis: vis,
                              isSelected: selected, isDropTarget: dropTargetIndex == idx)
                     }
@@ -1742,7 +1748,11 @@ struct RingView: View {
                         ? .black.opacity(scheme == .dark ? 0.26 : 0.14)
                         : dialAppearance.theme.chipGlow.opacity(0.7), radius: 12, y: 4)
             .environment(\.layoutDirection, layout.edge == .right ? .rightToLeft : .leftToRight)
-            .scaleEffect(isSelected ? 1.02 : 0.98)
+            // 全实区（±chipFade 颗）保持 0.98；进了淡出区随 vis 线性收到 0.90。
+            // 只做等比缩放，绝不压宽度——药丸装的是图标和文字，压宽会截字，
+            // 那是缺陷不是风格。8% 是保守值：Cover Flow 那种 20% 在这盘上会显散。
+            // 这样两条带的端头都是「逐渐收细」，而不是刻度收细、药丸齐头切断。
+            .scaleEffect(isSelected ? 1.02 : 0.90 + 0.08 * vis)
             .opacity(vis)
             // 选中的药丸做动效（不改大小）：跟全局开关走呼吸或流光。
             // 浅色模式主题色开=当前页饱和深色彩光、关=墨色光；深色开=亮色光、关=白光。
@@ -1771,7 +1781,11 @@ struct RingView: View {
                     // 文字天然落在药丸垂直中心，不需要旧版独立层的 9pt 下移补偿。
                     // 水平按 HStack 的 leading 图标 + 间距、trailing 12 对齐文字区。
                     .offset(x: (leftInset - rightInset) / 2)
-                    .scaleEffect(isSelected ? 1.02 : 0.98)
+                    // 全实区（±chipFade 颗）保持 0.98；进了淡出区随 vis 线性收到 0.90。
+            // 只做等比缩放，绝不压宽度——药丸装的是图标和文字，压宽会截字，
+            // 那是缺陷不是风格。8% 是保守值：Cover Flow 那种 20% 在这盘上会显散。
+            // 这样两条带的端头都是「逐渐收细」，而不是刻度收细、药丸齐头切断。
+            .scaleEffect(isSelected ? 1.02 : 0.90 + 0.08 * vis)
                     .opacity(vis)
                     .zIndex(2)
 
