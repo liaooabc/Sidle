@@ -259,8 +259,9 @@ final class RingController {
     /// 当前页在带子里的起始索引。连翻时用它把「带子焦点」换算回「页内焦点」，
     /// 让新带子从上一趟滚到的位置接着走，而不是从头再来。
     private var stripCurrentOffset: CGFloat = 0
-    /// 滚动时长：一页的弧长大约 8~10 格，0.28s 走完，跟手又不拖沓。
-    private let stripDuration: TimeInterval = 0.28
+    /// 滚动时长：一页弧长 8~10 格，要能看清药丸从弧的一端铺到另一端，
+    /// 0.28s 太快像闪过，放慢到 0.55s；连翻靠帧循环接力，不会堆在一起。
+    private let stripDuration: TimeInterval = 0.55
 
     // 边界「下拉刷新式续翻」：最近一次有位移的滚动输入时刻。
     // 鼠标滚轮没有 phase，靠它判断「停手了」；触控板走 .ended/.cancelled。
@@ -1737,8 +1738,10 @@ final class RingController {
             if self.stripProgress < 1 {
                 self.stripProgress = min(1, self.stripProgress + CGFloat(dt / self.stripDuration))
                 let t = self.stripProgress
-                // easeInOutCubic：起步不猛冲、落位不硬停，整段像滚轮匀着铺过去。
-                let eased = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+                // easeInOutSine：cubic 中段速度是均速的 1.5 倍，头尾发黏、
+                // 中间「嗖」一下就接上了。正弦曲线全程接近匀速，
+                // 药丸一颗一颗匀着从弧的一端铺到另一端，才像滚轮。
+                let eased = 0.5 - 0.5 * cos(CGFloat.pi * t)
                 self.page.stripFocus = self.stripFrom + (self.stripTo - self.stripFrom) * eased
                 if t >= 1 { self.page.stripItems = nil }
             }
