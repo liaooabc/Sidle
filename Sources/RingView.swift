@@ -1276,7 +1276,14 @@ struct RingView: View {
             ticks
             // 药丸照常显示；文件拖入时盘上临时摆的「添加文件」落点也是一颗普通药丸。
             // 搜索态不再另画浮层：搜索药丸本身就是原生输入框的位置。
+            // 缺辅助功能权限时搜索药丸让位给提示卡，其余药丸虚化退到背景——
+            // 搜索本来就用不了，别再让一行小字挤在药丸图标上。
             chips
+                .blur(radius: searchKeyboardBlocked ? 3 : 0)
+                .opacity(searchKeyboardBlocked ? 0.42 : 1)
+                .allowsHitTesting(!searchKeyboardBlocked)
+            // 权限提示卡画在搜索药丸原位，和空页提示同款，不被上面的虚化影响。
+            accessibilityHint
             // 空页时在药丸该在的位置画一行引导（不再有拖入提示卡）。
             emptyHint
             // 下拉刷新式翻页提示：贴着被拉出的那一端，拉够变「松开翻页」。
@@ -1309,6 +1316,65 @@ struct RingView: View {
         }
     }
 
+    /// 辅助功能权限提示：搜索键盘钩子装不上时，搜索药丸不画（本来也用不了），
+    /// 在它的位置画一张和空页提示同款的玻璃卡，其余药丸虚化退到背景。
+    /// 这样说明文字有地方铺开，不会再挤在药丸图标上挡字。
+    @ViewBuilder
+    private var accessibilityHint: some View {
+        if searchKeyboardBlocked {
+            // 画在弧顶（当前焦点），也就是搜索药丸原先所在的位置。
+            let a = layout.arcAngle(for: 0)
+            let p = arcPoint(a)
+            // 贴左/右时把卡片放到药丸那条中线上，避开外侧刻度带；
+            // 贴上下时仍用原来的小幅内移。和 emptyHint 同一套定位。
+            let inset: CGFloat = (layout.edge == .left || layout.edge == .right)
+                ? metrics.chipWidth / 2 : 26
+            let cx: CGFloat = layout.edge == .left ? p.x + inset
+                            : layout.edge == .right ? p.x - inset : p.x
+            let cy: CGFloat = layout.edge == .bottom ? p.y - inset
+                            : layout.edge == .top ? p.y + inset : p.y
+            VStack(spacing: 8) {
+                Text(L("需辅助功能权限"))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(chipInk.opacity(0.9))
+                Text(L("开启后可搜索应用"))
+                    .font(.system(size: 11.5, weight: .regular))
+                    .foregroundStyle(chipInk.opacity(0.62))
+                    .multilineTextAlignment(.center)
+                Button { onOpenAccessibility() } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 10, weight: .bold))
+                        Text(L("去开启"))
+                            .font(.system(size: 12.5, weight: .medium))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 4.5)
+                    .background(Capsule().fill(Color.blue))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+            }
+            .padding(.vertical, 12)
+            .padding(.horizontal, 14)
+            .frame(width: 170)
+            .background { ChipBackdrop(radius: metrics.chipRadius, theme: dialAppearance.theme, scheme: scheme).equatable() }
+            .overlay {
+                RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
+                    .strokeBorder(dialAppearance.theme == .native
+                                    ? ink.opacity(scheme == .dark ? 0.10 : 0.08)
+                                    : dialAppearance.theme.chipStroke.opacity(0.55), lineWidth: 0.6)
+            }
+            .shadow(color: .black.opacity(scheme == .dark ? 0.26 : 0.14), radius: 12, y: 4)
+            .position(x: cx, y: cy)
+            // 药丸按离焦距离设了最高 100 的 zIndex，这张卡必须压过它们。
+            .zIndex(200)
+            // 权限没开时搜索药丸不画，空页提示也不该跟着冒出来（会和本卡重叠）。
+        }
+    }
+
     /// 空页提示：始终保底一页，所以当这页没勾任何 app 时，在药丸该在的位置
     /// 画一行字 + 按钮，点一下打开设置的「面板」页去勾选 app。刻度是盘的一部分照常画。
     /// 文字块和 app 药丸用同一套玻璃底（ChipBackdrop），不直接浮在空里。
@@ -1317,7 +1383,7 @@ struct RingView: View {
         // 每页第 0 槽是搜索药丸，所以「只剩它」就等于没有内容（空页 / 搜索无结果）。
         // 子目录例外：那里没有搜索药丸，空目录就是 items 为空。
         let onlySearch = items.count == 1 && items.first?.kind == .search
-        if items.isEmpty || onlySearch {
+        if !searchKeyboardBlocked && (items.isEmpty || onlySearch) {
             // 避开第 0 槽的搜索药丸，画在第 1 颗之后。
             let a = layout.arcAngle(for: metrics.chipStep * 1.4)
             let p = arcPoint(a)
@@ -1601,7 +1667,11 @@ struct RingView: View {
                 ForEach(low...high, id: \.self) { idx in
                     // 空档区不画药丸：焦点经过这段时弧上是空的，
                     // 保证旧页退干净之前新页不会露头，不会两页并排。
-                    if stripGapRange?.contains(idx) != true {
+                    // 缺辅助功能权限时搜索药丸不画：它用不了，让位给提示卡。
+                    // 只在静止盘面上跳过；翻页过渡期照常画，免得带子索引错位。
+                    let skipSearch = searchKeyboardBlocked && stripItems == nil
+                                     && displayItems[idx].kind == .search
+                    if stripGapRange?.contains(idx) != true && !skipSearch {
                     let rel = (CGFloat(idx) - focus) * step
                     let ratio = abs(rel)
                     if ratio < half {
@@ -1911,34 +1981,6 @@ struct RingView: View {
             .scaleEffect(isSelected ? 1.02 : 0.90 + 0.08 * vis)
                     .opacity(vis)
                     .zIndex(2)
-
-                // 键盘钩子没装上（缺辅助功能权限）：输入框能点开但打字全无反应。
-                // 盖一条提示 + 跳转按钮，点击直达系统设置的辅助功能页。
-                // zIndex 3 压在 NSTextField 之上；这是 ZStack 里的兄弟视图，
-                // 不是嵌在药丸 Button 内，所以按钮点击不会被 onLaunch 吞掉。
-                if searchKeyboardBlocked {
-                    // 提示占满整颗药丸（~140pt），不沿输入框 textWidth（~79pt）——
-                    // 那点宽度放不下「需辅助功能权限 + 去开启」，会被截掉。
-                    // 盖住图标没关系：没权限时搜索本就用不了。
-                    HStack(spacing: 6) {
-                        Text(L("需辅助功能权限"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(dialAppearance.theme == .native
-                                             ? ink : Color(dialAppearance.theme.chipText))
-                            .lineLimit(1)
-                        Button { onOpenAccessibility() } label: {
-                            Text(L("去开启"))
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .underline()
-                        }
-                        .buttonStyle(.plain)
-                        .focusEffectDisabled()
-                        .foregroundStyle(Color.accentColor)
-                    }
-                    .frame(width: w, height: h)
-                    .opacity(vis)
-                    .zIndex(3)
-                }
             }
         }
         .rotationEffect(chipRotation)

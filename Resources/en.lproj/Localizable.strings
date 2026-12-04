@@ -220,6 +220,7 @@
 
 /* 搜索键盘权限提示 */
 "需辅助功能权限" = "Accessibility permission required";
+"开启后可搜索应用" = "Enable to search your apps";
 "去开启" = "Enable";
 
 /* 刻度样式 */
