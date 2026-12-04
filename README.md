@@ -4,7 +4,7 @@
 
 # Sidle
 
-**贴边拨盘启动器 · 11,200 行纯原生 SwiftUI · 零第三方依赖**
+**贴边拨盘启动器 · 12,000 行纯原生 SwiftUI · 零第三方依赖**
 
 鼠标甩到屏幕边缘停一下，拨盘从边上滑出来，滚一下就切 App。
 
@@ -80,7 +80,7 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 
 ### 自定义、备份与外部调用
 
-- 设置里可改：吸附位置（左右各上中下）、尺寸、触发停留、整盘磨砂背景、刻度弧玻璃、拨盘主题、主题色、动效样式（流光 / 呼吸）、滚动音效与音量音色、开机启动、常驻显示
+- 设置里可改：吸附位置（左右各上中下）、尺寸、触发停留、圆盘背景（透明 / 刻度玻璃 / 整盘磨砂）、拨盘主题、页面配色（可逐页自定义）、动效样式（流光 / 呼吸）、滚动音效与音量音色、开机启动、常驻显示
 - 设置 › 关于 可导出 / 导入配置备份（`.sidleconfig`）：页面收藏、改名、使用记录和全部偏好打成一份 JSON（`format: "SidleConfig"`, `version: 1`），重装或换机后导入即可恢复；`~/Sidle 收藏/` 里的实际文件另行保留，不进备份包
 - URL scheme `sidle://`：`sidle://open` 呼出拨盘；`sidle://page/<页 id 或页名>` 打开指定页；`sidle://launch/<bundleID 或 App 名>` 直接启动 App。中文参数需百分号编码（如 `sidle://page/%E6%9C%80%E8%BF%91%E4%BD%BF%E7%94%A8`）
 
@@ -95,22 +95,22 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 
 | 文件 | 行数 | 职责 |
 | --- | ---: | --- |
-| `Sources/RingView.swift` | 2,391 | 拨盘与药丸的视图层、布局、动画、七套拨盘主题 |
-| `Sources/Settings.swift` | 2,237 | 设置窗口与三个页签、偏好读写、胶囊控件、主题定义、关于页 |
-| `Sources/RingController.swift` | 1,916 | 拨盘状态机：贴边轮询、面板生命周期、滚动物理、启动与切页 |
-| `Sources/Panels.swift` | 896 | 页模型、自动页（全部 / 最近 / 常用）、收藏目录、文件收纳 |
+| `Sources/RingView.swift` | 2,618 | 拨盘与药丸的视图层、布局、动画、七套拨盘主题 |
+| `Sources/Settings.swift` | 2,449 | 设置窗口与三个页签、偏好读写、胶囊控件、主题定义、关于页 |
+| `Sources/RingController.swift` | 2,136 | 拨盘状态机：贴边轮询、面板生命周期、滚动物理、启动与切页 |
+| `Sources/Panels.swift` | 909 | 页模型、自动页（全部 / 最近 / 常用）、收藏目录、文件收纳 |
 | `Sources/DropCoordinator.swift` | 787 | 拖入 / 拖出判定、落点模式与落点指示 |
-| `Sources/Geometry.swift` | 511 | 吸附锚点、拨盘几何、滚动物理内核、应用扫描与图标 |
-| `Sources/App.swift` | 429 | 入口、菜单栏项、关于 / 更新检查、URL scheme 路由 |
+| `Sources/Geometry.swift` | 590 | 吸附锚点、拨盘几何、滚动物理内核、应用扫描与图标 |
+| `Sources/App.swift` | 433 | 入口、菜单栏项、关于 / 更新检查、URL scheme 路由 |
 | `Sources/NativeGlass.swift` | 406 | `NSGlassEffectView` 私有 variant 封装与材质回退 |
 | `Sources/PanelViews.swift` | 377 | 拨盘面板、宿主视图与拖出依赖 |
+| `Sources/SearchCoordinator.swift` | 375 | 搜索态：键盘捕获、输入框、结果投影 |
 | `Sources/Onboarding.swift` | 371 | 首次引导与「使用指南」窗口（四页） |
-| `Sources/SearchCoordinator.swift` | 337 | 搜索态：键盘捕获、输入框、结果投影 |
 | `Sources/ItemActions.swift` | 209 | 药丸右键菜单、双击改名 |
-| `Sources/ConfigTransfer.swift` | 178 | `.sidleconfig` 导出 / 导入与校验 |
+| `Sources/ConfigTransfer.swift` | 197 | `.sidleconfig` 导出 / 导入与校验 |
 | `Sources/HotKeyManager.swift` | 107 | Carbon 全局热键 |
 | `Sources/Localization.swift` | 28 | `L()` 文案查表与语言判定 |
-| 合计 | **11,180** | 单模块，无 SPM 依赖，无第三方库 |
+| 合计 | **11,992** | 单模块，无 SPM 依赖，无第三方库 |
 
 另有 `Tests/main.swift`（80 条纯函数断言）与 `tools/check_localization.py`（构建时检查缺译），不编进 App。
 
