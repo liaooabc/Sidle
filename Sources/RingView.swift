@@ -63,6 +63,9 @@ final class Wheel: ObservableObject {
     /// 是否正在惯性滑行。松手后由 releaseToCoast 启动，
     /// cur 指数逼近 `coastTarget`（投影吸附后的整数格）。
     private var coasting = false
+    /// 跨格反馈用：惯性阶段手指已经离开触控板，震动传不到手上，
+    /// 这时候再发请求纯属白占系统触觉队列。
+    var isCoasting: Bool { coasting }
     /// 投影落点：松手瞬间由 `target + v0·τ` 投影并吸附到最近整数格。
     private var coastTarget: CGFloat = 0
     /// iOS `.normal` = 0.998 /ms → τ = -1/ln(0.998) = 0.499s。

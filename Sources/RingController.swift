@@ -1327,20 +1327,35 @@ final class RingController {
     }
 
     /// 跨格发声：只在竖向滚 app 的帧推进里调用。cur 的整数部分变了才算跨过一格。
-    /// 节流 35ms——60ms 时一甩到底会把好几格压成一下，手感上等于丢震；
-    /// 35ms 大约还能容纳 28 格/秒，正常快滑逐格跟得上，再快才会合并。
+    ///
+    /// 惯性滑行阶段整段跳过：触控板的震动得靠手指压着才能感觉到，松手甩出去
+    /// 之后手指已经离板，震了也白震——而且高频无效请求会挤占系统触觉队列，
+    /// 把下一段「手指在板上」的真实反馈也拖弱。跳过时同步 lastTickIndex，
+    /// 免得滑行结束后补发一串。
+    ///
+    /// 节流 18ms：慢滑每格间隔远大于它，等于不节流；快拖时手指还在板上那
+    /// 一百多毫秒能连续给震，手感是连续的，而不是被压成一下。
     private func tickIfCrossed() {
         let index = Int(wheel.cur.rounded())
+        guard !wheel.isCoasting else {
+            lastTickIndex = index
+            return
+        }
         guard index != lastTickIndex else { return }
         let now = Date()
-        guard now.timeIntervalSince(lastTickTime) > 0.035 else { return }
+        guard now.timeIntervalSince(lastTickTime) > 0.018 else { return }
+        let crossed = abs(index - lastTickIndex)
         lastTickIndex = index
         lastTickTime = now
         // 触觉跟音效是独立开关：音效关掉也要给触觉，所以放在 soundEnabled 的
         // guard 之前——否则「关音效、留触觉」的用户什么都拿不到。
         // 只在有 Force Touch 触控板时有感，外接鼠标无感（系统静默跳过）。
         if hapticEnabled {
-            NSHapticFeedbackManager.defaultPerformer.perform(tickHaptic, performanceTime: .now)
+            // 一帧跨两格以上说明是在快速拖动：升级成重一档的 .generic，
+            // 快速运动中一次强震比两次弱震更容易被感知到。
+            let pattern: NSHapticFeedbackManager.FeedbackPattern =
+                crossed >= 2 ? .generic : tickHaptic
+            NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
         }
         guard soundEnabled, let sound = tickSound else { return }
         sound.volume = soundVolume
