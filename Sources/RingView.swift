@@ -1185,9 +1185,7 @@ struct RingView: View {
     /// 下面 4 颗、上面空 4 格」，滚到最后一个反过来。所以到端头时让整盘
     /// （药丸 + 指针一起）往外滑几格，选中那颗就贴到弧的端头上，两头不空。
     private var focusPosition: CGFloat {
-        // rubber 不再预滚：拉伸阶段药丸停在旧页原位，那一段位移留给翻页动画
-        // 一起走，松手后能看到药丸从端头一路滚进来，而不是"一翻页就接上"。
-        metrics.focusPosition(cur: cur, rubber: 0, count: items.count)
+        metrics.focusPosition(cur: cur, rubber: rubber, count: items.count)
     }
 
     @Environment(\.colorScheme) private var scheme
@@ -1451,8 +1449,8 @@ struct RingView: View {
         let rt = metrics.tickRadius
         // 整盘跟着拨盘转过的角。刻度是刻在盘上的，所以永远铺满整个可见扇区，
         // 只在两端进出——不能像固定序号那样整片滑出可视范围后全部消失。
-        // 和药丸一样不再吃 rubber：拉伸阶段整盘停住，把位移留给翻页动画。
-        let dial = -cur * metrics.chipStep
+        // rubber 让整盘沿弧多转出去一点（橡皮筋），和药丸的 focusPosition 同步。
+        let dial = -(cur + rubber) * metrics.chipStep
         let step = metrics.tickStep
         // 刻度带和药丸带是两条平行的带，端头要齐平。药丸是**按颗离散**排的：
         // 最外那颗的中心落在 floor(chipSpan/chipStep) 颗处，再加半颗高度才是
@@ -1527,7 +1525,7 @@ struct RingView: View {
     /// chipSpan 当边界——那样上下会各多出一截空气。
     private var ticksClassic: some View {
         let rt = metrics.tickRadius
-        let dial = -cur * metrics.chipStep
+        let dial = -(cur + rubber) * metrics.chipStep
         let step = metrics.tickStep
         let outerIndex = (metrics.chipSpan / metrics.chipStep).rounded(.down)
         let chipEdgeY = metrics.arcRadius * sin(outerIndex * metrics.chipStep) + metrics.chipHeight / 2

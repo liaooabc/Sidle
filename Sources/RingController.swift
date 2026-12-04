@@ -271,8 +271,8 @@ final class RingController {
     /// 短到看不出停顿，又不至于两页同框。
     private let stripMarkA: CGFloat = 0.49
     private let stripMarkB: CGFloat = 0.51
-    /// 滚动时长：拉伸阶段不再预滚，位移并进动画后行程约 6 格。
-    /// 零重叠的串行交接在 0.6s 显得拖，压到 0.45s 仍看得清旧退新进。
+    /// 滚动时长：拉伸预滚照旧，行程约 4 格。零重叠的串行交接在 0.6s 显得拖，
+    /// 压到 0.45s 明显加快，仍看得清旧页退干净、新页才进。
     private let stripDuration: TimeInterval = 0.45
 
     // 边界「下拉刷新式续翻」：最近一次有位移的滚动输入时刻。
@@ -1564,9 +1564,7 @@ final class RingController {
 
         // 滚动带子的起点必须在换数据前抓：旧页的焦点位置 + 旧页内容。
         // 焦点用带子坐标（旧页在带子里的起点是 0），这样第一帧与翻页前完全重合。
-        // rubber 不计入：拉伸阶段药丸停在原位，动画起点要与那一帧重合，
-        // 把 rubber 那段位移并进滚动里走完，而不是松手就"接上"。
-        let oldFocus = metrics.focusPosition(cur: wheel.cur, rubber: 0,
+        let oldFocus = metrics.focusPosition(cur: wheel.cur, rubber: wheel.rubber,
                                              count: page.items.count)
         let oldItems = page.items
 
