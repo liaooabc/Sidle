@@ -271,8 +271,9 @@ final class RingController {
     private let stripMarkA: CGFloat = 0.49
     private let stripMarkB: CGFloat = 0.51
     /// 滚动时长：一页弧长 8~10 格，要能看清药丸从弧的一端铺到另一端。
-    /// 0.55s 还是太快，放慢到 0.9s；连翻靠帧循环接力，不会堆在一起。
-    private let stripDuration: TimeInterval = 0.9
+    /// 0.9s 走完整行程显得拖（之前嫌 0.55s 快是行程被夹住、只闪一小段），
+    /// 现在行程完整且零重叠，压到 0.6s 既有来向又不磨蹭。
+    private let stripDuration: TimeInterval = 0.6
 
     // 边界「下拉刷新式续翻」：最近一次有位移的滚动输入时刻。
     // 鼠标滚轮没有 phase，靠它判断「停手了」；触控板走 .ended/.cancelled。
