@@ -1423,7 +1423,9 @@ struct RingView: View {
         // 刻度半径比药丸小，同样的纵向高度要用更大的角（asin 反算）。
         let outerIndex = (metrics.chipSpan / metrics.chipStep).rounded(.down)
         let chipEdgeY = metrics.arcRadius * sin(outerIndex * metrics.chipStep) + metrics.chipHeight / 2
-        let reach = min(metrics.tickSpan, asin(min(1, chipEdgeY / rt)))
+        // 再往里收两根刻度（tickStep = chipStep/2，所以正好是一颗药丸的高度）：
+        // 齐平到药丸外沿时端头那几根已经很淡，留白反而更干净。
+        let reach = max(0, min(metrics.tickSpan, asin(min(1, chipEdgeY / rt))) - 2 * step)
         let count = Int(ceil(reach / step)) + 2
         // 用「刻度序号」定位：rel = i*step + dial，序号随盘连续移动，
         // 长刻度的身份也跟着刻度走，不会在换序号时闪。
