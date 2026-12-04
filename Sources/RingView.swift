@@ -1276,12 +1276,18 @@ struct RingView: View {
             ticks
             // 药丸照常显示；文件拖入时盘上临时摆的「添加文件」落点也是一颗普通药丸。
             // 搜索态不再另画浮层：搜索药丸本身就是原生输入框的位置。
-            // 缺辅助功能权限时搜索药丸让位给提示卡，其余药丸虚化退到背景——
-            // 搜索本来就用不了，别再让一行小字挤在药丸图标上。
-            chips
-                .blur(radius: searchKeyboardBlocked ? 3 : 0)
-                .opacity(searchKeyboardBlocked ? 0.42 : 1)
-                .allowsHitTesting(!searchKeyboardBlocked)
+            // 缺辅助功能权限时其余药丸虚化退到背景，让位给提示卡。
+            // 注意：blur/opacity/hitTest 只在拦截时套。不能常驻哪怕 radius=0——
+            // SwiftUI 会为整层建离屏合成，而 chips 是滚动时每帧重建的最快路径，
+            // 多一次合成就掉帧，触控板 1:1 跟手的手感立刻变钝。
+            if searchKeyboardBlocked {
+                chips
+                    .blur(radius: 3)
+                    .opacity(0.42)
+                    .allowsHitTesting(false)
+            } else {
+                chips
+            }
             // 权限提示卡画在搜索药丸原位，和空页提示同款，不被上面的虚化影响。
             accessibilityHint
             // 空页时在药丸该在的位置画一行引导（不再有拖入提示卡）。
