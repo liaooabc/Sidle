@@ -435,6 +435,11 @@ final class DialAppearance: ObservableObject {
     @Published var motionStyle: MotionStyle {
         didSet { UserDefaults.standard.set(motionStyle.rawValue, forKey: PrefKey.motionStyle) }
     }
+    /// 刻度样式：紧凑（中间一簇、两端渐短）/ 经典（通栏、等长、靠透明度渐隐）。
+    /// 缺省=紧凑。两套实现都在 RingView 里，切了即时重绘。
+    @Published var tickStyle: TickStyle {
+        didSet { UserDefaults.standard.set(tickStyle.rawValue, forKey: PrefKey.tickStyle) }
+    }
     /// 拨盘主题预设：缺省=原生。非原生主题会覆盖整盘底色、刻度、选中环等配色。
     @Published var theme: DialTheme {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: PrefKey.dialTheme) }
@@ -453,6 +458,8 @@ final class DialAppearance: ObservableObject {
         // 动效样式：没存过 = 流光。
         motionStyle = MotionStyle(rawValue: defaults.string(forKey: PrefKey.motionStyle) ?? "")
             ?? .flow
+        // 刻度样式：没存过 = 紧凑（当前定版）。
+        tickStyle = TickStyle(rawValue: defaults.string(forKey: PrefKey.tickStyle) ?? "") ?? .compact
         // 拨盘主题：没存过 = 原生。
         theme = DialTheme(rawValue: defaults.string(forKey: PrefKey.dialTheme) ?? "") ?? .native
     }
@@ -470,6 +477,8 @@ final class DialAppearance: ObservableObject {
         // 动效样式：没存过 = 流光。
         motionStyle = MotionStyle(rawValue: defaults.string(forKey: PrefKey.motionStyle) ?? "")
             ?? .flow
+        // 刻度样式：没存过 = 紧凑（当前定版）。
+        tickStyle = TickStyle(rawValue: defaults.string(forKey: PrefKey.tickStyle) ?? "") ?? .compact
         // 拨盘主题：没存过 = 原生。
         theme = DialTheme(rawValue: defaults.string(forKey: PrefKey.dialTheme) ?? "") ?? .native
     }
@@ -1409,7 +1418,17 @@ struct RingView: View {
 
     // MARK: 刻度
 
+    /// 刻度：两套完整实现，按设置里的「刻度样式」切换。
+    /// 用 @ViewBuilder 而不是 AnyView——分支里的泛型类型能保留，重绘开销更小。
+    @ViewBuilder
     private var ticks: some View {
+        switch dialAppearance.tickStyle {
+        case .compact: ticksCompact
+        case .classic: ticksClassic
+        }
+    }
+
+    private var ticksCompact: some View {
         let rt = metrics.tickRadius
         // 整盘跟着拨盘转过的角。刻度是刻在盘上的，所以永远铺满整个可见扇区，
         // 只在两端进出——不能像固定序号那样整片滑出可视范围后全部消失。
@@ -1475,6 +1494,71 @@ struct RingView: View {
                         .stroke(themeEdge.opacity(0.45), lineWidth: 0.9)
                 )
                 .frame(width: tickLineLength * 1.15, height: 3.9)
+                .rotationEffect(.radians(angle))
+                .position(x: center.x + cos(angle) * rt, y: center.y + sin(angle) * rt)
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// 经典刻度：刻度重做之前的那套——铺满整条药丸带、几乎等长，
+    /// 只靠透明度向两端渐隐，当前项靠弧顶那根更长的定标刻度认。
+    ///
+    /// 保留原版的辨识特征（通栏、长度只缩 12%、1.6 次幂渐隐），但范围
+    /// 用和紧凑版同一套反算：按最外那颗药丸的外沿取，不再拿连续的
+    /// chipSpan 当边界——那样上下会各多出一截空气。
+    private var ticksClassic: some View {
+        let rt = metrics.tickRadius
+        let dial = -(cur + rubber) * metrics.chipStep
+        let step = metrics.tickStep
+        let outerIndex = (metrics.chipSpan / metrics.chipStep).rounded(.down)
+        let chipEdgeY = metrics.arcRadius * sin(outerIndex * metrics.chipStep) + metrics.chipHeight / 2
+        let half = min(metrics.tickSpan, asin(min(1, chipEdgeY / rt)))
+        // 淡出起点跟药丸同一比例（chipFade / chipSpan），两端才不会比药丸露得多。
+        let fadeStart = metrics.chipFade / metrics.chipSpan
+        let count = Int(ceil(half / step)) + 2
+        let base = Int((-dial / step).rounded())
+
+        return ZStack(alignment: .topLeading) {
+            ForEach((base - count)...(base + count), id: \.self) { i in
+                let rel = CGFloat(i) * step + dial
+                if abs(rel) <= half {
+                    let a = layout.arcAngle(for: rel)
+                    let t = abs(rel) / half
+                    // dim 让中段实、两端略短；长度只缩 12%，保住「通栏」的观感。
+                    let dim = 1 - t * t
+                    // 端头虚化：fadeStart 之前原样，之后按 1.6 次幂渐隐到 0。
+                    // 不然一列实线一直顶到扇区尽头，比药丸还抢眼。
+                    let tail = max(0, (t - fadeStart) / (1 - fadeStart))
+                    let vis = pow(1 - tail, 1.6)
+                    // 浅色模式下黑刻度压在亮底上会显淡一截，起点抬到 0.75、
+                    // 最深那根直接到实黑；深色模式反过来。
+                    let inkBase: Double = scheme == .dark ? 0.42 : 0.75
+                    let gain: Double = scheme == .dark ? 0.48 : 0.25
+                    let w = tickLineLength * (0.88 + 0.12 * dim)
+                    let h = abs(i) % 3 == 0 ? 3.9 : tickLineWeight
+                    let bodyAlpha = (inkBase + gain * dim) * vis
+                    Capsule()
+                        .fill(themeInk.opacity(bodyAlpha))
+                        .overlay(
+                            Capsule()
+                                .stroke(themeEdge.opacity(bodyAlpha * 0.55), lineWidth: 0.9)
+                        )
+                        .frame(width: w, height: h)
+                        .rotationEffect(.radians(a))
+                        .position(x: center.x + cos(a) * rt, y: center.y + sin(a) * rt)
+                }
+            }
+            // 固定中心刻度：弧顶定标，比普通刻度长、更实。
+            // 取色跟紧凑版同一套（tickAccent）：主题色开着就是页面色、
+            // 关掉回墨色。原版这里是写死的墨色，但那样切到经典样式后
+            // 「页面主题色」开关就完全没效果了，两个样式之间会断档。
+            Capsule()
+                .fill(tickAccent.opacity(0.9))
+                .overlay(
+                    Capsule()
+                        .stroke(themeEdge.opacity(scheme == .dark ? 0.5 : 0.55), lineWidth: 0.9)
+                )
+                .frame(width: tickLineLength * 1.7, height: 3.9)
                 .rotationEffect(.radians(angle))
                 .position(x: center.x + cos(angle) * rt, y: center.y + sin(angle) * rt)
         }

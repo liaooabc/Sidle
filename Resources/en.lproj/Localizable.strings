@@ -245,3 +245,9 @@
 /* 搜索键盘权限提示 */
 "需辅助功能权限" = "Accessibility permission required";
 "去开启" = "Enable";
+
+/* 刻度样式 */
+"刻度样式" = "Tick Style";
+"紧凑" = "Compact";
+"经典" = "Classic";
+"紧凑：刻度收成药丸带中间一簇，两端同时变短变淡，当前项用页面主题色标出。经典：铺满整条药丸带、几乎等长，只靠透明度向两端渐隐，当前项靠弧顶那根更长的定标刻度认。" = "Compact: ticks cluster over the chips, shortening and fading toward both ends, with the current item marked in the page accent color. Classic: ticks span the whole chip band at nearly equal length, fading toward the ends by opacity alone, with the current item marked by a longer tick at the top of the arc.";

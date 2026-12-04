@@ -34,6 +34,8 @@ enum PrefKey {
     static let persistent = "orbit.persistent"
     /// 全局动效样式：选中药丸与拖放提示条共用。缺省=流光。
     static let motionStyle = "orbit.motionStyle"
+    /// 刻度样式：紧凑（中间一簇、两端渐短）/ 经典（通栏、等长、透明度渐隐）。缺省=紧凑。
+    static let tickStyle = "orbit.tickStyle"
 }
 
 /// 滚动音效音色：直接用系统自带音效，rawValue 是 /System/Library/Sounds 下的文件名（不含扩展名）。
@@ -93,6 +95,22 @@ enum MotionStyle: String, CaseIterable {
         case .off: return L("关闭")
         case .flow: return L("流光")
         case .breath: return L("呼吸")
+        }
+    }
+}
+
+/// 刻度样式。两套都是完整实现，用户自己挑：
+/// - 紧凑（当前默认）：收成药丸带中间一簇，两端同时变短变淡，当前项用页面主题色标出。
+/// - 经典（刻度重做前的版本）：铺满药丸带、几乎等长，只靠透明度向两端渐隐，
+///   当前项靠弧顶那根更长的定标刻度认。
+enum TickStyle: String, CaseIterable {
+    case compact = "compact"
+    case classic = "classic"
+
+    var title: String {
+        switch self {
+        case .compact: return L("紧凑")
+        case .classic: return L("经典")
         }
     }
 }
@@ -455,6 +473,13 @@ final class SettingsStore: ObservableObject {
             controller?.dialAppearance.motionStyle = motionStyle
         }
     }
+    /// 刻度样式：紧凑 / 经典，读写同一个 DialAppearance（它自己落盘）。
+    @Published var tickStyle: TickStyle = .compact {
+        didSet {
+            guard ready else { return }
+            controller?.dialAppearance.tickStyle = tickStyle
+        }
+    }
     /// 拨盘主题：读写同一个 DialAppearance（它自己落盘并驱动拨盘重绘）。
     @Published var dialTheme: DialTheme = .native {
         didSet {
@@ -501,6 +526,7 @@ final class SettingsStore: ObservableObject {
         dialTickGlass = controller.dialAppearance.tickGlass
         themeColor = controller.dialAppearance.themeColor
         motionStyle = controller.dialAppearance.motionStyle
+        tickStyle = controller.dialAppearance.tickStyle
         dialTheme = controller.dialAppearance.theme
         // 外观在 bind 时应用一次（无动画、无需等设置面板打开）。
         let raw = UserDefaults.standard.string(forKey: PrefKey.appearance) ?? ""
@@ -945,6 +971,14 @@ struct SettingsView: View {
                             .controlSize(.small)
                     }
                     captionText(L("给刻度那圈单独垫一块同款液态玻璃，深浅混搭的壁纸上刻度更清楚。默认关闭；开启后会跟整盘磨砂叠在一起。"))
+                    rowDivider
+                    settingRow(L("刻度样式")) {
+                        CapsuleSegmented(options: TickStyle.allCases,
+                                         title: { $0.title },
+                                         selection: $store.tickStyle)
+                            .frame(width: 190)
+                    }
+                    captionText(L("紧凑：刻度收成药丸带中间一簇，两端同时变短变淡，当前项用页面主题色标出。经典：铺满整条药丸带、几乎等长，只靠透明度向两端渐隐，当前项靠弧顶那根更长的定标刻度认。"))
                     rowDivider
                     settingRow(L("页面主题色")) {
                         Toggle(L("页面主题色"), isOn: $store.themeColor)
