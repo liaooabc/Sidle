@@ -93,6 +93,11 @@ enum Anchor: String, CaseIterable, Identifiable {
 
 /// 全部尺寸都从参考视频量出来的比例换算：刻度弧半径 701 / 面板宽 1045 = 0.67，
 /// 药丸弧半径 884 / 刻度弧 701 = 1.26，刻度角跨度 ±32°，药丸角间距约 6°。
+///
+/// 2026-12-04 弧度调弯：视觉上的「弯」只由角跨度决定——同样半径下跨度越大，
+/// 两端的药丸倾斜越多；只缩半径不放大跨度，整盘只是变小，还是直的。
+/// 所以半径 400→250 的同时把药丸跨度 28.6°→40.1°，保持可见 9 颗、跟手比例
+/// 46.4pt/颗不变，窗口只短 25pt、深 30pt。
 struct RingMetrics: Equatable {
     /// 药丸最大宽度（真实宽度按名字长度自适应，够放图标 + 名字即可，别拖一长条）。
     var chipWidth: CGFloat = 178
@@ -105,7 +110,9 @@ struct RingMetrics: Equatable {
     var searchWidth: CGFloat { chipWidth * 0.79 }
 
     /// 刻度弧半径（弦长决定卡片高度）。
-    var tickRadius: CGFloat = 400
+    /// 250：原 400 弧在 9 颗宽度里几乎是直线。缩到 250 后曲率明显，
+    /// 药丸沿弧转 ±40°，才看得出是「拨盘」而不是一竖排列表。
+    var tickRadius: CGFloat = 250
     /// 一根刻度沿半径方向的长度。
     var tickLength: CGFloat = 16
     /// 相邻两根刻度的角间距。取药丸间距的一半（动态算，不写死）——这样每颗 app
@@ -114,18 +121,19 @@ struct RingMetrics: Equatable {
     var tickStep: CGFloat { chipStep / 2 }
     /// 刻度可见半角。别只跟药丸一起缩：刻度的半径比药丸弧小 16%，
     /// 收同样的角度，刻度带会比药丸带短，弧就框不住两头。
-    /// 0.60：配合 chipSpan 0.50 把窗口沿边加长，装得下 9 颗药丸。
-    var tickSpan: CGFloat = 0.60
+    /// 0.88：配合 chipSpan 0.70，覆盖药丸带的弦长（刻度弧更靠里，要更大的角）。
+    var tickSpan: CGFloat = 0.88
 
     /// 指针红条 / 滚动条蓝线的统一粗细，两处一定同宽。
     var pointerWeight: CGFloat = 4
 
-    /// 药丸可见半角（含淡出区间）。弧跨度决定一次能看到几个图标，
-    /// 太小只能看到 4~5 个，显得空。
-    /// 0.50：可见 9 颗（原 0.41 只有 7 颗）。淡出同步外移，两端仍自然收尾。
-    var chipSpan: CGFloat = 0.50
-    /// 从这个角开始淡出。随 chipSpan 一起放大，保证中间 7 颗全实、两端渐隐。
-    var chipFade: CGFloat = 0.35
+    /// 药丸可见半角（含淡出区间）。弧跨度决定一次能看到几个图标。
+    /// 0.70（±40.1°）：原 0.50 在 R448 上太接近直线；半径缩到 298 后
+    /// 用 0.70 保持可见 9 颗，同时两端倾斜到 40°。
+    var chipSpan: CGFloat = 0.70
+    /// 从这个角开始淡出。0.50：中间 ±0.50 全实（约 6.4 颗），
+    /// 最后 1.3 颗渐隐收尾，跟 chipSpan 0.70 配套。
+    var chipFade: CGFloat = 0.50
     /// 滚到第一个 / 最后一个时，整盘还能往外滑的槽位数（单位：颗）。
     ///
     /// 选中项永远吊在弧顶的话，滚到头就是「中间一颗、下面填满、上面空四格」，
@@ -134,9 +142,9 @@ struct RingMetrics: Equatable {
     var edgePad: CGFloat = 3
 
     /// 刻度弧顶点距卡片内边缘的距离。
-    /// 得留够弧的弓高（r·(1-cos tickSpan) ≈ 61pt），否则弧的两端会跑到窗口外，
+    /// 得留够弧的弓高（r·(1-cos tickSpan) ≈ 90pt），否则弧的两端会跑到窗口外，
     /// 刻度带和滚动条都会在上下两端被切掉。
-    var apexInset: CGFloat = 58
+    var apexInset: CGFloat = 88
     /// 刻度弧顶点到药丸贴弧边的距离（中间放指针）。
     /// 48：让药丸这一组整体贴近刻度带，别留出一大截空白（旧值 64 显得离刻度远）。
     var gap: CGFloat = 48
@@ -155,8 +163,14 @@ struct RingMetrics: Equatable {
 
     /// 卡片深度（从屏幕边往里长多少）。
     var depth: CGFloat { apexInset + gap + chipWidth + cardPadding }
-    /// 卡片长度（沿屏幕边多长）。
-    var length: CGFloat { 2 * tickRadius * sin(tickSpan) + cardPadding * 2 }
+    /// 卡片长度（沿屏幕边多长）。取刻度带和药丸带中更长的那个：
+    /// 药丸带 = 弧弦长 + 一颗药丸的高度（否则两端的药丸会被窗口裁掉），
+    /// 刻度带 = 刻度弧弦长。半径一改这两者的相对长短会互换，必须动态比。
+    var length: CGFloat {
+        let tickSide = 2 * tickRadius * sin(tickSpan)
+        let chipSide = 2 * arcRadius * sin(chipSpan) + chipHeight
+        return max(tickSide, chipSide) + cardPadding * 2
+    }
 
     func scaled(_ f: CGFloat) -> RingMetrics {
         RingMetrics(chipWidth: chipWidth * f,
