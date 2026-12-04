@@ -407,7 +407,7 @@ final class RingController {
     // MARK: 展开 / 收起
 
     /// 贴边方向的小位移：出场从屏幕外这点距离滑进来，退场滑回去。
-    /// 只动 8pt——Apple 的弹出层主要靠透明度讲故事，位移只是给一个方向暗示，
+    /// 只动 10pt——Apple 的弹出层主要靠透明度讲故事，位移只是给一个方向暗示，
     /// 大了反而显得拖沓。屏幕坐标 AppKit 原点在左下。
     private static func entryOffset(edge: Edge, distance: CGFloat) -> (dx: CGFloat, dy: CGFloat) {
         switch edge {
@@ -418,6 +418,31 @@ final class RingController {
         }
     }
 
+    /// 以「贴着屏幕的那条边」为轴的水平缩放，再叠加贴边方向的位移。
+    ///
+    /// 缩放锚点必须钉在贴边侧：默认以中心缩放时，面板是「从中间鼓出来」，
+    /// 看着像弹窗；锚在边上才是「从屏幕边里长出来」。这里不用改 anchorPoint
+    /// （改它要同步补偿 position，容易跳），而是用矩阵把原点搬到锚点再搬回来：
+    ///   T = Translate(anchor) · Scale · Translate(-anchor)
+    /// 位移放在最外层，不受缩放倍率影响。
+    /// 注意 NSHostingView 是 flipped，AppKit 的 dy 要取反。
+    private static func entryTransform(edge: Edge, size: CGSize,
+                                       offset: (dx: CGFloat, dy: CGFloat),
+                                       scaleX: CGFloat) -> CATransform3D {
+        let anchor: CGPoint
+        switch edge {
+        case .left:   anchor = CGPoint(x: 0, y: size.height / 2)
+        case .right:  anchor = CGPoint(x: size.width, y: size.height / 2)
+        case .bottom: anchor = CGPoint(x: size.width / 2, y: 0)
+        case .top:    anchor = CGPoint(x: size.width / 2, y: size.height)
+        }
+        var t = CATransform3DIdentity
+        t = CATransform3DTranslate(t, anchor.x, anchor.y, 0)
+        t = CATransform3DScale(t, scaleX, 1, 1)
+        t = CATransform3DTranslate(t, -anchor.x, -anchor.y, 0)
+        return CATransform3DTranslate(t, offset.dx, -offset.dy, 0)
+    }
+
     /// 面板进出场动画。两条属性分开走各自最省的通道，都不触发 SwiftUI 重新 layout：
     /// - alpha 走窗口层（AppKit 隐式动画，GPU 合成，不重绘内容）；
     /// - 位移走 backing layer 的 transform（纯渲染变换，窗口 frame 纹丝不动）。
@@ -426,12 +451,12 @@ final class RingController {
     /// 可打断：新动画对同一属性赋值会直接替换在途那条，从当前值接上。
     private func animatePanel(_ panel: RingPanel,
                               alpha: CGFloat,
-                              offset: (dx: CGFloat, dy: CGFloat),
+                              entry: CATransform3D,
                               entering: Bool,
                               duration: TimeInterval,
                               curve: CAMediaTimingFunctionName,
+                              useSpring: Bool,
                               completion: (() -> Void)? = nil) {
-        // NSHostingView 是 flipped，backing layer 坐标系 Y 向下，AppKit 的 dy 要取反。
         guard let layer = panel.contentView?.layer else {
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = duration
@@ -441,8 +466,17 @@ final class RingController {
             }, completionHandler: completion)
             return
         }
-        let displaced = CATransform3DMakeTranslation(offset.dx, -offset.dy, 0)
-        let endModel = entering ? CATransform3DIdentity : displaced
+        let endModel = entering ? CATransform3DIdentity : entry
+        // 打断在途动画（进出快速反复）：把 model 拉到 presentation 当前值再起新动画，
+        // 视觉上从眼前这一帧接上，不会跳回起点。alpha 走 animator() 本身取当前值，
+        // 这里只需处理 transform。
+        if !entering, let pres = layer.presentation() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.transform = pres.transform
+            CATransaction.commit()
+        }
+        layer.removeAnimation(forKey: "panelEntry")
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = duration
             ctx.timingFunction = CAMediaTimingFunction(name: curve)
@@ -457,13 +491,33 @@ final class RingController {
             completion?()
         })
 
-        let anim = CABasicAnimation(keyPath: "transform")
-        anim.fromValue = NSValue(caTransform3D: entering ? displaced : CATransform3DIdentity)
-        anim.toValue = NSValue(caTransform3D: endModel)
-        anim.duration = duration
-        anim.timingFunction = CAMediaTimingFunction(name: curve)
-        anim.fillMode = .forwards
-        anim.isRemovedOnCompletion = false
+        let anim: CAAnimation
+        if useSpring {
+            // 出场用真弹簧：轻微过冲让面板「啪」地落位，而不是匀速滑到位。
+            // ζ = damping / (2·√(mass·stiffness)) = 22 / (2·√220) ≈ 0.74，
+            // 过冲约 0.4%，肉眼看是一下子吸住，不会弹两下。
+            let spring = CASpringAnimation(keyPath: "transform")
+            spring.mass = 1
+            spring.stiffness = 220
+            spring.damping = 22
+            spring.initialVelocity = 0
+            spring.fromValue = NSValue(caTransform3D: entering ? entry : CATransform3DIdentity)
+            spring.toValue = NSValue(caTransform3D: endModel)
+            // settlingDuration 由参数算出来（约 0.3s），比手填时长可靠。
+            spring.duration = spring.settlingDuration
+            spring.fillMode = .forwards
+            spring.isRemovedOnCompletion = false
+            anim = spring
+        } else {
+            let basic = CABasicAnimation(keyPath: "transform")
+            basic.fromValue = NSValue(caTransform3D: entering ? entry : CATransform3DIdentity)
+            basic.toValue = NSValue(caTransform3D: endModel)
+            basic.duration = duration
+            basic.timingFunction = CAMediaTimingFunction(name: curve)
+            basic.fillMode = .forwards
+            basic.isRemovedOnCompletion = false
+            anim = basic
+        }
         layer.add(anim, forKey: "panelEntry")
     }
 
@@ -852,19 +906,23 @@ final class RingController {
         self.panel = panel
         Debug.log("show \(anchor.rawValue) frame=\(frame) size=\(layout.size) center=\(layout.center)")
 
-        // ── 出场动画：只动窗口自己（alpha + 贴边方向 8pt 位移），跟系统弹层同一套机制。
-        // 起点在屏幕外 8pt、全透明，orderFront 的那一刻就已经是「动画第 0 帧」，
-        // 不会再像旧版那样先全尺寸全不透明甩出来、下一帧才补 SwiftUI 淡入。
-        let offset = Self.entryOffset(edge: anchor.edge, distance: 8)
-        // 窗口 frame 一次到位、动画期间纹丝不动；位移交给 layer transform，
+        // ── 出场动画：窗口自己「从贴边的那一侧长出来」。
+        // 起点是贴边 10pt 外、水平压到 94%、全透明；缩放锚点钉在贴边侧，
+        // 所以看起来是从屏幕边缘展开，而不是从中间鼓起。
+        // 窗口 frame 一次到位、动画期间纹丝不动；缩放和位移都交给 layer transform，
         // 这样 hosting 不会每帧 resize，SwiftUI 那棵树不用重排。
+        let entry = Self.entryTransform(edge: anchor.edge,
+                                        size: panel.contentView?.bounds.size ?? layout.size,
+                                        offset: Self.entryOffset(edge: anchor.edge, distance: 10),
+                                        scaleX: 0.94)
         panel.setFrame(frame, display: false)
         panel.alphaValue = 0
-        // 先把 backing layer 摆到偏移起点（Y 取反，NSHostingView 是 flipped），
-        // 保证 orderFront 的第一帧就在屏幕外，不会先闪一下目标位置。
-        panel.contentView?.layer?.transform = CATransform3DMakeTranslation(offset.dx, -offset.dy, 0)
+        // 先把 backing layer 摆到起点，保证 orderFront 的第一帧就在屏幕外，
+        // 不会先闪一下目标位置。
+        panel.contentView?.layer?.transform = entry
         panel.orderFrontRegardless()
-        animatePanel(panel, alpha: 1, offset: offset, entering: true, duration: 0.18, curve: .easeOut)
+        animatePanel(panel, alpha: 1, entry: entry, entering: true,
+                     duration: 0.18, curve: .easeOut, useSpring: true)
 
         startFrameTimer()
         // 常驻模式点面板外不收起；自动模式靠 poll 的指针离开判定收起，都不需要点外面监视器。
@@ -1047,13 +1105,17 @@ final class RingController {
         wheel.barVisible = false
         lastAppScroll = .distantPast
 
-        // 退场动画：窗口自己淡出 + 往贴边外滑回 8pt。动画结束才拔窗口，
+        // 退场动画：往贴边里缩回去 + 淡出。缩放比出场稍浅（96%），
+        // 离开比出现更干脆，不拖尾巴。动画结束才拔窗口，
         // 用 group 的 completionHandler 而不是裸 asyncAfter——后者不与动画同步，
         // 快速反复呼出/收起时会把「上一次的收尾」落到新窗口上。
-        let offset = Self.entryOffset(edge: anchor.edge, distance: 8)
+        let exit = Self.entryTransform(edge: anchor.edge,
+                                       size: panel.contentView?.bounds.size ?? panel.frame.size,
+                                       offset: Self.entryOffset(edge: anchor.edge, distance: 10),
+                                       scaleX: 0.96)
         animatePanel(panel, alpha: 0,
-                     offset: offset, entering: false,
-                     duration: 0.13, curve: .easeIn) {
+                     entry: exit, entering: false,
+                     duration: 0.14, curve: .easeIn, useSpring: false) {
             panel.orderOut(nil)
             panel.contentView = nil
         }
