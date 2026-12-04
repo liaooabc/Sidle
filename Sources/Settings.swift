@@ -919,34 +919,45 @@ struct SettingsView: View {
 
     /// 默认收起成一行；展开后逐页给一个系统取色器。
     /// 颜色本身存在 UserDefaults（PagePalette 读），这里只负责交互和刷新。
+    /// 视觉上是「页面主题色」的下级：左缩进 + 一条细竖线，总开关关掉时整块不渲染。
     @ViewBuilder
     private var pageColorSection: some View {
-        settingRow(L("页面配色")) {
-            HStack(spacing: 12) {
-                if store.pageColorOpen {
-                    Button(L("全部恢复默认")) { store.resetAllPageColors() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            settingRow(L("页面配色")) {
+                HStack(spacing: 12) {
+                    if store.pageColorOpen {
+                        Button(L("全部恢复默认")) { store.resetAllPageColors() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Button(store.pageColorOpen ? L("收起") : L("自定义…")) {
+                        store.pageColorOpen.toggle()
+                        if store.pageColorOpen { store.refreshPageTitles() }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
                 }
-                Button(store.pageColorOpen ? L("收起") : L("自定义…")) {
-                    store.pageColorOpen.toggle()
-                    if store.pageColorOpen { store.refreshPageTitles() }
+            }
+            if store.pageColorOpen {
+                if store.pageTitles.isEmpty {
+                    captionText(L("还没有页面。先在拨盘里加一页，再回来配色。"))
+                } else {
+                    ForEach(Array(store.pageTitles.enumerated()), id: \.offset) { index, title in
+                        pageColorRow(index: index, title: title)
+                    }
+                    captionText(L("点色块选色，立即生效；右侧箭头恢复这一页的默认色。这套颜色用于页码点、选中环、刻度选中段和选中药丸的光，被「页面主题色」开关统一控制。"))
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color.accentColor)
             }
         }
-        if store.pageColorOpen {
-            if store.pageTitles.isEmpty {
-                captionText(L("还没有页面。先在拨盘里加一页，再回来配色。"))
-            } else {
-                ForEach(Array(store.pageTitles.enumerated()), id: \.offset) { index, title in
-                    pageColorRow(index: index, title: title)
-                }
-                captionText(L("点色块选色，立即生效；右侧箭头恢复这一页的默认色。这套颜色用于页码点、选中环、刻度选中段和选中药丸的光，被「页面主题色」开关统一控制。"))
-            }
+        .padding(.leading, 14)
+        // 子项的竖线：从缩进起点往上延伸，比纯缩进更能说明从属关系。
+        .overlay(alignment: .leading) {
+            Capsule()
+                .fill(hairline)
+                .frame(width: 1)
+                .padding(.vertical, 1)
         }
     }
 
@@ -1088,14 +1099,24 @@ struct SettingsView: View {
                     captionText(L("紧凑：刻度收成药丸带中间一簇，两端同时变短变淡，当前项用页面主题色标出。经典：铺满整条药丸带、几乎等长，只靠透明度向两端渐隐，当前项靠弧顶那根更长的定标刻度认。"))
                     rowDivider
                     settingRow(L("页面主题色")) {
-                        Toggle(L("页面主题色"), isOn: $store.themeColor)
+                        Toggle(L("页面主题色"), isOn: Binding(
+                            get: { store.themeColor },
+                            set: { on in
+                                // 配色是这项的下级：跟着总开关一起淡入淡出，不要硬跳。
+                                withAnimation(.easeInOut(duration: 0.18)) { store.themeColor = on }
+                            }))
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     }
                     captionText(L("开启：图标选中环、当前页小点和滚动条显示当前页颜色。关闭：统一回到黑白墨色。"))
-                    rowDivider
-                    pageColorSection
+                    // 「页面配色」挂在它下面：关掉主题色时整块收起，不留一行
+                    // 孤零零的「自定义…」——两行平级摆着，看着像两个独立开关。
+                    if store.themeColor {
+                        rowDivider
+                        pageColorSection
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                     rowDivider
                     settingRow(L("动效样式")) {
                         CapsuleSegmented(options: MotionStyle.allCases,
