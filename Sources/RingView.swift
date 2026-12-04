@@ -1183,6 +1183,17 @@ struct RingView: View {
     /// 主题刻度的反色描边：非原生主题压在深色底上，统一用淡黑勾边。
     private var themeEdge: Color { dialAppearance.theme == .native ? edge : Color.black.opacity(0.45) }
 
+    /// 选中段刻度的颜色：跟当前页的主题色走，和药丸选中态的呼吸光同源，
+    /// 翻页时整盘颜色一起换。
+    /// 不联动「页面主题色」开关：那个开关关掉时药丸的光晕退回白色，白色刻度
+    /// 在浅色壁纸上等于看不见；刻度是 30% 的小面积强调，始终保持主题色才认得出
+    /// 当前项，也正好是用户要的「三条跟着主题色走」。
+    private var tickAccent: Color {
+        dialAppearance.theme == .native
+            ? PagePalette.color(for: pageIndex, scheme: scheme)
+            : dialAppearance.theme.accent
+    }
+
     /// 刻度和滚动条共用的一根线的规格，保证两者长度、粗细完全一致。
     /// 刻度自身只有「每 3 根的长刻度」会额外粗到 3.9，那是刻度的强调，不参与对齐。
     private var tickLineLength: CGFloat { metrics.tickLength * 1.32 }
@@ -1428,7 +1439,7 @@ struct RingView: View {
                     // 前景色 30%：浅色模式是黑、深色模式是白，都靠 primary 自动切。
                     // 越靠外越淡（最低约 10%），两端自然收尾，不用再做整段渐隐。
                     let alpha: Double = isCore ? 0.50 : 0.30 * (1 - 0.45 * t)
-                    let tint = isCore ? Color.accentColor : themeInk
+                    let tint = isCore ? tickAccent : themeInk
                     Capsule()
                         .fill(tint.opacity(alpha))
                         .overlay(
@@ -1444,7 +1455,7 @@ struct RingView: View {
             // 动态刻度经过正中时会与它重合，但同色同材质，叠加后只是更实一点，
             // 不会像两根错位的线。用强调色加长加粗，作稳定的「当前项」标记。
             Capsule()
-                .fill(Color.accentColor.opacity(0.75))
+                .fill(tickAccent.opacity(0.75))
                 .overlay(
                     Capsule()
                         .stroke(themeEdge.opacity(0.45), lineWidth: 0.9)
