@@ -1441,15 +1441,18 @@ struct RingView: View {
                     // t：0 = 弧顶正中，1 = 最外那一根。长度和透明度都按它衰减。
                     let t = abs(rel) / reach
                     let isCore = abs(rel) <= coreSpan
-                    // 长度：中心最长，到最外一根缩到 55%——中间一簇密、往外散开，
-                    // 不再是一根根等长的通栏短棒。
+                    // 衰减系数：0 = 完全不收（等长等实），1 = 端点归零。
+                    // 0.30（原 0.45）：最外一根还留着 70% 长、21% 不透明——
+                    // 收得柔和但不至于看不见。长度和透明度共用这一个值，
+                    // 改一处两边同步，不会出现「长度还长但已经很淡」的错位。
+                    let falloff: CGFloat = 1 - 0.30 * t
                     let len = isCore ? tickLineLength * 0.95
-                                    : tickLineLength * (1 - 0.45 * t)
+                                    : tickLineLength * falloff
                     let thick: CGFloat = isCore ? 3.9
                                        : (abs(i) % 3 == 0 ? 3.4 : tickLineWeight)
                     // 前景色 30%：浅色模式是黑、深色模式是白，都靠 primary 自动切。
-                    // 越靠外越淡（最外约 16.5%），两端自然收尾，不用再做整段渐隐。
-                    let alpha: Double = isCore ? 0.50 : 0.30 * (1 - 0.45 * t)
+                    // 越靠外越淡（最外约 21%），两端自然收尾，不用再做整段渐隐。
+                    let alpha: Double = isCore ? 0.50 : 0.30 * Double(falloff)
                     let tint = isCore ? tickAccent : themeInk
                     Capsule()
                         .fill(tint.opacity(alpha))
