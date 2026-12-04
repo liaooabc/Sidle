@@ -463,6 +463,10 @@ enum Catalog {
 /// 每页一个主题色：页面小点、滚动条、选中药丸描边三处共用，
 /// 保证「同一页三处同色、不同页颜色不同」。按页序号固定分配，改名不会乱变。
 enum PagePalette {
+    /// 用户自定义覆盖：页序号 -> "#RRGGBB"。设置面板写、拨盘每帧读。
+    /// 存 UserDefaults（而不是内存单例），这样导入导出配置、重启都能跟着走。
+    static let overrideKey = "orbit.pageColors"
+
     /// 8 页各一色，深浅模式各一套，保证在玻璃底上够明显、彼此好区分。
     private static let light: [Color] = [
         Color(red: 0.00, green: 0.48, blue: 1.00),  // 蓝
@@ -485,9 +489,84 @@ enum PagePalette {
         Color(red: 1.00, green: 0.82, blue: 0.10),
     ]
 
+    /// 自定义色的内存缓存。拨盘渲染一帧要取好几次色，不能每次都去解
+    /// UserDefaults 的字典；设置里改了颜色调 invalidateCustom() 让它重读。
+    private static var customCache: [Int: Color]?
+
+    private static func normalized(_ index: Int) -> Int {
+        ((index % 8) + 8) % 8
+    }
+
+    private static func customColors() -> [Int: Color] {
+        if let cache = customCache { return cache }
+        let raw = UserDefaults.standard.dictionary(forKey: overrideKey) as? [String: String] ?? [:]
+        var parsed: [Int: Color] = [:]
+        for (key, hex) in raw {
+            guard let index = Int(key), let color = Color(hexString: hex) else { continue }
+            parsed[index] = color
+        }
+        customCache = parsed
+        return parsed
+    }
+
+    /// 设置里改色后必须调一次，否则拨盘还会用旧缓存。
+    static func invalidateCustom() {
+        customCache = nil
+    }
+
+    /// 写入 / 清除某一页的自定义色。hex 传 nil = 恢复该页的内置色。
+    static func setCustom(hex: String?, for index: Int) {
+        var raw = UserDefaults.standard.dictionary(forKey: overrideKey) as? [String: String] ?? [:]
+        let key = String(normalized(index))
+        if let hex {
+            raw[key] = hex
+        } else {
+            raw.removeValue(forKey: key)
+        }
+        UserDefaults.standard.set(raw, forKey: overrideKey)
+        customCache = nil
+    }
+
+    /// 是否被用户改过（用来给「恢复默认」按钮置灰）。
+    static func hasCustom(for index: Int) -> Bool {
+        (UserDefaults.standard.dictionary(forKey: overrideKey) as? [String: String])?[String(normalized(index))] != nil
+    }
+
+    /// 清空全部自定义，回到内置 8 色。
+    static func resetAll() {
+        UserDefaults.standard.removeObject(forKey: overrideKey)
+        customCache = nil
+    }
+
     static func color(for index: Int, scheme: ColorScheme) -> Color {
+        let n = normalized(index)
+        if let custom = customColors()[n] { return custom }
         let palette = scheme == .dark ? dark : light
-        return palette[((index % palette.count) + palette.count) % palette.count]
+        return palette[n % palette.count]
+    }
+}
+
+extension Color {
+    /// "#RRGGBB" / "RRGGBB" → Color。非法格式返回 nil（调用方回落到内置色）。
+    init?(hexString: String) {
+        var text = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("#") { text.removeFirst() }
+        guard text.count == 6, let value = UInt32(text, radix: 16) else { return nil }
+        self.init(.sRGB,
+                  red: Double((value >> 16) & 0xFF) / 255,
+                  green: Double((value >> 8) & 0xFF) / 255,
+                  blue: Double(value & 0xFF) / 255,
+                  opacity: 1)
+    }
+
+    /// Color → "#RRGGBB"。ColorPicker 拿到的可能是任意色彩空间，
+    /// 统一转到 sRGB 再取分量，避免 P3 色存进去、下次读出来偏色。
+    var hexString: String {
+        let ns = NSColor(self).usingColorSpace(.sRGB) ?? NSColor.black
+        return String(format: "#%02X%02X%02X",
+                      Int((ns.redComponent * 255).rounded()),
+                      Int((ns.greenComponent * 255).rounded()),
+                      Int((ns.blueComponent * 255).rounded()))
     }
 }
 

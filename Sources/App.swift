@@ -87,6 +87,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         store.bind(controller)
+        // 调试钩子：ORBIT_OPEN_SETTINGS=1 直接打开设置面板（截图验版面用）。
+        if env["ORBIT_OPEN_SETTINGS"] == "1" {
+            DispatchQueue.main.async { [weak self] in self?.openSettings() }
+        }
         // 全局热键：Carbon 回调切回主线程后走这里，跟菜单栏点击共用 toggle 语义。
         HotKeyManager.shared.onTrigger = { [weak self] in
             self?.controller.toggleFromMenuBar()

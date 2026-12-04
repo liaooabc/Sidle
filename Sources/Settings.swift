@@ -480,6 +480,43 @@ final class SettingsStore: ObservableObject {
             controller?.dialAppearance.tickStyle = tickStyle
         }
     }
+
+    /// 页面名快照：展开「页面配色」时刷一次。页名在拨盘里改，
+    /// 设置面板不常开，没必要为此加一层监听。
+    @Published var pageTitles: [String] = []
+
+    /// 「页面配色」是否展开。放在 store 上而不是 @State——这个工程用裸
+    /// swiftc 编译，@State 不可用。
+    @Published var pageColorOpen = false
+
+    /// 改过一次色就 +1：让设置面板自己重算（「恢复」按钮的显隐靠它）。
+    @Published var pageColorRevision = 0
+
+    func refreshPageTitles() {
+        pageTitles = controller?.panels.panels.map(\.name) ?? []
+    }
+
+    /// 改某一页的颜色。颜色表存在 UserDefaults（PagePalette 读写），
+    /// DialAppearance 这边只需要 bump 版本号让拨盘重绘。
+    func setPageColor(_ color: Color, at index: Int) {
+        PagePalette.setCustom(hex: color.hexString, for: index)
+        controller?.dialAppearance.pageColorRevision += 1
+        pageColorRevision += 1
+    }
+
+    /// 单页恢复内置色。
+    func resetPageColor(at index: Int) {
+        PagePalette.setCustom(hex: nil, for: index)
+        controller?.dialAppearance.pageColorRevision += 1
+        pageColorRevision += 1
+    }
+
+    /// 全部恢复内置 8 色。
+    func resetAllPageColors() {
+        PagePalette.resetAll()
+        controller?.dialAppearance.pageColorRevision += 1
+        pageColorRevision += 1
+    }
     /// 拨盘主题：读写同一个 DialAppearance（它自己落盘并驱动拨盘重绘）。
     @Published var dialTheme: DialTheme = .native {
         didSet {
@@ -528,6 +565,8 @@ final class SettingsStore: ObservableObject {
         motionStyle = controller.dialAppearance.motionStyle
         tickStyle = controller.dialAppearance.tickStyle
         dialTheme = controller.dialAppearance.theme
+        // 页面配色列表：bind 时先载一次，展开就有页名（点「自定义…」时还会再刷）。
+        refreshPageTitles()
         // 外观在 bind 时应用一次（无动画、无需等设置面板打开）。
         let raw = UserDefaults.standard.string(forKey: PrefKey.appearance) ?? ""
         appearance = AppearanceMode(rawValue: raw) ?? .system
@@ -876,6 +915,74 @@ struct SettingsView: View {
             .foregroundStyle(Color.accentColor.opacity(0.9))
     }
 
+    // MARK: 页面配色
+
+    /// 默认收起成一行；展开后逐页给一个系统取色器。
+    /// 颜色本身存在 UserDefaults（PagePalette 读），这里只负责交互和刷新。
+    @ViewBuilder
+    private var pageColorSection: some View {
+        settingRow(L("页面配色")) {
+            HStack(spacing: 12) {
+                if store.pageColorOpen {
+                    Button(L("全部恢复默认")) { store.resetAllPageColors() }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Button(store.pageColorOpen ? L("收起") : L("自定义…")) {
+                    store.pageColorOpen.toggle()
+                    if store.pageColorOpen { store.refreshPageTitles() }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.accentColor)
+            }
+        }
+        if store.pageColorOpen {
+            if store.pageTitles.isEmpty {
+                captionText(L("还没有页面。先在拨盘里加一页，再回来配色。"))
+            } else {
+                ForEach(Array(store.pageTitles.enumerated()), id: \.offset) { index, title in
+                    pageColorRow(index: index, title: title)
+                }
+                captionText(L("点色块选色，立即生效；右侧箭头恢复这一页的默认色。这套颜色用于页码点、选中环、刻度选中段和选中药丸的光，被「页面主题色」开关统一控制。"))
+            }
+        }
+    }
+
+    /// 单页一行：页名 + 取色器 +（改过才亮起的）恢复按钮。
+    private func pageColorRow(index: Int, title: String) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            ColorPicker(selection: Binding(
+                get: { PagePalette.color(for: index, scheme: colorScheme) },
+                set: { store.setPageColor($0, at: index) }
+            ), supportsOpacity: false) {
+                EmptyView()
+            }
+            .labelsHidden()
+            // 恢复按钮始终占位（没改过就全透明），否则一改色这一行会突然
+            // 变宽、取色器左右横跳。
+            Button {
+                store.resetPageColor(at: index)
+            } label: {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 18, height: 18)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .opacity(PagePalette.hasCustom(for: index) ? 1 : 0)
+            .disabled(!PagePalette.hasCustom(for: index))
+            .help(L("恢复这一页的默认颜色"))
+        }
+    }
+
     private var rowDivider: some View {
         Rectangle().fill(hairline).frame(height: 0.5)
     }
@@ -987,6 +1094,8 @@ struct SettingsView: View {
                             .controlSize(.small)
                     }
                     captionText(L("开启：图标选中环、当前页小点和滚动条显示当前页颜色。关闭：统一回到黑白墨色。"))
+                    rowDivider
+                    pageColorSection
                     rowDivider
                     settingRow(L("动效样式")) {
                         CapsuleSegmented(options: MotionStyle.allCases,

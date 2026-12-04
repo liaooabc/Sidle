@@ -25,6 +25,9 @@ enum ConfigTransfer {
         var panelsBlob: String?
         var recentsBlob: String?
         var namesBlob: String?
+        /// 页面自定义配色（页序号 -> hex）。可选字段：老配置文件没有它，
+        /// 解码成 nil，导入时按「不覆盖」处理，不会把用户现有配色清掉。
+        var pageColorsBlob: String?
     }
 
     /// 参与导出的偏好：只有字符串型。布尔 / 数值存成字符串，导入时按各 PrefKey 的类型还原。
@@ -57,6 +60,8 @@ enum ConfigTransfer {
             panelsBlob: defaults.data(forKey: PanelStore.defaultsKey)?.base64EncodedString(),
             recentsBlob: defaults.data(forKey: RecentStore.defaultsKey)?.base64EncodedString(),
             namesBlob: (defaults.dictionary(forKey: "orbit.customNames") as? [String: String])
+                .flatMap { try? JSONEncoder().encode($0) }?.base64EncodedString(),
+            pageColorsBlob: (defaults.dictionary(forKey: PagePalette.overrideKey) as? [String: String])
                 .flatMap { try? JSONEncoder().encode($0) }?.base64EncodedString()
         )
         guard let data = try? JSONEncoder().encode(payload) else { return false }
@@ -132,6 +137,19 @@ enum ConfigTransfer {
         if let blob = payload.namesBlob, let data = Data(base64Encoded: blob),
            let names = try? JSONDecoder().decode([String: String].self, from: data) {
             defaults.set(names, forKey: "orbit.customNames")
+        }
+
+        // 页面自定义配色：老配置没有这个字段（nil），保持用户现有配色不动。
+        if let blob = payload.pageColorsBlob, let data = Data(base64Encoded: blob),
+           let colors = try? JSONDecoder().decode([String: String].self, from: data) {
+            if colors.isEmpty {
+                defaults.removeObject(forKey: PagePalette.overrideKey)
+            } else {
+                defaults.set(colors, forKey: PagePalette.overrideKey)
+            }
+            // 颜色表刚被整体替换，内存缓存必须失效，否则拨盘还显示旧色。
+            PagePalette.invalidateCustom()
+            controller.dialAppearance.pageColorRevision += 1
         }
 
         // 让内存里三个 store 重新读盘；外观立刻生效。

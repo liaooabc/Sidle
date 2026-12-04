@@ -440,6 +440,10 @@ final class DialAppearance: ObservableObject {
     @Published var tickStyle: TickStyle {
         didSet { UserDefaults.standard.set(tickStyle.rawValue, forKey: PrefKey.tickStyle) }
     }
+    /// 页面自定义配色的版本号：设置里改了颜色就 +1。
+    /// 颜色表本身存在 UserDefaults（PagePalette 读），不放进这个对象——
+    /// 这里只需要一个能让视图重算 body 的触发点。
+    @Published var pageColorRevision = 0
     /// 拨盘主题预设：缺省=原生。非原生主题会覆盖整盘底色、刻度、选中环等配色。
     @Published var theme: DialTheme {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: PrefKey.dialTheme) }
