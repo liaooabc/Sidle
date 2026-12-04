@@ -266,9 +266,10 @@ final class RingController {
     /// 焦点走这两点之间的空档时弧上没有药丸——这就是「零重叠」的窗口。
     private var stripFocusA: CGFloat = 0
     private var stripFocusB: CGFloat = 0
-    /// 里程碑对应的时间进度。空档只占 12%（约 0.1s），其余时间给两页滚。
-    private let stripMarkA: CGFloat = 0.42
-    private let stripMarkB: CGFloat = 0.54
+    /// 里程碑对应的时间进度。空档压到 2%（约 0.02s）：仍是旧页退干净
+    /// 新页才进的零重叠，但间隔短到看不出停顿，松手后就是连贯的一滚。
+    private let stripMarkA: CGFloat = 0.49
+    private let stripMarkB: CGFloat = 0.51
     /// 滚动时长：一页弧长 8~10 格，要能看清药丸从弧的一端铺到另一端。
     /// 0.55s 还是太快，放慢到 0.9s；连翻靠帧循环接力，不会堆在一起。
     private let stripDuration: TimeInterval = 0.9
@@ -1771,8 +1772,10 @@ final class RingController {
                     let u = t / self.stripMarkA
                     focus = self.stripFrom + (self.stripFocusA - self.stripFrom) * ease(u)
                 } else if t < self.stripMarkB {
+                    // 空档段用线性匀速掠过，不再 ease：ease 两头慢会让这一小段
+                    // 又拖出停顿感，线性才像一口气滚过去。
                     let u = (t - self.stripMarkA) / (self.stripMarkB - self.stripMarkA)
-                    focus = self.stripFocusA + (self.stripFocusB - self.stripFocusA) * ease(u)
+                    focus = self.stripFocusA + (self.stripFocusB - self.stripFocusA) * u
                 } else {
                     let u = (t - self.stripMarkB) / (1 - self.stripMarkB)
                     focus = self.stripFocusB + (self.stripTo - self.stripFocusB) * ease(u)
