@@ -77,20 +77,15 @@
 "低音" = "Basso";
 "共 %d 页 · 页签双击改名、按住拖动可排序；左右横扫屏幕边缘可切页。" = "%d pages · Double-click a tab to rename, drag to reorder; swipe at the screen edge to switch pages.";
 "关于" = "About";
-"关掉后去掉整盘那圈磨砂，背景变透明；每个 app 图标自己的玻璃底始终保留。只作用于 Sidle，不改变系统外观。" = "Turn off to remove the frosted dial background and show the desktop through it; each app chip keeps its own glass backing. Affects Sidle only, not the system appearance.";
-"关闭：药丸和提示条保持静止；流光：一道光沿边框跑圈；呼吸：整块明暗起伏。选中的药丸和拖文件时的提示条同步显示这个动效。" = "Off: chips and the hint bar stay still; Flow: a highlight runs around the border; Breathe: the whole dial gently pulses. The selected chip and file-drop hint share the same style.";
 "创建" = "Create";
 "删除" = "Delete";
-"刻度玻璃底" = "Tick Glass Backing";
 "加到本页" = "Add to Page";
-"动效样式" = "Motion Style";
 "原生" = "Native";
 "取消" = "Cancel";
 "叮咚（默认）" = "Chime (Default)";
 "号角" = "Hero";
 "吸附位置、尺寸与触发方式" = "Position, size, and trigger behavior";
 "吹气" = "Blow";
-"呼出热键" = "Hotkey";
 "呼吸" = "Breathe";
 "呼噜" = "Purr";
 "在访达中打开" = "Open in Finder";
@@ -98,7 +93,6 @@
 "声呐" = "Submarine";
 "声音" = "Sound";
 "外观" = "Appearance";
-"外观模式" = "Appearance Mode";
 "大" = "Large";
 "好的" = "OK";
 "导入配置备份…" = "Import Configuration Backup…";
@@ -108,22 +102,15 @@
 "屏 幕" = "SCREEN";
 "已收录应用" = "Apps Collected";
 "常用页" = "Frequent";
-"常驻显示" = "Always Visible";
 "建立在这个收纳盘的专属目录里（~/Sidle 收藏）" = "Created in this page's dedicated folder (~/Sidle 收藏)";
-"开启：像 Dock 一样一直挂在屏幕上，不自动收起、点面板外也不关；可用热键 / 菜单栏临时收起。关闭：贴边停留自动展开、指针离开自动收起。" = "On: stays on screen like the Dock and does not auto-hide; use the hotkey or menu bar to dismiss. Off: expands when the pointer rests at the edge and collapses when it leaves.";
-"开启：图标选中环、当前页小点和滚动条显示当前页颜色。关闭：统一回到黑白墨色。" = "On: selection ring, current page dot, and scroll bar use the page color. Off: all return to neutral black and white.";
 "开机启动" = "Launch at Login";
 "微信或支付宝扫码，金额随意。感谢你的支持！" = "Scan with WeChat or Alipay; any amount. Thanks for your support!";
 "慢" = "Slow";
 "拖到这里加到末尾" = "Drop here to add to end";
 "拖动排序" = "Drag to Reorder";
-"拨盘主题" = "Dial Theme";
-"指针在边缘停这么久之后展开，太短容易误触。" = "How long the pointer must rest at the edge before expanding; too short causes accidental triggers.";
-"按下即呼出拨盘，再按一次收起。不需要辅助功能授权；⌃ 空格可能和系统输入法切换冲突，冲突时换其他组合。" = "Press to toggle the dial. No accessibility permission needed; ⌃ Space may conflict with input sources — try another combination.";
 "搜索应用" = "Search Apps";
 "摩斯" = "Morse";
 "放克" = "Funk";
-"整盘磨砂背景" = "Frosted Dial Background";
 "文件名称" = "File Name";
 "文件夹" = "Folder";
 "新建文件" = "New File";
@@ -148,17 +135,12 @@
 "添加文件" = "Add File";
 "添加文件夹" = "Add Folder";
 "清空" = "Clear";
-"滚动音效" = "Scroll Sound";
 "玻璃" = "Glass";
 "瓶声" = "Bottle";
 "用默认程序打开" = "Open with Default App";
-"登录 Mac 时自动运行 Sidle。状态与系统设置 > 通用 > 登录项同步。" = "Sidle starts when you log in. This stays in sync with System Settings > General > Login Items.";
 "立即" = "Instant";
-"竖向滚动经过每一颗 app 时播放提示音。音色切换时会试听一声。" = "Plays a tick as each app scrolls by. Switching sounds plays a preview.";
 "系统" = "System";
 "经典提示" = "Sosumi";
-"给刻度那圈单独垫一块同款液态玻璃，深浅混搭的壁纸上刻度更清楚。默认关闭。整盘磨砂背景打开时这项自动关闭——两层玻璃叠在同一片像素上只会互相糊，磨砂关掉后会恢复你原来的选择。" = "Adds the same liquid glass backing under the tick arc for better contrast on mixed wallpapers. Off by default. Turns off automatically while the dial background is on — two layers of glass over the same pixels just blur each other — and your previous choice comes back when you turn the dial background off.";
-"触发停留" = "Dwell Time";
 "触控板左右横扫，或按住 Option 滚轮，切换拨盘的页" = "Swipe left or right on the trackpad, or hold Option while scrolling, to switch dial pages";
 "请我喝杯咖啡" = "Buy Me a Coffee";
 "贴边拨盘启动器" = "Edge-mounted dial launcher";
@@ -183,16 +165,12 @@
 "重新扫描应用" = "Rescan Apps";
 "霓虹" = "Neon";
 "青蛙" = "Frog";
-"非原生主题会换掉整盘底色、刻度、药丸背板/描边/发光、文字、选中环与页码配色，并各带一套氛围动效（霓虹流光、樱花瓣、烟花、剪纸窗花、马卡龙泡泡、星空闪烁），是一整套视觉；原生保持现在的外观。" = "Non-native themes replace the entire dial's colors, ticks, chip backing and stroke, glow, text, selection ring, and page dots, each with its own ambient motion (neon flow, sakura petals, fireworks, paper-cut window art, macaron bubbles, galaxy shimmer). Native keeps the current look.";
 "面板" = "Pages";
-"音色" = "Sound";
 "音量" = "Volume";
 "页名" = "Page Name";
-"页面主题色" = "Page Accent Color";
 "预览一次" = "Preview Once";
 "预览拨盘" = "Preview Dial";
 "马卡龙" = "Macaron";
-"鼠标甩到屏幕边缘，停一下就展开。" = "Fling the pointer to a screen edge and pause briefly to expand.";
 
 /* RingController / RingView / Panels / Geometry / ItemActions / DropCoordinator */
 "%d 个 app" = "%d apps";
@@ -247,10 +225,8 @@
 "去开启" = "Enable";
 
 /* 刻度样式 */
-"刻度样式" = "Tick Style";
 "紧凑" = "Compact";
 "经典" = "Classic";
-"紧凑：刻度收成药丸带中间一簇，两端同时变短变淡，当前项用页面主题色标出。经典：铺满整条药丸带、几乎等长，只靠透明度向两端渐隐，当前项靠弧顶那根更长的定标刻度认。" = "Compact: ticks cluster over the chips, shortening and fading toward both ends, with the current item marked in the page accent color. Classic: ticks span the whole chip band at nearly equal length, fading toward the ends by opacity alone, with the current item marked by a longer tick at the top of the arc.";
 
 /* 页面配色 */
 "页面配色" = "Page Colors";
@@ -260,3 +236,33 @@
 "恢复这一页的默认颜色" = "Restore this page's default color";
 "还没有页面。先在拨盘里加一页，再回来配色。" = "No pages yet. Add one from the dial first, then come back to set colors.";
 "点色块选色，立即生效；右侧箭头恢复这一页的默认色。这套颜色用于页码点、选中环、刻度选中段和选中药丸的光，被「页面主题色」开关统一控制。" = "Click a swatch to pick a color — it applies immediately. The arrow on the right restores that page's default. These colors drive the page dots, selection ring, active tick segment and selected chip glow, all governed by the Page Accent Color switch.";
+
+/* 设置瘦身：合并盘底、缩短名称与说明 */
+"主题" = "Theme";
+"主题色" = "Accent color";
+"停留" = "Dwell";
+"像 Dock 一样一直挂着，不自动收起；热键或菜单栏可临时收起。" = "Stays put like the Dock and never auto-hides; the hotkey or menu bar can hide it temporarily.";
+"再按一次收起。⌃ 空格可能与输入法切换冲突。" = "Press again to hide. ⌃ Space may conflict with input source switching.";
+"刻度" = "Ticks";
+"刻度玻璃" = "Tick glass";
+"动效" = "Motion";
+"图标环、页码点和刻度用当前页的颜色；关掉统一回墨色。" = "Icon rings, page dots and ticks use the current page color; turn off to go back to plain ink.";
+"太短容易误触。" = "Too short causes accidental triggers.";
+"常驻" = "Always on";
+"整盘磨砂" = "Full frosted";
+"整盘磨砂开着时刻度玻璃自动让位，两层不叠加。" = "Tick glass steps aside while full frosted is on, so the two layers never stack.";
+"深浅色" = "Appearance";
+"热键" = "Hotkey";
+"登录时自动运行，与系统登录项同步。" = "Runs at login, synced with system login items.";
+"盘底" = "Backing";
+"竖向滚过每颗 app 时发声；换音色会试听一声。" = "Plays a tick as you scroll past each app; changing the sound previews it.";
+"紧凑：刻度收在中间一簇；经典：通栏等长。动效作用于选中药丸和拖放提示条。" = "Compact: ticks cluster in the middle. Classic: full-length, even ticks. Motion applies to the selected chip and the drag hint.";
+"细节" = "Details";
+"透明" = "Clear";
+"非原生主题会换整套配色和氛围动效。" = "Non-native themes swap the whole palette and ambience.";
+"音效" = "Sound";
+"鼠标甩到屏幕边缘停一下就展开。" = "Fling the pointer to a screen edge and pause to open.";
+
+"盘底与配色" = "Backing & colors";
+"由主题接管" = "Set by theme";
+"非原生主题自带盘底和整套配色，切回原生后可逐项调整。" = "Non-native themes bring their own backing and full palette; switch back to Native to adjust each one.";

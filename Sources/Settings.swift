@@ -115,6 +115,24 @@ enum TickStyle: String, CaseIterable {
     }
 }
 
+/// 盘底材质三档。底座上还是 backdrop / tickGlass 两个 Bool，
+/// 这里只是把它们合成用户看得懂的一个选择——两个开关本来就互斥
+/// （整盘磨砂开着时刻度玻璃底自动失效），分两行摆着等于让人自己推。
+/// - 透明：都不要，壁纸直通
+/// - 刻度玻璃：只给刻度那圈垫一块（默认）
+/// - 整盘磨砂：整盘一圈磨砂，刻度玻璃自动让位
+enum DialBase: String, CaseIterable {
+    case clear, tick, full
+
+    var title: String {
+        switch self {
+        case .clear: return L("透明")
+        case .tick: return L("刻度玻璃")
+        case .full: return L("整盘磨砂")
+        }
+    }
+}
+
 /// 拨盘主题预设。原生保持现状；其余主题改写整盘底色、刻度、
 /// 选中环、滚动条和页码点，不逐项让用户调，保留原有开关做微调。
 enum DialTheme: String, CaseIterable {
@@ -459,6 +477,29 @@ final class SettingsStore: ObservableObject {
             controller?.dialAppearance.tickGlass = dialTickGlass
         }
     }
+    /// 盘底材质：由上面两个 Bool 派生的单一选择。
+    ///
+    /// 只读计算属性 + 写入方法，不另存一个 key——多一个真相来源就要多一处
+    /// 同步和迁移，而这两个 Bool 本来就足以表达三档（不存「整盘 + 刻度玻璃」
+    /// 这种第四种组合，那正是要消灭的重复）。
+    var dialBase: DialBase {
+        if dialBackdrop { return .full }
+        return dialTickGlass ? .tick : .clear
+    }
+
+    func setDialBase(_ value: DialBase) {
+        switch value {
+        case .clear:
+            dialTickGlass = false
+            dialBackdrop = false
+        case .tick:
+            dialBackdrop = false
+            dialTickGlass = true
+        case .full:
+            // 不动 tickGlass：用户从「整盘」切回「刻度玻璃」时还是原来的选择。
+            dialBackdrop = true
+        }
+    }
     /// 页面主题色：默认开，读写同一个 DialAppearance（它自己落盘）。
     @Published var themeColor: Bool = true {
         didSet {
@@ -488,6 +529,10 @@ final class SettingsStore: ObservableObject {
     /// 「页面配色」是否展开。放在 store 上而不是 @State——这个工程用裸
     /// swiftc 编译，@State 不可用。
     @Published var pageColorOpen = false
+
+    /// 「细节」折叠（刻度样式 / 动效样式）是否展开。默认收起：
+    /// 这两项设一次就不动，不该跟主题色、尺寸一起占首屏。
+    @Published var detailOpen = false
 
     /// 改过一次色就 +1：让设置面板自己重算（「恢复」按钮的显隐靠它）。
     @Published var pageColorRevision = 0
@@ -915,6 +960,27 @@ struct SettingsView: View {
             .foregroundStyle(Color.accentColor.opacity(0.9))
     }
 
+    // MARK: 细节折叠
+
+    /// 「细节」折叠入口：一行标题 + 右侧箭头，展开后是刻度样式和动效样式。
+    /// 收起状态不渲染内部控件，省下的高度留给上面的主题色和页面配色。
+    private var detailDisclosure: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.18)) { store.detailOpen.toggle() }
+        } label: {
+            HStack {
+                settingLabel(L("细节"))
+                Spacer(minLength: 12)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(store.detailOpen ? 90 : 0))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: 页面配色
 
     /// 默认收起成一行；展开后逐页给一个系统取色器。
@@ -953,9 +1019,11 @@ struct SettingsView: View {
         }
         .padding(.leading, 14)
         // 子项的竖线：从缩进起点往上延伸，比纯缩进更能说明从属关系。
+        // 用 primary 12% 而不是 hairline（0.5pt 分隔线那个色）——深色下
+        // hairline 几乎与背景同色，一条看不见的引导线等于没有。
         .overlay(alignment: .leading) {
             Capsule()
-                .fill(hairline)
+                .fill(Color.primary.opacity(0.12))
                 .frame(width: 1)
                 .padding(.vertical, 1)
         }
@@ -1044,14 +1112,14 @@ struct SettingsView: View {
                 VStack(spacing: 12) {
                 sectionCard {
                     groupTitle(L("外观"))
-                    settingRow(L("外观模式")) {
+                    settingRow(L("深浅色")) {
                         CapsuleSegmented(options: AppearanceMode.allCases,
                                          title: { $0.title },
                                          selection: $store.appearance)
                             .frame(width: 210)
                     }
                     rowDivider
-                    settingRow(L("拨盘主题")) {
+                    settingRow(L("主题")) {
                         CapsuleMenuPicker(options: DialTheme.allCases,
                                           optionTitle: { $0.title },
                                           selection: Binding(
@@ -1059,7 +1127,7 @@ struct SettingsView: View {
                                             set: { store.dialTheme = $0 }))
                             .frame(width: 190)
                     }
-                    captionText(L("非原生主题会换掉整盘底色、刻度、药丸背板/描边/发光、文字、选中环与页码配色，并各带一套氛围动效（霓虹流光、樱花瓣、烟花、剪纸窗花、马卡龙泡泡、星空闪烁），是一整套视觉；原生保持现在的外观。"))
+                    captionText(L("非原生主题会换整套配色和氛围动效。"))
                     rowDivider
                     settingRow(L("尺寸")) {
                         CapsuleSegmented(options: ["small", "medium", "large"],
@@ -1074,64 +1142,67 @@ struct SettingsView: View {
                             .frame(width: 190)
                     }
                     rowDivider
-                    settingRow(L("整盘磨砂背景")) {
-                        Toggle(L("整盘磨砂背景"), isOn: $store.dialBackdrop)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                    }
-                    captionText(L("关掉后去掉整盘那圈磨砂，背景变透明；每个 app 图标自己的玻璃底始终保留。只作用于 Sidle，不改变系统外观。"))
-                    rowDivider
-                    settingRow(L("刻度玻璃底")) {
-                        // 显示的是「有效值」：整盘磨砂开着时这块玻璃被自动关掉，
-                        // 开关跟着显示为关并置灰。存的值不动——磨砂一关，
-                        // 用户原来的选择自动回来，不用重设一次。
-                        Toggle(L("刻度玻璃底"), isOn: Binding(
-                            get: { store.dialTickGlass && !store.dialBackdrop },
-                            set: { store.dialTickGlass = $0 }))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .disabled(store.dialBackdrop)
-                            .opacity(store.dialBackdrop ? 0.45 : 1)
-                    }
-                    captionText(L("给刻度那圈单独垫一块同款液态玻璃，深浅混搭的壁纸上刻度更清楚。默认关闭。整盘磨砂背景打开时这项自动关闭——两层玻璃叠在同一片像素上只会互相糊，磨砂关掉后会恢复你原来的选择。"))
-                    rowDivider
-                    settingRow(L("刻度样式")) {
-                        CapsuleSegmented(options: TickStyle.allCases,
-                                         title: { $0.title },
-                                         selection: $store.tickStyle)
-                            .frame(width: 190)
-                    }
-                    captionText(L("紧凑：刻度收成药丸带中间一簇，两端同时变短变淡，当前项用页面主题色标出。经典：铺满整条药丸带、几乎等长，只靠透明度向两端渐隐，当前项靠弧顶那根更长的定标刻度认。"))
-                    rowDivider
-                    settingRow(L("页面主题色")) {
-                        Toggle(L("页面主题色"), isOn: Binding(
-                            get: { store.themeColor },
-                            set: { on in
-                                // 配色是这项的下级：跟着总开关一起淡入淡出，不要硬跳。
-                                withAnimation(.easeInOut(duration: 0.18)) { store.themeColor = on }
-                            }))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                    }
-                    captionText(L("开启：图标选中环、当前页小点和滚动条显示当前页颜色。关闭：统一回到黑白墨色。"))
-                    // 「页面配色」挂在它下面：关掉主题色时整块收起，不留一行
-                    // 孤零零的「自定义…」——两行平级摆着，看着像两个独立开关。
-                    if store.themeColor {
+                    // 非原生主题会接管盘底、配色和刻度配色（RingView 里是
+                    // `theme == .native ? 用户值 : 主题值`）。这几种情况下把三个
+                    // 控件摆出来、点了没反应，比不摆更糟——收成一行说明，
+                    // 想调就切回原生。
+                    if store.dialTheme == .native {
+                        settingRow(L("盘底")) {
+                            CapsuleMenuPicker(options: DialBase.allCases,
+                                              optionTitle: { $0.title },
+                                              selection: Binding(
+                                                get: { store.dialBase },
+                                                set: { store.setDialBase($0) }))
+                                .frame(width: 190)
+                        }
+                        captionText(L("整盘磨砂开着时刻度玻璃自动让位，两层不叠加。"))
                         rowDivider
-                        pageColorSection
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        settingRow(L("主题色")) {
+                            Toggle(L("主题色"), isOn: Binding(
+                                get: { store.themeColor },
+                                set: { on in
+                                    // 配色是这项的下级：跟着总开关一起淡入淡出，不要硬跳。
+                                    withAnimation(.easeInOut(duration: 0.18)) { store.themeColor = on }
+                                }))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                        }
+                        captionText(L("图标环、页码点和刻度用当前页的颜色；关掉统一回墨色。"))
+                        // 「页面配色」挂在它下面：关掉主题色时整块收起，不留一行
+                        // 孤零零的「自定义…」——两行平级摆着，看着像两个独立开关。
+                        if store.themeColor {
+                            rowDivider
+                            pageColorSection
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+                    } else {
+                        settingRow(L("盘底与配色")) {
+                            Text(L("由主题接管"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        captionText(L("非原生主题自带盘底和整套配色，切回原生后可逐项调整。"))
                     }
                     rowDivider
-                    settingRow(L("动效样式")) {
-                        CapsuleSegmented(options: MotionStyle.allCases,
-                                         title: { $0.title },
-                                         selection: $store.motionStyle)
-                            .frame(width: 190)
+                    detailDisclosure
+                    if store.detailOpen {
+                        rowDivider
+                        settingRow(L("刻度")) {
+                            CapsuleSegmented(options: TickStyle.allCases,
+                                             title: { $0.title },
+                                             selection: $store.tickStyle)
+                                .frame(width: 190)
+                        }
+                        rowDivider
+                        settingRow(L("动效")) {
+                            CapsuleSegmented(options: MotionStyle.allCases,
+                                             title: { $0.title },
+                                             selection: $store.motionStyle)
+                                .frame(width: 190)
+                        }
+                        captionText(L("紧凑：刻度收在中间一簇；经典：通栏等长。动效作用于选中药丸和拖放提示条。"))
                     }
-                    captionText(L("关闭：药丸和提示条保持静止；流光：一道光沿边框跑圈；呼吸：整块明暗起伏。选中的药丸和拖文件时的提示条同步显示这个动效。"))
                 }
 
                 sectionCard {
@@ -1142,7 +1213,7 @@ struct SettingsView: View {
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     }
-                    captionText(L("登录 Mac 时自动运行 Sidle。状态与系统设置 > 通用 > 登录项同步。"))
+                    captionText(L("登录时自动运行，与系统登录项同步。"))
                 }
                 // 最后一张卡吃掉左列的剩余高度，SectionCard 内部的 Spacer 把内容顶在上方、背景铺到底。
                 .frame(maxHeight: .infinity)
@@ -1154,11 +1225,11 @@ struct SettingsView: View {
                     groupTitle(L("交互"))
                     AnchorPicker(selection: $store.anchor)
                         .frame(height: 118)
-                    captionText(L("鼠标甩到屏幕边缘，停一下就展开。"))
+                    captionText(L("鼠标甩到屏幕边缘停一下就展开。"))
                     rowDivider
                     VStack(spacing: 4) {
                         HStack {
-                            settingLabel(L("触发停留"))
+                            settingLabel(L("停留"))
                             Spacer()
                             Text(String(format: L("%.2f 秒"), store.dwell))
                                 .font(.system(size: 10.5))
@@ -1174,42 +1245,43 @@ struct SettingsView: View {
                         .font(.system(size: 9.5))
                         .foregroundStyle(.tertiary)
                     }
-                    captionText(L("指针在边缘停这么久之后展开，太短容易误触。"))
+                    captionText(L("太短容易误触。"))
                     rowDivider
-                    settingRow(L("常驻显示")) {
-                        Toggle(L("常驻显示"), isOn: $store.persistent)
+                    settingRow(L("常驻")) {
+                        Toggle(L("常驻"), isOn: $store.persistent)
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
                     }
-                    captionText(L("开启：像 Dock 一样一直挂在屏幕上，不自动收起、点面板外也不关；可用热键 / 菜单栏临时收起。关闭：贴边停留自动展开、指针离开自动收起。"))
+                    captionText(L("像 Dock 一样一直挂着，不自动收起；热键或菜单栏可临时收起。"))
                     rowDivider
-                    settingRow(L("呼出热键")) {
+                    settingRow(L("热键")) {
                         CapsuleMenuPicker(options: HotKeyPreset.allCases,
                                           optionTitle: { $0.title },
                                           selection: $store.hotKey)
                             .frame(width: 190)
                     }
-                    captionText(L("按下即呼出拨盘，再按一次收起。不需要辅助功能授权；⌃ 空格可能和系统输入法切换冲突，冲突时换其他组合。"))
+                    captionText(L("再按一次收起。⌃ 空格可能与输入法切换冲突。"))
                 }
 
                 sectionCard {
                     groupTitle(L("声音"))
-                    settingRow(L("滚动音效")) {
-                        Toggle(L("滚动音效"), isOn: $store.soundEnabled)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                    }
-                    rowDivider
-                    settingRow(L("音色")) {
-                        CapsuleMenuPicker(options: ScrollSound.allCases,
-                                          optionTitle: { $0.title },
-                                          selection: Binding(
-                                            get: { ScrollSound.named(store.soundName) },
-                                            set: { store.soundName = $0.rawValue }))
-                            .frame(width: 190)
-                            .disabled(!store.soundEnabled)
+                    // 开关和音色合成一行：分开两行时，音色下拉永远是一个
+                    // 被禁用的控件占着一整行，看着像少了什么。
+                    settingRow(L("音效")) {
+                        HStack(spacing: 10) {
+                            Toggle(L("音效"), isOn: $store.soundEnabled)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                            CapsuleMenuPicker(options: ScrollSound.allCases,
+                                              optionTitle: { $0.title },
+                                              selection: Binding(
+                                                get: { ScrollSound.named(store.soundName) },
+                                                set: { store.soundName = $0.rawValue }))
+                                .frame(width: 132)
+                                .disabled(!store.soundEnabled)
+                        }
                     }
                     rowDivider
                     HStack(spacing: 10) {
@@ -1223,7 +1295,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 34, alignment: .trailing)
                     }
-                    captionText(L("竖向滚动经过每一颗 app 时播放提示音。音色切换时会试听一声。"))
+                    captionText(L("竖向滚过每颗 app 时发声；换音色会试听一声。"))
                 }
                 // 最后一张卡吃掉右列的剩余高度，背景铺到底。
                 .frame(maxHeight: .infinity)
