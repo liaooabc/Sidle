@@ -819,12 +819,22 @@ final class AppCatalog: ObservableObject {
 /// `shift` 是沿屏幕边方向（左/右侧面板就是竖直方向）的位移，单位 pt；
 /// `opacity` 跟着位移一起淡出淡入。两者都由 RingController 的动画驱动，
 /// RingView 只负责渲染。
+///
+/// 翻页滚动：`stripItems` 非空时药丸层改渲染这条「翻过的页依次拼接」的带子，
+/// 焦点取 `stripFocus`（带子索引坐标）。焦点沿带子连续移动，药丸就沿弧滚过去，
+/// 而不是瞬间换内容。动画到终点清掉带子，正式态的焦点与终点对齐，不会跳。
 final class PageState: ObservableObject {
     @Published var items: [RingItem] = []
     @Published var index = 0
     @Published var total = 1
     @Published var opacity: Double = 1
     @Published var shift: CGFloat = 0
+    /// 翻页过渡带子；nil = 渲染正式 items。
+    @Published var stripItems: [RingItem]? = nil
+    /// 过渡焦点（带子索引坐标），由 RingController 逐帧推进。
+    @Published var stripFocus: CGFloat = 0
+    /// 带子里「当前选中项」的索引，过渡期也保持高亮连续。
+    @Published var stripSelected: Int = 0
     /// 当前页是不是「最近使用」：空页提示要按类型换文案。
     @Published var isRecent = false
     /// 当前页是不是「常用」。

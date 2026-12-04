@@ -1134,6 +1134,11 @@ struct RingView: View {
     /// 切页过渡：整层的不透明度与沿屏幕边方向的位移。
     let contentOpacity: Double
     let shift: CGFloat
+    /// 翻页滚动带子：非空时药丸层渲染这条拼接带子，焦点用 stripFocus（带子索引坐标）。
+    /// 只影响药丸渲染，页码点、刻度、提示仍走正式 items。
+    let stripItems: [RingItem]?
+    let stripFocus: CGFloat
+    let stripSelected: Int
     let pageIndex: Int
     let pageCount: Int
     let onLaunch: (RingItem) -> Void
@@ -1580,10 +1585,13 @@ struct RingView: View {
         let half = metrics.chipSpan
         let fade = metrics.chipFade
         let step = metrics.chipStep
-        let focus = focusPosition
+        // 过渡期整条带子顶替 items，焦点直接用带子坐标；静止时走原来的 focusPosition。
+        // 这样翻页时药丸是沿弧连续滚过去的，而不是换内容后整层平移。
+        let displayItems = stripItems ?? items
+        let focus = stripItems == nil ? focusPosition : stripFocus
         let reach = Int(ceil(half / step)) + 1
         let low = max(0, Int(floor(focus)) - reach)
-        let high = min(items.count - 1, Int(ceil(focus)) + reach)
+        let high = min(displayItems.count - 1, Int(ceil(focus)) + reach)
 
         return ZStack(alignment: .topLeading) {
             if low <= high {
@@ -1592,9 +1600,11 @@ struct RingView: View {
                     let ratio = abs(rel)
                     if ratio < half {
                         let tail = max(0, (ratio - fade) / max(half - fade, 0.0001))
-                        // 选中 = 离 `cur` 最近的那颗。不能按「谁在弧顶」来判：
-                        // 滚到两端时弧顶那颗已经不是选中的了。
-                        let selected = abs(CGFloat(idx) - cur) < 0.5
+                        // 选中 = 离游标最近的那颗。不能按「谁在弧顶」来判：
+                        // 滚到两端时弧顶那颗已经不是选中的了。过渡期游标是带子里的
+                        // stripSelected，静止时是 wheel.cur。
+                        let cursor = stripItems == nil ? cur : CGFloat(stripSelected)
+                        let selected = abs(CGFloat(idx) - cursor) < 0.5
                         // 滚到端头时选中那颗正好落在淡出区里，会淡成一块灰片。
                         // 它是当前要启动的那一颗，永远不许淡。
                         // 刻度的收尾是匀速的（长度线性到 55%、透明度线性到 16.5%），
@@ -1602,8 +1612,9 @@ struct RingView: View {
                         // 一个像断崖。改成线性之后两端是同一条斜坡，最外一格正好归零，
                         // 不会在可见边界上硬切。
                         let vis = selected ? 1 : (ratio <= fade ? 1 : 1 - tail)
-                        chip(item: items[idx], rel: rel, vis: vis,
-                             isSelected: selected, isDropTarget: dropTargetIndex == idx)
+                        chip(item: displayItems[idx], rel: rel, vis: vis,
+                             isSelected: selected,
+                             isDropTarget: stripItems == nil && dropTargetIndex == idx)
                     }
                 }
             }
