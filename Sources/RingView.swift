@@ -126,6 +126,9 @@ final class Wheel: ObservableObject {
     var gestureActive = false
     /// 正在吸附到整数格：这期间 cur 走慢速缓动，不再瞬时贴合 target。
     private var settling = false
+    /// 最后一次滚动的方向（正=往列表后面）。停手吸附时顺着它落位，
+    /// 而不是就近 rounded——滚了 0.3 格还被拽回原格，就是"阻尼感"的来源。
+    private var lastScrollDir: CGFloat = 1
 
     func reset(count: Int) {
         self.count = count
@@ -137,6 +140,7 @@ final class Wheel: ObservableObject {
         coastTarget = target
         samples.removeAll()
         settling = false
+        lastScrollDir = 1
         lastInput = .distantPast
         lastEventTime = .distantPast
         gestureActive = false
@@ -182,6 +186,7 @@ final class Wheel: ObservableObject {
         lastEventTime = now
         coasting = false   // 新输入打断正在滑行的尾巴，重新跟手
         settling = false
+        lastScrollDir = delta > 0 ? 1 : -1
     }
 
     /// iOS 的投影吸附：landing = 松手位置 + v0·τ，取最近整数格。
@@ -307,6 +312,18 @@ final class Wheel: ObservableObject {
         return (next, decay, false)
     }
 
+    /// 停手后的落位格：顺着最后滚动方向走一格，不再就近 rounded。
+    /// 滚了 0.3 格还被拽回原格 = 白滚、像有阻尼；顺向落位则小滚也认。
+    /// 极小阈值 0.08 格：只碰了一下（<4pt）不算滚动，仍旧回原格，防误触跳格。
+    static func settleTarget(_ target: CGFloat, direction: CGFloat, count: Int) -> CGFloat {
+        let base = target.rounded()
+        let offset = target - base
+        guard abs(offset) > 0.01 else { return base }
+        guard abs(offset) >= 0.08 else { return base }
+        let snapped = direction > 0 ? ceil(target) : floor(target)
+        return min(max(snapped, 0), CGFloat(max(count - 1, 0)))
+    }
+
     /// 把「每帧系数」按真实 dt 换算成指数收敛系数。
     /// 原写法 `cur += delta * 0.40` 隐含稳定 60Hz：一旦帧率被事件挤到 50fps，
     /// 每帧步长还是 0.40，收敛就忽快忽慢，看着一顿一顿。
@@ -409,7 +426,7 @@ final class Wheel: ObservableObject {
         guard !gestureActive else { return }
         guard Date().timeIntervalSince(lastInput) > 0.22 else { return }
         guard abs(target - cur) < 0.02 else { return }
-        let snapped = target.rounded()
+        let snapped = Self.settleTarget(target, direction: lastScrollDir, count: count)
         guard abs(target - snapped) > 0.01 else { return }
         target = snapped
         settling = true
