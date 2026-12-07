@@ -1552,25 +1552,20 @@ struct RingView: View {
                 let rel = CGFloat(i) * step + dial
                 if abs(rel) <= reach {
                     let a = layout.arcAngle(for: rel)
-                    // t：0 = 弧顶正中，1 = 最外那一根。长度和透明度都按它衰减。
+                    // t：0 = 弧顶正中，1 = 最外那一根。长度按它渐短，颜色不再渐淡。
                     let t = abs(rel) / reach
                     let isCore = abs(rel) <= coreSpan
-                    // 衰减系数：0 = 完全不收（等长等实），1 = 端点归零。
-                    // 0.30（原 0.45）：最外一根还留着 70% 长、21% 不透明——
-                    // 收得柔和但不至于看不见。长度和透明度共用这一个值，
-                    // 改一处两边同步，不会出现「长度还长但已经很淡」的错位。
+                    // 衰减系数只管长度：0 = 不收，1 = 端点归零。
+                    // 0.30（原 0.45）→ 最外一根还留 70% 长，两端渐短的节奏照旧。
                     let falloff: CGFloat = 1 - 0.30 * t
                     let len = isCore ? tickLineLength * 0.95
                                     : tickLineLength * falloff
                     let thick: CGFloat = isCore ? 3.9
                                        : (abs(i) % 3 == 0 ? 3.4 : tickLineWeight)
-                    // 浅色补偿：经典样式早做了抬亮，紧凑一直沿用 30%——黑压在白壁纸
-                    // 上几乎化掉（最外那根只剩 21%）。浅色抬到 0.55 起步（最外 0.39）、
-                    // 中心段 0.78；深色底下 30% 白本就够亮，一律保持原值。
-                    // 只改不透明度，长度 / falloff / 范围 / 几何一个不动。
-                    let baseAlpha: Double = scheme == .dark ? 0.30 : 0.55
-                    let coreAlpha: Double = scheme == .dark ? 0.50 : 0.78
-                    let alpha: Double = isCore ? coreAlpha : baseAlpha * Double(falloff)
+                    // 全部刻度做实：跟弧顶那三根 core 同一档不透明度（浅 0.78 / 深 0.50），
+                    // 不再按 falloff 往两端淡出（小夭 12-07：只做实颜色，两端渐短不变）。
+                    // 取色照旧：core 走主题色 tickAccent，其余走 themeInk。
+                    let alpha: Double = scheme == .dark ? 0.50 : 0.78
                     let tint = isCore ? tickAccent : themeInk
                     Capsule()
                         .fill(tint.opacity(alpha))
