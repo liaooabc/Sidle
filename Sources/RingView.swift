@@ -1564,9 +1564,13 @@ struct RingView: View {
                                     : tickLineLength * falloff
                     let thick: CGFloat = isCore ? 3.9
                                        : (abs(i) % 3 == 0 ? 3.4 : tickLineWeight)
-                    // 前景色 30%：浅色模式是黑、深色模式是白，都靠 primary 自动切。
-                    // 越靠外越淡（最外约 21%），两端自然收尾，不用再做整段渐隐。
-                    let alpha: Double = isCore ? 0.50 : 0.30 * Double(falloff)
+                    // 浅色补偿：经典样式早做了抬亮，紧凑一直沿用 30%——黑压在白壁纸
+                    // 上几乎化掉（最外那根只剩 21%）。浅色抬到 0.55 起步（最外 0.39）、
+                    // 中心段 0.78；深色底下 30% 白本就够亮，一律保持原值。
+                    // 只改不透明度，长度 / falloff / 范围 / 几何一个不动。
+                    let baseAlpha: Double = scheme == .dark ? 0.30 : 0.55
+                    let coreAlpha: Double = scheme == .dark ? 0.50 : 0.78
+                    let alpha: Double = isCore ? coreAlpha : baseAlpha * Double(falloff)
                     let tint = isCore ? tickAccent : themeInk
                     Capsule()
                         .fill(tint.opacity(alpha))
@@ -1583,10 +1587,10 @@ struct RingView: View {
             // 动态刻度经过正中时会与它重合，但同色同材质，叠加后只是更实一点，
             // 不会像两根错位的线。用强调色加长加粗，作稳定的「当前项」标记。
             Capsule()
-                .fill(tickAccent.opacity(0.75))
+                .fill(tickAccent.opacity(scheme == .dark ? 0.75 : 0.92))
                 .overlay(
                     Capsule()
-                        .stroke(themeEdge.opacity(0.45), lineWidth: 0.9)
+                        .stroke(themeEdge.opacity(scheme == .dark ? 0.45 : 0.55), lineWidth: 0.9)
                 )
                 .frame(width: tickLineLength * 1.15, height: 3.9)
                 .rotationEffect(.radians(angle))
