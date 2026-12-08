@@ -1847,17 +1847,18 @@ final class RingController {
 
     // MARK: 按住空格预览
 
-    /// 装系统级空格监听。accessory app 平时拿不到键盘焦点，只能靠 CGEventTap；
-    /// 但这里用 `.listenOnly`——只观察、不拦截、不返回 nil，所以：
-    /// - 在别的 App 里打字、⌥空格呼出拨盘都不受影响；
-    /// - 搜索态那条 keyDown tap 各走各的，不冲突。
+    /// 装系统级空格监听。accessory app 平时拿不到键盘焦点，只能靠 CGEventTap。
+    /// 用 `.defaultTap`（和搜索那条一致）：Catalina 起 listenOnly 归「输入监控」管，
+    /// defaultTap 归「辅助功能」管；本 app 只授予了后者，用 listenOnly 会 tapCreate
+    /// 静默失败、按空格毫无反应。defaultTap 只是「具备修改能力」，回调原样放回事件，
+    /// 所以既不吞空格、也不影响别处打字，与搜索 tap 各走各的、不冲突。
     private func installPreviewKeys() {
         guard previewKeyTap == nil else { return }
         let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
                               | (1 << CGEventType.keyUp.rawValue)
         guard let tap = CGEvent.tapCreate(tap: .cghidEventTap,
                                           place: .headInsertEventTap,
-                                          options: .listenOnly,
+                                          options: .defaultTap,
                                           eventsOfInterest: mask,
                                           callback: Self.previewKeyCallback,
                                           userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
@@ -1883,7 +1884,8 @@ final class RingController {
     }
 
     private static let previewKeyCallback: CGEventTapCallBack = { _, type, event, refcon in
-        // listenOnly 必须原样放回事件，吞掉会破坏全系统的空格输入。
+        // 原样放回事件：defaultTap 有能力吞/改事件，但我们只观察，
+        // 绝不拦截，否则会破坏全系统的空格输入。
         guard let refcon else { return Unmanaged.passRetained(event) }
         let controller = Unmanaged<RingController>.fromOpaque(refcon).takeUnretainedValue()
         let key = event.getIntegerValueField(.keyboardEventKeycode)
