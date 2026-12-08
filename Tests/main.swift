@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 // Sidle 纯函数测试（Tier 3）。与 Sources/*.swift 一起编进同一个可执行文件，
 // 因此 internal 类型直接可见，不需要 @testable import，也不拆 module。
@@ -208,6 +209,32 @@ expect("60Hz 基准等于原系数", abs(Wheel.ease(0.4, dt: frame) - 0.4) < 1e-
 expect("两帧按平方收敛", abs(Wheel.ease(0.4, dt: frame * 2) - 0.64) < 1e-9)
 expect("极小 dt 夹到 0.25 帧", abs(Wheel.ease(0.4, dt: 0.0001) - (1 - pow(0.6, 0.25))) < 1e-9)
 expect("超大 dt 夹到 8 帧", abs(Wheel.ease(0.4, dt: 5) - (1 - pow(0.6, 8))) < 1e-9)
+
+// MARK: - 按住空格预览（纯函数）
+
+section("FilePreview 按键判定")
+
+// 空格键码必须是 49；带修饰键的空格是 ⌥空格 / ⌃空格呼出热键，不能被当成预览。
+expect("裸空格算预览键", FilePreview.isPreviewKey(keyCode: 49, modifiers: 0, isRepeat: false))
+expect("非空格键不预览", !FilePreview.isPreviewKey(keyCode: 50, modifiers: 0, isRepeat: false))
+expect("⌥空格不预览", !FilePreview.isPreviewKey(keyCode: 49,
+    modifiers: UInt64(NSEvent.ModifierFlags.option.rawValue), isRepeat: false))
+expect("⌃空格不预览", !FilePreview.isPreviewKey(keyCode: 49,
+    modifiers: UInt64(NSEvent.ModifierFlags.control.rawValue), isRepeat: false))
+expect("长按重复不预览", !FilePreview.isPreviewKey(keyCode: 49, modifiers: 0, isRepeat: true))
+expect("Caps Lock 不算裸空格", !FilePreview.isPreviewKey(keyCode: 49,
+    modifiers: UInt64(NSEvent.ModifierFlags.capsLock.rawValue), isRepeat: false))
+
+section("FilePreview 字节与路径")
+
+expect("0 字节", FilePreview.formatBytes(0) == "0 B")
+expect("字节不进位", FilePreview.formatBytes(1023) == "1023 B")
+expect("1 KB", FilePreview.formatBytes(1024) == "1.0 KB")
+expect("1.5 MB", FilePreview.formatBytes(1024 * 1024 * 3 / 2) == "1.5 MB")
+expect("短路径原样返回", FilePreview.shortPath("/tmp/a.txt") == "/tmp/a.txt")
+let longPath = String(repeating: "x", count: 80)
+expect("长路径压到上限", FilePreview.shortPath(longPath, limit: 20).count == 20)
+expect("长路径保留省略号", FilePreview.shortPath(longPath, limit: 20).hasPrefix("…"))
 
 // MARK: - 汇总
 
