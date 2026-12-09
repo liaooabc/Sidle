@@ -174,6 +174,19 @@ expect("往尾钳到 count-1", Wheel.accumulateTarget(4.8, delta: 1, count: 5) =
 expect("空页恒为 0", Wheel.accumulateTarget(0, delta: 3, count: 0) == 0)
 expect("单页恒为 0", Wheel.accumulateTarget(0, delta: 3, count: 1) == 0)
 
+section("Wheel.gestureAdvance（少药丸限流 / 多药丸 1:1）")
+
+// 多药丸：一帧对齐 target，跟手手感不改。
+expect("多药丸一帧对齐", Wheel.gestureAdvance(cur: 0, target: 3, count: 9) == 3)
+expect("空页一帧对齐", Wheel.gestureAdvance(cur: 0, target: 3, count: 0) == 3)
+// 少药丸：大位移分帧推进，每帧最多半格；总位移不变、灵敏度不变。
+expect("少药丸限半格", Wheel.gestureAdvance(cur: 0, target: 3, count: 5) == 0.5)
+expect("少药丸反向限半格", Wheel.gestureAdvance(cur: 2, target: 0, count: 5) == 1.5)
+expect("少药丸小位移不限", Wheel.gestureAdvance(cur: 0.3, target: 0.5, count: 5) == 0.5)
+// 边界：阈值两侧各归一边，避免 7/8 颗之间跳变。
+expect("7 颗限流", Wheel.gestureAdvance(cur: 0, target: 3, count: 7) == 0.5)
+expect("8 颗跟手", Wheel.gestureAdvance(cur: 0, target: 3, count: 8) == 3)
+
 section("Wheel.projectLanding（投影落点）")
 
 // 防甩动落点差半格 / 静止时误启动滑行。

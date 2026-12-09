@@ -274,6 +274,23 @@ final class Wheel: ObservableObject {
         return min(max(raw, 0), CGFloat(max(count - 1, 0)))
     }
 
+    /// 少药丸时的跟手限流：每帧 cur 向 target 最多推进半格。
+    ///
+    /// 药丸少（≤7，和 RingMetrics.focusPosition 的 clamp 分界一致）时整条行程
+    /// 只有两三格，触控板一次事件的位移就能跨一格以上；原来的 precise 分支
+    /// 一帧把 cur 直接对齐 target，于是药丸一格一格瞬跳，停手后 settle 再
+    /// 微调半格，看着就是一顿一顿。限成半格/帧后大位移分几帧走完，**总位移
+    /// 和灵敏度都不变**，只是不再瞬跳。多药丸（>7）保持 1:1 跟手，原样返回。
+    static let fewItemThreshold = 7
+    static let fewItemMaxStep: CGFloat = 0.5
+
+    static func gestureAdvance(cur: CGFloat, target: CGFloat, count: Int) -> CGFloat {
+        guard count > 0, count <= fewItemThreshold else { return target }
+        let d = target - cur
+        guard abs(d) > fewItemMaxStep else { return target }
+        return cur + (d > 0 ? fewItemMaxStep : -fewItemMaxStep)
+    }
+
     /// 投影落点：松手位置 + v0·τ，轻甩补一格，取整后钳到合法格。
     /// shouldCoast=false 时不启动惯性，交给 settleIfIdle 把当前位置吸附到最近格。
     static func projectLanding(target: CGFloat, v0: CGFloat, count: Int)
@@ -391,7 +408,8 @@ final class Wheel: ObservableObject {
             return true
         }
         if precise {
-            cur = target          // 触控板 / 拖动：一帧内直接对齐，1:1 跟手
+            // 触控板 / 拖动：多药丸 1:1 跟手；少药丸限半格/帧，避免一格一格瞬跳。
+            cur = Self.gestureAdvance(cur: cur, target: target, count: count)
         } else {
             cur += delta * Self.ease(0.40, dt: dt)   // 键盘/搜索的离散步进：短过渡
         }
