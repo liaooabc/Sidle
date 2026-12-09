@@ -1119,8 +1119,6 @@ struct RingView: View {
     @ObservedObject var dialAppearance: DialAppearance
     /// 拖动换边状态：dragging 时把整盘内容换成单个页面提示药丸。
     @ObservedObject var drag: DragState
-    /// 按住空格的文件预览。只在按下 / 松开时变化，不进滚动每帧路径。
-    @ObservedObject var filePreview: FilePreviewState
     let items: [RingItem]
     /// 用户自定义的拨盘显示名（bundle id → 短名）。只影响拨盘，不动 app 真名。
     let customNames: [String: String]
@@ -1238,32 +1236,16 @@ struct RingView: View {
             } else {
                 // 盘的内容单独一层：切页时整层淡出/位移，页点留在原地不动
                 // （它是位置指示，跟着一起滑走会看着像也换页了）。
-                // 预览时整层虚化退背景；这个 blur 只在按住空格那一瞬挂上，
-                // 松开即消失——正常滚动路径永远走不带 modifier 的原样 content。
-                if filePreview.isShowing && !drag.dragging {
-                    content
-                        .opacity(contentOpacity)
-                        .offset(shiftSize)
-                        .blur(radius: 5)
-                } else {
-                    content
-                        .opacity(contentOpacity)
-                        .offset(shiftSize)
-                }
+                content
+                    .opacity(contentOpacity)
+                    .offset(shiftSize)
                 pageDots
-                    .opacity(filePreview.isShowing ? 0.25 : 1)
             }
             // 缺辅助功能权限时的独立覆盖层：与 content 平级，content 内部一行都不改。
             // 权限正常时这个分支根本不存在，视图树与平时完全一致——滚动每帧重建的
             // 那几层（chips/ticks/scrollBar）上不会多出任何合成层或 modifier。
             if searchKeyboardBlocked && !drag.dragging {
                 accessibilityOverlay
-            }
-            // 按住空格的预览卡：与 content 平级的独立分支，content 本身一行不改。
-            // 预览态下把盘面整层虚化退背景；正常时这个分支不存在、也不挂 blur——
-            // 滚动每帧重建的那几层上零 modifier，别重蹈 12-05 把滚动拖钝的覆辙。
-            if filePreview.isShowing && !drag.dragging && !searchKeyboardBlocked {
-                previewOverlay
             }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
@@ -1330,77 +1312,6 @@ struct RingView: View {
                 .blur(radius: 0.6)
                 .position(x: cx, y: cy)
                 .allowsHitTesting(false)
-        }
-    }
-
-    /// 按住空格的文件预览：整盘虚化（在 body 的 content 分支上）+ 中央玻璃卡。
-    /// 独立挂在 body 层、与 content 平级，不包住也不进 chips 的循环。
-    /// 卡片复用权限提示卡那套 ChipBackdrop + 实底 + 描边 + 阴影，视觉上是同一张卡。
-    @ViewBuilder
-    private var previewOverlay: some View {
-        if let item = filePreview.item {
-            // 卡片画在弧顶（当前焦点），跟权限提示卡同一套定位：贴左/右沿药丸中线内移，
-            // 贴上下小幅内移，避开外侧刻度带。
-            let a = layout.arcAngle(for: 0)
-            let p = arcPoint(a)
-            let inset: CGFloat = (layout.edge == .left || layout.edge == .right)
-                ? metrics.chipWidth / 2 : 26
-            let cx: CGFloat = layout.edge == .left ? p.x + inset
-                            : layout.edge == .right ? p.x - inset : p.x
-            let cy: CGFloat = layout.edge == .bottom ? p.y - inset
-                            : layout.edge == .top ? p.y + inset : p.y
-
-            VStack(spacing: 8) {
-                if let thumb = filePreview.thumbnail {
-                    Image(nsImage: thumb)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: 200, maxHeight: 130)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                } else {
-                    Image(systemName: item.kind == .folder ? "folder.fill" : "doc.fill")
-                        .font(.system(size: 46))
-                        .foregroundStyle(chipInk.opacity(0.7))
-                        .frame(height: 130)
-                }
-                Text(item.name)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(chipInk.opacity(0.92))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if !filePreview.detail.isEmpty {
-                    Text(filePreview.detail)
-                        .font(.system(size: 11, weight: .regular))
-                        .foregroundStyle(chipInk.opacity(0.6))
-                        .lineLimit(1)
-                }
-                Text(FilePreview.shortPath(item.url.standardizedFileURL.path))
-                    .font(.system(size: 9.5, weight: .regular).monospacedDigit())
-                    .foregroundStyle(chipInk.opacity(0.42))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            .padding(.vertical, 12)
-            .padding(.horizontal, 14)
-            .frame(width: 224)
-            .background {
-                ZStack {
-                    RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
-                        .fill(scheme == .dark ? Color.black.opacity(0.90) : Color.white.opacity(0.95))
-                    ChipBackdrop(radius: metrics.chipRadius, theme: dialAppearance.theme, scheme: scheme)
-                        .equatable()
-                }
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
-                    .strokeBorder(dialAppearance.theme == .native
-                                    ? ink.opacity(scheme == .dark ? 0.10 : 0.08)
-                                    : dialAppearance.theme.chipStroke.opacity(0.55), lineWidth: 0.6)
-            }
-            .shadow(color: .black.opacity(scheme == .dark ? 0.30 : 0.18), radius: 14, y: 4)
-            .position(x: cx, y: cy)
-            .zIndex(210)
-            .allowsHitTesting(false)
         }
     }
 

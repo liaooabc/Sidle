@@ -30,14 +30,6 @@ final class RingController {
         return coordinator
     }()
 
-    /// 按住空格的文件预览状态。键监听在控制器这边（要读面板 / 焦点 / 搜索态），
-    /// 状态本身交给 RingView 显示——分开设，预览分支之外零开销。
-    let filePreview = FilePreviewState()
-    /// 空格监听用 listenOnly 的 CGEventTap：只看不吞，不影响别的 App 打字、
-    /// 也不跟搜索那条 keyDown tap 抢事件。面板展开时装、收起时摘。
-    private var previewKeyTap: CFMachPort?
-    private var previewKeyTapSource: CFRunLoopSource?
-
     var anchor: Anchor = .leftCenter {
         didSet {
             guard anchor != oldValue else { return }
@@ -652,7 +644,6 @@ final class RingController {
                                                          catalog: catalog,
                                                          dialAppearance: dialAppearance,
                                                          drag: drag,
-                                                         filePreview: filePreview,
                                                          metrics: metrics,
                                                          layout: layout,
                                                          onLaunch: { [weak self] item in
@@ -964,7 +955,6 @@ final class RingController {
                      duration: 0.18, curve: .easeOut, useSpring: true)
 
         startFrameTimer()
-        installPreviewKeys()
         // 常驻模式点面板外不收起；自动模式靠 poll 的指针离开判定收起，都不需要点外面监视器。
         // 滚动事件再补一条本地监听：宿主视图偶尔会因为鼠标停在透明区域、
         // 或者指针恰好压在药丸上而被 SwiftUI 的命中测试吃掉，事件就断了。
@@ -1134,8 +1124,6 @@ final class RingController {
         cancelHide()
         stopFrameTimer()
         removeScrollMonitor()
-        removePreviewKeys()
-        filePreview.hide()
         rememberSpot()
         // 收起时若还在 app / 文件落点模式，把标志清掉；下次 show 会重建正常盘面。
         appPageDropMode = false
@@ -1845,92 +1833,6 @@ final class RingController {
         lastMonitored = nil
     }
 
-    // MARK: 按住空格预览
-
-    /// 装系统级空格监听。accessory app 平时拿不到键盘焦点，只能靠 CGEventTap。
-    /// 用 `.defaultTap`（和搜索那条一致）：Catalina 起 listenOnly 归「输入监控」管，
-    /// defaultTap 归「辅助功能」管；本 app 只授予了后者，用 listenOnly 会 tapCreate
-    /// 静默失败、按空格毫无反应。defaultTap 只是「具备修改能力」，回调原样放回事件，
-    /// 所以既不吞空格、也不影响别处打字，与搜索 tap 各走各的、不冲突。
-    private func installPreviewKeys() {
-        guard previewKeyTap == nil else { return }
-        let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue)
-                              | (1 << CGEventType.keyUp.rawValue)
-        guard let tap = CGEvent.tapCreate(tap: .cghidEventTap,
-                                          place: .headInsertEventTap,
-                                          options: .defaultTap,
-                                          eventsOfInterest: mask,
-                                          callback: Self.previewKeyCallback,
-                                          userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
-            // 没辅助功能权限就静默不预览——搜索那条 tap 会负责弹提示，这里别重复打扰。
-            return
-        }
-        previewKeyTap = tap
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        previewKeyTapSource = source
-        CGEvent.tapEnable(tap: tap, enable: true)
-    }
-
-    private func removePreviewKeys() {
-        if let tap = previewKeyTap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            previewKeyTap = nil
-        }
-        if let source = previewKeyTapSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            previewKeyTapSource = nil
-        }
-    }
-
-    private static let previewKeyCallback: CGEventTapCallBack = { _, type, event, refcon in
-        // 原样放回事件：defaultTap 有能力吞/改事件，但我们只观察，
-        // 绝不拦截，否则会破坏全系统的空格输入。
-        guard let refcon else { return Unmanaged.passRetained(event) }
-        let controller = Unmanaged<RingController>.fromOpaque(refcon).takeUnretainedValue()
-        let key = event.getIntegerValueField(.keyboardEventKeycode)
-        let flags = event.flags.rawValue
-        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-        let down = type == .keyDown
-        // CGEventTap 回调不在主线程；SwiftUI 状态必须回主线程改。
-        DispatchQueue.main.async {
-            controller.handlePreviewKey(down: down, key: key, flags: flags, isRepeat: isRepeat)
-        }
-        return Unmanaged.passRetained(event)
-    }
-
-    /// 四重门槛：无修饰键空格 + 面板在屏 + 指针落在盘上 + 不在搜索态。
-    /// 焦点项还得是可预览的文件 / 文件夹。任一不满足都不弹——
-    /// 用户在别的 App 打字按空格时，不该被拨盘的预览打断。
-    private func handlePreviewKey(down: Bool, key: Int64, flags: UInt64, isRepeat: Bool) {
-        guard FilePreview.isPreviewKey(keyCode: key, modifiers: flags, isRepeat: isRepeat) else { return }
-        guard !down || filePreview.isShowing == false else { return }  // 重复的 keyDown 不重开
-        guard let panel, panel.isVisible else {
-            if !down { filePreview.hide() }
-            return
-        }
-        // 指针不在盘上 = 用户在别的窗口打字，放行。
-        guard panel.frame.contains(NSEvent.mouseLocation) else {
-            if !down { filePreview.hide() }
-            return
-        }
-        guard !search.searchActive else { return }
-        if down {
-            guard let item = previewItemAtFocus() else { return }
-            filePreview.show(item)
-        } else {
-            filePreview.hide()
-        }
-    }
-
-    /// 当前弧顶焦点对应的项。用 wheel.cur 四舍五入，跟启动 / 拖出用的同一套索引。
-    private func previewItemAtFocus() -> RingItem? {
-        let idx = Int(wheel.cur.rounded())
-        guard page.items.indices.contains(idx) else { return nil }
-        let item = page.items[idx]
-        return FilePreview.isPreviewable(item) ? item : nil
-    }
-
     // MARK: 启动应用
 
     func launch(_ item: RingItem) {
@@ -2181,8 +2083,6 @@ private struct RingRoot: View {
     @ObservedObject var dialAppearance: DialAppearance
     /// 观察拖动换边状态：拖动时整盘内容换成单个页面提示药丸。
     @ObservedObject var drag: DragState
-    /// 按住空格预览：只有按下 / 松开时重建一次，不进滚动每帧路径。
-    @ObservedObject var filePreview: FilePreviewState
     let metrics: RingMetrics
     let layout: BandLayout
     let onLaunch: (RingItem) -> Void
@@ -2200,7 +2100,6 @@ private struct RingRoot: View {
     var body: some View {
         RingView(dialAppearance: dialAppearance,
                  drag: drag,
-                 filePreview: filePreview,
                  items: page.items,
                  customNames: catalog.customNames,
                  metrics: metrics,
