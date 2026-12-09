@@ -1,5 +1,4 @@
 import Foundation
-import QuartzCore
 
 // Sidle 纯函数测试（Tier 3）。与 Sources/*.swift 一起编进同一个可执行文件，
 // 因此 internal 类型直接可见，不需要 @testable import，也不拆 module。
@@ -215,77 +214,6 @@ expect("60Hz 基准等于原系数", abs(Wheel.ease(0.4, dt: frame) - 0.4) < 1e-
 expect("两帧按平方收敛", abs(Wheel.ease(0.4, dt: frame * 2) - 0.64) < 1e-9)
 expect("极小 dt 夹到 0.25 帧", abs(Wheel.ease(0.4, dt: 0.0001) - (1 - pow(0.6, 0.25))) < 1e-9)
 expect("超大 dt 夹到 8 帧", abs(Wheel.ease(0.4, dt: 5) - (1 - pow(0.6, 8))) < 1e-9)
-
-// MARK: - 药丸带（图层驱动）：可见范围与摆放
-//
-// 滚动物理没动（上面 Wheel 的断言原样通过）；这里锁住的是「哪些索引出药、每颗多透明」
-// ——公式从原来 RingView.chips 的 ForEach 逐字搬来，断言防迁移时抄错。
-
-section("ChipBandMath.visibleIndices")
-
-let band = RingMetrics.medium
-func bandIndices(_ focus: CGFloat, _ count: Int, gap: ClosedRange<Int>? = nil) -> [Int] {
-    ChipBandMath.visibleIndices(focus: focus, count: count, span: band.chipSpan,
-                                fade: band.chipFade, step: band.chipStep, gap: gap)
-}
-let midBand = bandIndices(10, 30)
-expect("焦点居中时可见区关于焦点对称", midBand.first.map { 10 - $0 } == midBand.last.map { $0 - 10 })
-expect("可见索引相邻连续、升序", zip(midBand, midBand.dropFirst()).allSatisfy { $1 == $0 + 1 })
-expect("可见索引全部落在半程以内", midBand.allSatisfy { abs((CGFloat($0) - 10) * band.chipStep) < band.chipSpan })
-expect("半程外的第一颗不出药", abs(CGFloat(midBand.first! - 1 - 10) * band.chipStep) >= band.chipSpan
-       && abs(CGFloat(midBand.last! + 1 - 10) * band.chipStep) >= band.chipSpan)
-expect("滚到头部不出现负索引", bandIndices(0, 30).first == 0)
-expect("橡皮筋拉过头部也不出现负索引", bandIndices(-0.6, 30).first == 0)
-expect("滚到尾部不越过 count-1", bandIndices(29, 30).last == 29)
-expect("空页不出药", bandIndices(0, 0).isEmpty)
-expect("非法焦点不出药", bandIndices(.nan, 30).isEmpty && bandIndices(.infinity, 30).isEmpty)
-let gappedBand = bandIndices(3, 12, gap: 3...5)
-expect("翻页空档区的索引不出药", !gappedBand.contains { (3...5).contains($0) })
-expect("空档两侧照常出药", gappedBand.contains(2) && gappedBand.contains(6))
-
-section("ChipBandMath.placement")
-
-func bandPlacement(_ index: Int, focus: CGFloat, cursor: CGFloat) -> ChipBandMath.Placement {
-    ChipBandMath.placement(index: index, focus: focus, cursor: cursor,
-                           span: band.chipSpan, fade: band.chipFade, step: band.chipStep)
-}
-let atFocus = bandPlacement(10, focus: 10, cursor: 10)
-expect("焦点处 rel=0、选中、不透明、层序最高",
-       atFocus.rel == 0 && atFocus.selected && atFocus.vis == 1 && atFocus.z == 100)
-let leftHalf = bandPlacement(10, focus: 10.4, cursor: 10.4)
-let rightHalf = bandPlacement(11, focus: 10.4, cursor: 10.4)
-expect("游标 10.4：第 10 颗选中、第 11 颗不选中", leftHalf.selected && !rightHalf.selected)
-expect("全实区（≤chipFade）不淡", leftHalf.vis == 1 && rightHalf.vis == 1)
-let farChip = bandPlacement(14, focus: 10, cursor: 10)
-let expectFar = 1 - (4 * band.chipStep - band.chipFade) / (band.chipSpan - band.chipFade)
-expect("淡出区按线性收", abs(farChip.vis - expectFar) < 1e-9)
-expect("层序：离焦点越近越在上", atFocus.z > leftHalf.z && leftHalf.z > farChip.z && farChip.z > 0)
-let edgeSel = bandPlacement(10, focus: 13.5, cursor: 10)
-expect("滚到端头时选中项不淡", edgeSel.selected && edgeSel.vis == 1)
-let stripSel = bandPlacement(5, focus: 5.4, cursor: 5)
-expect("翻页过渡期选中跟游标走", stripSel.selected && !bandPlacement(6, focus: 5.4, cursor: 5).selected)
-
-section("ChipBandMath.centeredTransform")
-
-// 防药丸的旋转 / 缩放绕到角上去：AppKit layer-backed 视图的 anchorPoint 不保证是中心。
-// CATransform3D 是行向量约定：x' = m11·x + m21·y + m41，y' = m12·x + m22·y + m42。
-func moved(_ t: CATransform3D, _ x: CGFloat, _ y: CGFloat) -> (CGFloat, CGFloat) {
-    (t.m11 * x + t.m21 * y + t.m41, t.m12 * x + t.m22 * y + t.m42)
-}
-let cellSize = CGSize(width: 100, height: 40)
-let anchors = [CGPoint(x: 0, y: 0), CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.2, y: 0.8)]
-for (n, anchor) in anchors.enumerated() {
-    let t = ChipBandMath.centeredTransform(rotation: .pi / 2, scale: 1, size: cellSize, anchor: anchor)
-    let cx = (0.5 - anchor.x) * cellSize.width
-    let cy = (0.5 - anchor.y) * cellSize.height
-    let c = moved(t, cx, cy)
-    expect("anchorPoint \(n)：旋转绕视图中心", hypot(c.0 - cx, c.1 - cy) < 1e-6)
-}
-let quarter = ChipBandMath.centeredTransform(rotation: .pi / 2, scale: 0.5,
-                                             size: cellSize, anchor: CGPoint(x: 0.5, y: 0.5))
-let turned = moved(quarter, 10, 0)
-expect("旋转 90° 落到另一条轴上，缩放 0.5 后距离减半",
-       abs(turned.0) < 1e-9 && abs(abs(turned.1) - 5) < 1e-9)
 
 // MARK: - 汇总
 

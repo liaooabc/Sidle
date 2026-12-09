@@ -1661,38 +1661,340 @@ struct RingView: View {
 
     // MARK: 图标
 
-    /// 药丸带整帧的输入。过渡期整条带子顶替 items，焦点直接用带子坐标；
-    /// 静止时走 focusPosition。这样翻页时药丸是沿弧连续滚过去的，而不是换内容后整层平移。
-    private var bandInput: ChipBandInput {
-        let strip = stripItems != nil
-        return ChipBandInput(items: stripItems ?? items,
-                             displayNames: customNames,
-                             focus: strip ? stripFocus : focusPosition,
-                             cursor: strip ? CGFloat(stripSelected) : cur,
-                             gap: stripGapRange,
-                             dropTarget: strip ? nil : dropTargetIndex,
-                             layout: layout,
-                             metrics: metrics,
-                             theme: dialAppearance.theme,
-                             scheme: scheme,
-                             pageIndex: pageIndex,
-                             themeColor: dialAppearance.themeColor,
-                             motionStyle: dialAppearance.motionStyle,
-                             searchActive: searchActive,
-                             searchHint: searchHint)
-    }
-
-    /// 药丸带：图层驱动（见 ChipBand.swift）。滚动时这里每帧只把输入交下去，
-    /// 每颗药丸的位置 / 缩放 / 透明度改在 CALayer 上，SwiftUI 不再重建药丸子树。
     private var chips: some View {
-        ChipBand(input: bandInput, searchField: searchField, onLaunch: onLaunch)
-            .frame(width: layout.size.width, height: layout.size.height)
+        let half = metrics.chipSpan
+        let fade = metrics.chipFade
+        let step = metrics.chipStep
+        // 过渡期整条带子顶替 items，焦点直接用带子坐标；静止时走原来的 focusPosition。
+        // 这样翻页时药丸是沿弧连续滚过去的，而不是换内容后整层平移。
+        let displayItems = stripItems ?? items
+        let focus = stripItems == nil ? focusPosition : stripFocus
+        let reach = Int(ceil(half / step)) + 1
+        let low = max(0, Int(floor(focus)) - reach)
+        let high = min(displayItems.count - 1, Int(ceil(focus)) + reach)
+
+        return ZStack(alignment: .topLeading) {
+            if low <= high {
+                ForEach(low...high, id: \.self) { idx in
+                    // 空档区不画药丸：焦点经过这段时弧上是空的，
+                    // 保证旧页退干净之前新页不会露头，不会两页并排。
+                    if stripGapRange?.contains(idx) != true {
+                    let rel = (CGFloat(idx) - focus) * step
+                    let ratio = abs(rel)
+                    if ratio < half {
+                        let tail = max(0, (ratio - fade) / max(half - fade, 0.0001))
+                        // 选中 = 离游标最近的那颗。不能按「谁在弧顶」来判：
+                        // 滚到两端时弧顶那颗已经不是选中的了。过渡期游标是带子里的
+                        // stripSelected，静止时是 wheel.cur。
+                        let cursor = stripItems == nil ? cur : CGFloat(stripSelected)
+                        let selected = abs(CGFloat(idx) - cursor) < 0.5
+                        // 滚到端头时选中那颗正好落在淡出区里，会淡成一块灰片。
+                        // 它是当前要启动的那一颗，永远不许淡。
+                        // 刻度的收尾是匀速的（长度线性到 55%、透明度线性到 16.5%），
+                        // 药丸原来用 pow(1.6) 是先撑满再陡降的台阶，放在一起一个像斜坡
+                        // 一个像断崖。改成线性之后两端是同一条斜坡，最外一格正好归零，
+                        // 不会在可见边界上硬切。
+                        let vis = selected ? 1 : (ratio <= fade ? 1 : 1 - tail)
+                        chip(item: displayItems[idx], rel: rel, vis: vis,
+                             isSelected: selected,
+                             isDropTarget: stripItems == nil && dropTargetIndex == idx)
+                    }
+                    }
+                }
+            }
+        }
     }
 
     /// 药丸贴弧线的点：弧心 + 半径 × 方向。
     private func arcPoint(_ a: CGFloat) -> CGPoint {
         CGPoint(x: center.x + cos(a) * metrics.arcRadius,
                 y: center.y + sin(a) * metrics.arcRadius)
+    }
+
+    /// 药丸宽度按名字长度算，长短不一才像视频里那样参差。
+    ///
+    /// 量宽度必须用**实际渲染的字号 + 字重**：文字是 14.5pt，选中项是 medium。
+    /// 早先用 15.2 + 宽余量兜底，结果每个药丸右端都多空一截，白占地方。
+    private func chipWidth(for name: String) -> CGFloat {
+        // 宽度同时吃「字号」和「当前尺寸档」：只按名字缓存的话，切小/中/大之后
+        // 高度缩放了、宽度还是旧档的值，药丸比例会变形。key 里带上尺寸参数。
+        let key = ChipWidthCache.Key(name: name,
+                                     minWidth: metrics.chipMinWidth,
+                                     maxWidth: metrics.chipWidth,
+                                     height: metrics.chipHeight)
+        if let cached = ChipWidthCache.shared.widths[key] { return cached }
+        let font = NSFont.systemFont(ofSize: 14.5, weight: .medium)
+        let text = (name as NSString).size(withAttributes: [.font: font]).width
+        // 左边距 + 圆标 + **两个** HStack 间距 10×2 + 右边距 12，再留 2pt 抗锯齿余量。
+        // 注意 Spacer 前也有一个 spacing，只算一个 10 会少 10pt → 名字被压成省略号。
+        let leftPad = chipIconInset
+        let chrome = leftPad + chipIconSize + 10 + 10 + 12
+        let width = min(max(text + chrome + 2, metrics.chipMinWidth), metrics.chipWidth)
+        ChipWidthCache.shared.widths[key] = width
+        return width
+    }
+
+    /// 新增 / 动作入口的符号：文件夹 folder.badge.plus，文件 doc.badge.plus，
+    /// 纯「添加」用 plus。隔空投送落点药丸（复用 .addFile kind）按 id 认，
+    /// 给纸飞机图标，跟「添加文件」一眼区分。
+    private func actionIcon(for item: RingItem) -> String {
+        if RingController.isAirDropChip(item) { return "paperplane.fill" }
+        switch item.kind {
+        case .newFolder: return "folder.badge.plus"
+        case .newFile: return "doc.badge.plus"
+        default: return "plus"
+        }
+    }
+
+    /// 图标上下各留的空隙。左边距取同一个值，图标圆心才会跟药丸端部的
+    /// 那段圆弧同心 —— 两条弧同心、半径只差这一圈，看起来才是「同一套弧度」。
+    private var chipIconInset: CGFloat { 3.5 }
+    /// 图标直径：顶到离药丸上下边只剩 `chipIconInset`。
+    private var chipIconSize: CGFloat { metrics.chipHeight - chipIconInset * 2 }
+
+    /// 药丸左边那枚图标：按 Apple Watch 列表的样子——满幅圆形、没有方角。
+    ///
+    /// app 用真实系统图标（裁圆法见下）；文件夹页的条目不用系统图标——圆角方形
+    /// 塞进圆里只剩一块没辨识度的蓝色块——改为按类型自绘：彩色渐变圆底 + 符号，
+    /// 颜色按路径 hash 生成，每颗天然不同。返回上级用独立的深灰箭头。
+    @ViewBuilder
+    private func chipIcon(_ item: RingItem, size: CGFloat, isSelected: Bool) -> some View {
+        ZStack {
+            switch item.kind {
+            case .goUp:
+                Circle()
+                    .fill(Color.secondary.opacity(0.22))
+                Image(systemName: "arrow.up")
+                    .font(.system(size: size * 0.5, weight: .semibold))
+                    .foregroundStyle(chipInk.opacity(0.9))
+            case .addFolder, .newFolder, .addFile, .newFile:
+                gradientDisc(itemIconColors(item))
+                Image(systemName: actionIcon(for: item))
+                    .font(.system(size: size * (item.kind == .newFolder || item.kind == .newFile ? 0.44 : 0.5), weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.97))
+            case .folder, .file:
+                gradientDisc(itemIconColors(item))
+                Image(systemName: item.kind == .folder ? "folder.fill" : fileGlyph(for: item))
+                    .font(.system(size: size * 0.46, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.97))
+            case .appPage:
+                // 页落点药丸：用「一叠 app」的图标，跟文件夹/文件的自绘圆底同款。
+                gradientDisc(itemIconColors(item))
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: size * 0.46, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.97))
+            case .search:
+                // 搜索入口：蓝色渐变圆底 + 放大镜，跟其它虚拟入口同款。
+                gradientDisc([.blue, .cyan])
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: size * 0.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.97))
+            case .app:
+                if let icon = item.icon {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .interpolation(.high)
+                        // 1.26 = 1 / 0.805：Big Sur 图标画布留白约 19.5%，
+                        // 放大到图标的直边刚好越过圆形边界，裁完才是满幅圆。
+                        .frame(width: size * 1.26, height: size * 1.26)
+                } else {
+                    gradientDisc([item.color, item.deepColor])
+                    Text(item.glyph)
+                        .font(.system(size: size * 0.47, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.96))
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay {
+            if isSelected {
+                // 预选框：套在圆形图标外沿的那圈环，用当前页主题色，跟页码点、滚动条同色；
+                // 关掉主题色则回墨环。放在 clipShape 之后，环画在图标边界上，不被裁掉。
+                let ring: Color = dialAppearance.theme == .native
+                    ? (dialAppearance.themeColor
+                        ? PagePalette.color(for: pageIndex, scheme: scheme) : ink.opacity(0.9))
+                    : dialAppearance.theme.accent
+                ZStack {
+                    if dialAppearance.theme == .neon {
+                        Circle().strokeBorder(ring.opacity(0.32), lineWidth: 5)
+                    } else if dialAppearance.theme == .sakura {
+                        Circle().strokeBorder(ring.opacity(0.26), lineWidth: 4.5)
+                    }
+                    Circle().strokeBorder(ring, lineWidth: 2.2)
+                }
+            } else {
+                Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+            }
+        }
+    }
+
+    /// 自绘图标的渐变圆底。深色模式下压暗、降饱和，免得高饱和色块在深色盘面上太跳；
+    /// 浅色模式原样。只改圆底，叠在上面的白色符号不受影响。
+    private func gradientDisc(_ colors: [Color]) -> some View {
+        Circle()
+            .fill(LinearGradient(colors: colors,
+                                 startPoint: .topLeading,
+                                 endPoint: .bottomTrailing))
+            // 浅色主题（马卡龙）盘底是奶白，图标保持鲜亮不被深色模式压暗。
+            .brightness(scheme == .dark && !dialAppearance.theme.isLight ? -0.38 : 0)
+            .saturation(scheme == .dark && !dialAppearance.theme.isLight ? 0.6 : 1)
+            // 非原生主题：叠一圈淡主题描边，让自绘图标也归到这套主题里；
+            // 渐变本身保留（辨识不同文件/文件夹靠它），不动内容色。
+            .overlay {
+                if dialAppearance.theme != .native {
+                    Circle().strokeBorder(dialAppearance.theme.chipStroke.opacity(0.45), lineWidth: 1)
+                }
+            }
+    }
+
+    /// 文件夹页自绘图标的渐变色：跟 app 兜底图标共用 Apple 强调色板，
+    /// 颜色鲜明、相邻条目也容易区分（见 AccentPalette）。
+    private func itemIconColors(_ item: RingItem) -> [Color] {
+        let pair = AccentPalette.pair(for: item.hue)
+        return [pair.0, pair.1]
+    }
+
+    /// 文件按扩展名选一个贴切的符号；纯文本 / 未知类型用 doc.fill。
+    private func fileGlyph(for item: RingItem) -> String {
+        switch item.url.pathExtension.lowercased() {
+        case "jpg", "jpeg", "png", "gif", "heic", "webp", "tiff", "bmp", "svg":
+            return "photo.fill"
+        case "mp4", "mov", "avi", "mkv", "m4v":
+            return "video.fill"
+        case "mp3", "wav", "aac", "flac", "m4a", "aiff":
+            return "music.note"
+        case "zip", "tar", "gz", "bz2", "xz", "7z", "rar":
+            return "archivebox.fill"
+        case "swift", "py", "js", "ts", "json", "html", "css", "sh", "md", "txt", "log", "yml", "yaml":
+            return "doc.text.fill"
+        default:
+            return "doc.fill"
+        }
+    }
+
+    private func chip(item: RingItem, rel: CGFloat, vis: CGFloat, isSelected: Bool,
+                      isDropTarget: Bool = false) -> some View {
+        let a = layout.arcAngle(for: rel)
+        let p = arcPoint(a)
+        // 用拨盘显示名（有短名就用短名）算宽度，药丸才会跟着变短。
+        let shownName = customNames[item.id] ?? item.name
+        // 搜索药丸固定用 searchWidth：静息态和输入态同宽，点击时不会突然变长；
+        // 也比满宽短一截，同时留得下「搜索…」占位文字和几个汉字的输入区。
+        let isSearchField = searchActive && item.kind == .search
+        let w = item.kind == .search ? metrics.searchWidth : chipWidth(for: shownName)
+        let h = metrics.chipHeight
+
+        // 贴左/右边时药丸水平、整颗沿法线往屏幕内挪半个身位；
+        // 贴上/下边时弧点是沿水平方向以 chipPitch 排开的，药丸必须转 90° 竖起来，
+        // 否则 178pt 的横宽按 46pt 间距排会严重重叠。旋转后中心正好落在弧点。
+        let pos: CGPoint
+        switch layout.edge {
+        case .left: pos = CGPoint(x: p.x + w / 2, y: p.y)
+        case .right: pos = CGPoint(x: p.x - w / 2, y: p.y)
+        case .bottom, .top: pos = p
+        }
+        let chipRotation: Angle = layout.edge == .top ? .degrees(90)
+                                : layout.edge == .bottom ? .degrees(-90) : .zero
+
+        return ZStack {
+            // 药丸这一段的隐形底衬（见 hitBand 注释）：比药丸略大，
+            // 高度取「相邻两颗的间距」而不是药丸高度，正好把 3.4pt 的缝也盖住，
+            // 滚轮在缝里不会漏到桌面上。alpha 0.008，看不见。
+            RoundedRectangle(cornerRadius: metrics.chipRadius + 3, style: .continuous)
+                .fill(Color.black.opacity(0.008))
+                .frame(width: w + 10, height: metrics.chipPitch + 4)
+
+            Button {
+                onLaunch(item)
+            } label: {
+                HStack(spacing: 10) {
+                    chipIcon(item, size: chipIconSize, isSelected: isSelected)
+
+                    // 搜索态这颗药丸的文字交给覆盖在上面的 NSTextField，
+                    // SwiftUI 这里留空，避免同一段文字画两遍。
+                    if isSearchField {
+                        Text("")
+                    } else {
+                        Text(shownName)
+                            .font(.system(size: 14.5, weight: isSelected ? .medium : .regular))
+                            .foregroundStyle((dialAppearance.theme == .native ? ink : dialAppearance.theme.chipText)
+                                                .opacity(isSelected ? 1 : 0.82))
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, chipIconInset)
+                .padding(.trailing, 12)
+                .frame(width: w, height: h)
+                // 图标药丸的玻璃底：用户要求这个面板永远存在、不能关，
+                // 所以不受 dialAppearance.backdrop 控制；开关只管整盘那圈磨砂。
+                .background { ChipBackdrop(radius: metrics.chipRadius, theme: dialAppearance.theme, scheme: scheme).equatable() }
+                .overlay {
+                    if isDropTarget {
+                        // 文件正悬停在这一颗上：蓝色实环 + 淡蓝底，明确「松手存进这里」。
+                        RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.28))
+                        RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
+                            .strokeBorder(Color.accentColor, lineWidth: 2.6)
+                    }
+                    // 选中态只由图标外沿那圈预选框表示，药丸本体不再加框。
+                }
+            }
+            .buttonStyle(.plain)
+            // 点过药丸后系统会给 Button 留键盘焦点圈（蓝色粗框），
+            // 拨盘是纯鼠标/触控板交互，这圈除了碍眼没有任何提示价值。
+            .focusEffectDisabled()
+            .shadow(color: dialAppearance.theme == .native
+                        ? .black.opacity(scheme == .dark ? 0.26 : 0.14)
+                        : dialAppearance.theme.chipGlow.opacity(0.7), radius: 12, y: 4)
+            .environment(\.layoutDirection, layout.edge == .right ? .rightToLeft : .leftToRight)
+            // 全实区（±chipFade 颗）保持 0.98；进了淡出区随 vis 线性收到 0.90。
+            // 只做等比缩放，绝不压宽度——药丸装的是图标和文字，压宽会截字，
+            // 那是缺陷不是风格。8% 是保守值：Cover Flow 那种 20% 在这盘上会显散。
+            // 这样两条带的端头都是「逐渐收细」，而不是刻度收细、药丸齐头切断。
+            .scaleEffect(isSelected ? 1.02 : 0.90 + 0.08 * vis)
+            .opacity(vis)
+            // 选中的药丸做动效（不改大小）：跟全局开关走呼吸或流光。
+            // 浅色模式主题色开=当前页饱和深色彩光、关=墨色光；深色开=亮色光、关=白光。
+            .modifier(ChipMotionModifier(active: isSelected,
+                                         radius: metrics.chipRadius,
+                                         style: dialAppearance.motionStyle,
+                                         light: dialAppearance.theme == .native
+                                            ? (dialAppearance.themeColor
+                                                ? PagePalette.color(for: pageIndex, scheme: scheme)
+                                                : Color.white)
+                                            : dialAppearance.theme.accent,
+                                         themeOn: dialAppearance.theme == .native
+                                            ? dialAppearance.themeColor : true))
+
+            // 搜索药丸：真输入框就是药丸内部的一块内容（占原来名称文字的位置）。
+            // 它跟药丸共用 position / opacity / scale / rotation，滚出可见区时一起淡出，
+            // 不会再出现「药丸没了、文字还钉在原地」的贴纸层。
+            if isSearchField {
+                let leftInset = chipIconInset + chipIconSize + 10
+                let rightInset: CGFloat = 12
+                let textWidth = max(w - leftInset - rightInset, 20)
+                SearchFieldView(field: searchField, hint: searchHint,
+                                theme: dialAppearance.theme)
+                    .frame(width: textWidth, height: h)
+                    // 内嵌后输入框按自身固有高度（约 18pt）在 h 高的框里居中，
+                    // 文字天然落在药丸垂直中心，不需要旧版独立层的 9pt 下移补偿。
+                    // 水平按 HStack 的 leading 图标 + 间距、trailing 12 对齐文字区。
+                    .offset(x: (leftInset - rightInset) / 2)
+                    // 全实区（±chipFade 颗）保持 0.98；进了淡出区随 vis 线性收到 0.90。
+            // 只做等比缩放，绝不压宽度——药丸装的是图标和文字，压宽会截字，
+            // 那是缺陷不是风格。8% 是保守值：Cover Flow 那种 20% 在这盘上会显散。
+            // 这样两条带的端头都是「逐渐收细」，而不是刻度收细、药丸齐头切断。
+            .scaleEffect(isSelected ? 1.02 : 0.90 + 0.08 * vis)
+                    .opacity(vis)
+                    .zIndex(2)
+            }
+        }
+        .rotationEffect(chipRotation)
+        .position(pos)
+        .zIndex(Double(100 - abs(rel) / max(metrics.chipSpan, 0.001) * 100))
     }
 
     // MARK: 滚动位置条
@@ -1915,7 +2217,7 @@ private struct ArcBandShape: Shape {
 /// 药丸滑出可见区被 SwiftUI 移除时，输入框一起移除（文字自然跟着消失）；
 /// 药丸淡出/缩放/旋转时，输入框被同一套 modifier 带着走。输入框实例由控制器
 /// 持有，全局键盘事件仍直接喂它，accessory app 拿不到焦点的问题照旧绕过。
-struct SearchFieldView: NSViewRepresentable {
+private struct SearchFieldView: NSViewRepresentable {
     let field: NSTextField
     let hint: String
     /// 非原生主题下药丸是暗底，输入文字/占位文字改走主题色，避免系统墨色融进背景。
