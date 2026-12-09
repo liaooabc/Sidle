@@ -242,11 +242,14 @@ extension RingController {
     /// 调起系统 AirDrop 面板投送文件。必须在主线程调用（perform 会弹面板）。
     /// 只投送、不碰原件：AirDrop 面板让用户选接收人，选完系统自己传。
     /// 没有接收人 / 取消都不影响拨盘和文件——这里是纯动作，不产生收录结果。
-    static func airDrop(_ urls: [URL]) {
+    /// 返回是否真的弹出了面板，调用方据此决定是否播确认音（落点没生效就不响）。
+    @discardableResult
+    static func airDrop(_ urls: [URL]) -> Bool {
         guard !urls.isEmpty,
               let service = NSSharingService(named: .sendViaAirDrop),
-              service.canPerform(withItems: urls) else { return }
+              service.canPerform(withItems: urls) else { return false }
         service.perform(withItems: urls)
+        return true
     }
 
     /// 面板已展开时才把盘面换成落点药丸；面板收起时留给 show() 处理。
@@ -685,8 +688,9 @@ extension RingController {
         }
         if fileDropMode { exitFileDropMode() }
         // 命中隔空投送落点：只把所有拖进来的文件投送出去，不收录、不移动原件。
+        // 确认音复用落盘那声 Glass，跟随音效开关/音量；面板没弹成（无接收人等）就不响。
         if dropOnAirDrop {
-            RingController.airDrop(urls)
+            if RingController.airDrop(urls) { playDropSound() }
             return
         }
         // .app 是 bundle（目录），要最先摘出来，否则会被当成普通文件夹收录。
