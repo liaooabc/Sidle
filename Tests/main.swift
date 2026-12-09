@@ -152,10 +152,16 @@ section("fileDropChipItems（拖普通文件的落点）")
 
 // 防落点药丸被当成普通 app 启动 / 或 id 对不上导致松手认不出。
 let fileChips = RingController.fileDropChipItems()
-expect("恰好一颗", fileChips.count == 1)
-expect("id 带 __file_drop__ 前缀", fileChips[0].id == "__file_drop__")
-expect("kind 是 addFile", fileChips[0].kind == .addFile)
-expect("名字是添加文件", fileChips[0].name == "添加文件")
+expect("恰好两颗（收录 + 隔空投送）", fileChips.count == 2)
+expect("第一颗 id 是 __file_drop__", fileChips[0].id == "__file_drop__")
+expect("第一颗 kind 是 addFile", fileChips[0].kind == .addFile)
+expect("第一颗名字是添加文件", fileChips[0].name == "添加文件")
+expect("第二颗 id 是 __airdrop_drop__", fileChips[1].id == "__airdrop_drop__")
+expect("第二颗 kind 也是 addFile（复用渲染）", fileChips[1].kind == .addFile)
+expect("第二颗名字是隔空投送", fileChips[1].name == "隔空投送")
+expect("第二颗 hue 与第一颗不同（便于分辨）", fileChips[0].hue != fileChips[1].hue)
+expect("只有第二颗被认成隔空投送", RingController.isAirDropChip(fileChips[1])
+       && !RingController.isAirDropChip(fileChips[0]))
 
 // MARK: - 滚动推进纯核（Wheel）
 

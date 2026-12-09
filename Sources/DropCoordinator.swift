@@ -222,10 +222,31 @@ extension RingController {
     }
 
     /// 纯核：无状态构造，测试直接调（Tier 2④ 前置安全网）。
+    /// 拖文件进文件收藏页顶层时摆两颗落点药丸：收录 + 隔空投送。
+    /// 两颗都复用 .addFile 的蓝底加号渲染，靠 id 区分行为；hue 拉开一点便于分辨。
     static func fileDropChipItems() -> [RingItem] {
-        [RingItem(id: fileDropChipID, name: L("添加文件"),
-                  url: URL(fileURLWithPath: NSHomeDirectory()),
-                  hue: 0.55, icon: nil, kind: .addFile)]
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        return [
+            RingItem(id: fileDropChipID, name: L("添加文件"),
+                     url: home, hue: 0.55, icon: nil, kind: .addFile),
+            RingItem(id: RingController.airDropChipID, name: L("隔空投送"),
+                     url: home, hue: 0.35, icon: nil, kind: .addFile),
+        ]
+    }
+
+    /// 落点药丸里哪一颗是「隔空投送」。纯判定，测试直接调。
+    static func isAirDropChip(_ item: RingItem) -> Bool {
+        item.id == RingController.airDropChipID
+    }
+
+    /// 调起系统 AirDrop 面板投送文件。必须在主线程调用（perform 会弹面板）。
+    /// 只投送、不碰原件：AirDrop 面板让用户选接收人，选完系统自己传。
+    /// 没有接收人 / 取消都不影响拨盘和文件——这里是纯动作，不产生收录结果。
+    static func airDrop(_ urls: [URL]) {
+        guard !urls.isEmpty,
+              let service = NSSharingService(named: .sendViaAirDrop),
+              service.canPerform(withItems: urls) else { return }
+        service.perform(withItems: urls)
     }
 
     /// 面板已展开时才把盘面换成落点药丸；面板收起时留给 show() 处理。
@@ -652,7 +673,22 @@ extension RingController {
         // 不能等收录完再退——collectFiles 里 refreshPage 已写入含新文件的盘面，
         // 那时再退出会把旧盘面盖回去，新加的文件就不显示了。
         let wasFileDrop = fileDropMode
+        // 隔空投送药丸命中判定必须在 exitFileDropMode 之前做：退出会把 pageItems
+        // 恢复成正常盘面，落点药丸（含隔空投送那颗）就没了。
+        var dropOnAirDrop = false
+        if wasFileDrop {
+            let layout = BandLayout(edge: anchor.edge, metrics: metrics)
+            if let idx = dropIndex(at: viewPoint, layout: layout),
+               pageItems.indices.contains(idx), RingController.isAirDropChip(pageItems[idx]) {
+                dropOnAirDrop = true
+            }
+        }
         if fileDropMode { exitFileDropMode() }
+        // 命中隔空投送落点：只把所有拖进来的文件投送出去，不收录、不移动原件。
+        if dropOnAirDrop {
+            RingController.airDrop(urls)
+            return
+        }
         // .app 是 bundle（目录），要最先摘出来，否则会被当成普通文件夹收录。
         // 纯 app 拖拽：盘上摆的是「各页药丸」，松手命中哪颗就加进那页（不弹窗）。
         let apps = urls.filter { $0.pathExtension.lowercased() == "app" }

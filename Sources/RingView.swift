@@ -1734,10 +1734,12 @@ struct RingView: View {
         return width
     }
 
-    /// 四种「新增入口」共用的符号：文件夹用 folder.badge.plus，文件用 doc.badge.plus，
-    /// 纯「添加」已有的都用 plus。放在这里免得 switch 里堆三元表达式。
-    private func actionIcon(for kind: RingItem.Kind) -> String {
-        switch kind {
+    /// 新增 / 动作入口的符号：文件夹 folder.badge.plus，文件 doc.badge.plus，
+    /// 纯「添加」用 plus。隔空投送落点药丸（复用 .addFile kind）按 id 认，
+    /// 给纸飞机图标，跟「添加文件」一眼区分。
+    private func actionIcon(for item: RingItem) -> String {
+        if RingController.isAirDropChip(item) { return "paperplane.fill" }
+        switch item.kind {
         case .newFolder: return "folder.badge.plus"
         case .newFile: return "doc.badge.plus"
         default: return "plus"
@@ -1767,7 +1769,7 @@ struct RingView: View {
                     .foregroundStyle(chipInk.opacity(0.9))
             case .addFolder, .newFolder, .addFile, .newFile:
                 gradientDisc(itemIconColors(item))
-                Image(systemName: actionIcon(for: item.kind))
+                Image(systemName: actionIcon(for: item))
                     .font(.system(size: size * (item.kind == .newFolder || item.kind == .newFile ? 0.44 : 0.5), weight: .semibold))
                     .foregroundStyle(.white.opacity(0.97))
             case .folder, .file:

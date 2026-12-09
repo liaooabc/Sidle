@@ -80,6 +80,9 @@ final class RingController {
     // 落点药丸的 id 前缀：DropCoordinator.swift 的 extension 里要用，放宽 internal。
     static let appPageChipPrefix = "__apppage_drop__"
     static let fileDropChipID = "__file_drop__"
+    /// 拖文件进拨盘时第二颗落点药丸：把文件隔空投送出去，不收录。
+    /// 复用 .addFile 的渲染（蓝底加号），靠 id 区分行为。
+    static let airDropChipID = "__airdrop_drop__"
 
 
     /// Tier 2④：拖拽落点的 17 个瞬时状态全部搬到 DropCoordinator。
@@ -1860,8 +1863,9 @@ final class RingController {
         case .newFolder:
             createFolder(item)
         case .addFile:
-            // 落点药丸（拖文件进来时临时摆的那颗）不响应点击，免得误弹选择器。
-            if item.id == Self.fileDropChipID { break }
+            // 落点药丸（拖文件时临时摆的）不响应点击：
+            // 添加文件那颗免得误弹选择器，隔空投送那颗要在拖放里才有意义。
+            if item.id == Self.fileDropChipID || item.id == Self.airDropChipID { break }
             addFilesViaPicker()
         case .newFile:
             createFile(item)
