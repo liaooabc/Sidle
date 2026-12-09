@@ -84,6 +84,16 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
     var onRightClick: ((CGPoint) -> Void)?
     /// 双击药丸回调（视图坐标 y 向下），用于就地改名。
     var onDoubleClick: ((CGPoint) -> Void)?
+    /// 药丸带现在是图层驱动（ChipBandView），药丸不再是 SwiftUI Button，点击启动改由这里判定：
+    /// 按下时记住点的是哪颗，松手时还在这颗上、且没变成换边 / 拖出 / 双击，就启动它。
+    /// 问「这个视图坐标（y 向下）点在哪颗药丸本体上」；没点在药丸上返回 nil。
+    var chipAtPoint: ((CGPoint) -> RingItem?)?
+    /// 短按药丸松手 → 启动。
+    var onChipLaunch: ((RingItem) -> Void)?
+    /// 这次 mouseDown 按在药丸本体上的那一颗；不是药丸则为 nil。
+    private var pressedChip: RingItem?
+    /// 按下的是「可拖出移除」的 app 药丸（见 dragOutAppAt）。
+    private var pressedChipAppDrag = false
     /// 拖放进入/离开时通知控制器冻结自动收起、给视觉反馈。
     var onDragEnter: (() -> Void)?
     var onDragExit: (() -> Void)?
@@ -169,15 +179,18 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
         // locationInWindow 是窗口坐标，转成视图坐标（y 向下）再判命中。
         let local = convert(event.locationInWindow, from: nil)
         let viewPoint = CGPoint(x: local.x, y: isFlipped ? local.y : bounds.height - local.y)
-        // 第二击：交给控制器改名，不再走 super，免得 SwiftUI Button 再触发一次单击启动。
+        // 双击第二击：交给控制器改名，不再走 super，免得 SwiftUI Button 再触发一次单击启动。
         if event.clickCount >= 2 {
             panStart = nil
             dragOutStart = nil
             dragOutFile = nil
             skipNextMouseUp = true
+            pressedChip = nil
             onDoubleClick?(viewPoint)
             return
         }
+        // 任何药丸（含能拖出的文件 / app）：先记下按下的是哪颗，短按松手仍要启动。
+        pressedChip = chipAtPoint?(viewPoint)
         if panGripRect?.contains(viewPoint) == true {
             panStart = NSEvent.mouseLocation
             dragOutStart = nil
@@ -214,6 +227,7 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
         }
         panning = false
         draggingOut = false
+        pressedChipAppDrag = appDragStart != nil
         super.mouseDown(with: event)
     }
 
@@ -314,8 +328,32 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
         dragOutIsFolder = false
         draggingOut = false
         lastPoint = nil
-        // 换边 / 拖出过就不把 mouseUp 交给 SwiftUI，否则松手会误触发药丸的点击启动。
+        // 图层驱动的药丸：短按启动。换边、拖出过、双击（上面已 return）都不算点击；
+        // 松手时鼠标还得在这颗药丸本体上——按住拖动滚走了就不启动，跟原来 Button 的判定一致。
+        // app 的拖出候选在按下时记下：mouseUp 时它被清空、而 draggingOut 又没置位，
+        // 只能靠「按下时可拖出 + 松手时标志没了」反推出拖出会话已经真正开始过。
+        let chip = pressedChip
+        let appDragBegan = pressedChipAppDrag && !wasAppDragging
+        pressedChip = nil
+        pressedChipAppDrag = false
+        if let chip, !wasPanning, !wasDraggingOut, !appDragBegan {
+            let local = convert(event.locationInWindow, from: nil)
+            let upPoint = CGPoint(x: local.x, y: isFlipped ? local.y : bounds.height - local.y)
+            if chipAtPoint?(upPoint) == chip { onChipLaunch?(chip) }
+        }
+        // 换边 / 拖出过就不把 mouseUp 交给 SwiftUI，否则松手会误触发点击。
         if !wasPanning && !wasDraggingOut && !wasAppDragging { super.mouseUp(with: event) }
+    }
+
+    /// 面板不是 key 窗口时的第一下点击：点在药丸上要直接生效（原来 SwiftUI Button 也是这样），
+    /// 其余区域照旧只让窗口成为 key。
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        if let event {
+            let local = convert(event.locationInWindow, from: nil)
+            let p = CGPoint(x: local.x, y: isFlipped ? local.y : bounds.height - local.y)
+            if chipAtPoint?(p) != nil { return true }
+        }
+        return super.acceptsFirstMouse(for: event)
     }
 
     // MARK: Finder 文件拖放 —— 把文件夹拖到拨盘上生成一页。
@@ -375,3 +413,6 @@ final class RingHostingView<Content: View>: NSHostingView<Content> {
         return true
     }
 }
+
+/// 药丸带（ChipBandView）把点在药丸上的事件交还给宿主视图，靠这个标记沿视图树找到它。
+extension RingHostingView: ChipEventRouting {}

@@ -650,22 +650,7 @@ final class RingController {
                                                          metrics: metrics,
                                                          layout: layout,
                                                          onLaunch: { [weak self] item in
-                                                             guard let self else { return }
-                                                             // 刚拖动换边落下时的那次误触发点击要吞掉，
-                                                             // 但正常的药丸点击照常启动。
-                                                             guard Date() > self.suppressLaunchUntil else { return }
-                                                             // 延迟一个双击判定窗口：若紧接着来第二击就取消启动改改名。
-                                                             self.pendingLaunch?.cancel()
-                                                             let work = DispatchWorkItem { [weak self] in
-                                                                 guard let self else { return }
-                                                                 self.pendingLaunch = nil
-                                                                 guard Date() > self.suppressLaunchUntil else { return }
-                                                                 self.launch(item)
-                                                             }
-                                                             self.pendingLaunch = work
-                                                             DispatchQueue.main.asyncAfter(
-                                                                 deadline: .now() + self.doubleClickDelay,
-                                                                 execute: work)
+                                                             self?.requestLaunch(item)
                                                          },
                                                          onPickPage: { [weak self] index in
                                                              self?.pickPage(index)
@@ -685,6 +670,15 @@ final class RingController {
         // 命中矩形按版面几何算，跟 RingView.dotsAnchor 一一对应（见 pageGripRect）。
         hosting.panGripRect = Self.pageGripRect(layout: layout, metrics: metrics,
                                                 pageCount: panels.panels.count)
+        // 药丸带是图层驱动（ChipBandView）：宿主视图按坐标问「点在了哪颗药丸本体上」，
+        // 短按松手走同一条启动队列（延迟双击判定、吞掉换边/拖出后的误点击），与原来一致。
+        hosting.chipAtPoint = { [weak hosting] point in
+            guard let hosting, let band = ChipBandView.active else { return nil }
+            return band.item(at: band.convert(point, from: hosting))
+        }
+        hosting.onChipLaunch = { [weak self] item in
+            self?.requestLaunch(item)
+        }
         // 从 Finder / 桌面拖文件到拨盘上：存进目标文件夹。
         hosting.registerFolderDrop()
         hosting.onDropFiles = { [weak self] urls, viewPoint, optionHeld in
@@ -996,6 +990,22 @@ final class RingController {
                 self?.pickPage(value)
             }
         }
+    }
+
+    /// 请求启动一颗药丸（点击 / 短按都走这里）。逻辑从原来 RingRoot.onLaunch 的闭包原样搬出。
+    /// - 刚拖动换边落下时的那次误触发点击要吞掉，但正常的药丸点击照常启动。
+    /// - 延迟一个双击判定窗口：若紧接着来第二击就取消启动改改名（见 handleDoubleClick）。
+    func requestLaunch(_ item: RingItem) {
+        guard Date() > suppressLaunchUntil else { return }
+        pendingLaunch?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingLaunch = nil
+            guard Date() > self.suppressLaunchUntil else { return }
+            self.launch(item)
+        }
+        pendingLaunch = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + doubleClickDelay, execute: work)
     }
 
     // MARK: 拖动换边
