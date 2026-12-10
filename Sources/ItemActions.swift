@@ -128,8 +128,7 @@ extension RingController {
                 }
                 self.cancelHide()
                 self.refreshPage()
-            },
-            glassOpacity: dialAppearance.glassOpacity
+            }
         )
         var configured = actionMenuView
         switch target {
