@@ -1948,7 +1948,8 @@ struct RingView: View {
                 .frame(width: w, height: h)
                 // 图标药丸的玻璃底：用户要求这个面板永远存在、不能关，
                 // 所以不受 dialAppearance.backdrop 控制；开关只管整盘那圈磨砂。
-                .background { ChipBackdrop(radius: metrics.chipRadius, theme: dialAppearance.theme, scheme: scheme).equatable() }
+                // tintScale 0.75：玻璃底再透一点，多露出壁纸；图标文字不动，保住认读。
+                .background { ChipBackdrop(radius: metrics.chipRadius, tintScale: 0.75, theme: dialAppearance.theme, scheme: scheme).equatable() }
                 .overlay {
                     if isDropTarget {
                         // 文件正悬停在这一颗上：蓝色实环 + 淡蓝底，明确「松手存进这里」。
@@ -2130,7 +2131,8 @@ struct PageDotsView: View {
             .padding(vertical ? EdgeInsets(top: 3, leading: 4, bottom: 3, trailing: 4)
                               : EdgeInsets(top: 4, leading: 3, bottom: 4, trailing: 3))
             // 页码条玻璃底：图标面板的一部分，始终保留，不受整盘背景开关影响。
-            .background { ChipBackdrop(radius: 9, tintScale: 0.55, theme: theme, scheme: scheme).equatable() }
+            // tintScale 0.38：比药丸更透（本来就空、只有几个点，底太实反而抢眼）。
+            .background { ChipBackdrop(radius: 9, tintScale: 0.38, theme: theme, scheme: scheme).equatable() }
             .overlay {
                 // 一圈极淡的静态描边，跟拨盘里的页码条完全同款。
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
