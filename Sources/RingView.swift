@@ -466,6 +466,10 @@ final class DialAppearance: ObservableObject {
     @Published var theme: DialTheme {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: PrefKey.dialTheme) }
     }
+    /// 全局玻璃浓度：1 = 定版外观（最实），越小越透。所有玻璃层共用这一个值。
+    @Published var glassOpacity: Double {
+        didSet { UserDefaults.standard.set(glassOpacity, forKey: PrefKey.glassOpacity) }
+    }
     init() {
         let defaults = UserDefaults.standard
         // 没存过 = 默认开；只有显式关掉才写 false。
@@ -484,6 +488,9 @@ final class DialAppearance: ObservableObject {
         tickStyle = TickStyle(rawValue: defaults.string(forKey: PrefKey.tickStyle) ?? "") ?? .compact
         // 拨盘主题：没存过 = 原生。
         theme = DialTheme(rawValue: defaults.string(forKey: PrefKey.dialTheme) ?? "") ?? .native
+        // 玻璃浓度：没存过 = 1（定版外观）。夹到合法区间，防手改 plist。
+        glassOpacity = defaults.object(forKey: PrefKey.glassOpacity) != nil
+            ? GlassTint.normalize(defaults.double(forKey: PrefKey.glassOpacity)) : 1
     }
 
     /// 从 UserDefaults 重新载入（导入配置后调用）。直接赋值会触发 didSet 回写，
@@ -503,6 +510,9 @@ final class DialAppearance: ObservableObject {
         tickStyle = TickStyle(rawValue: defaults.string(forKey: PrefKey.tickStyle) ?? "") ?? .compact
         // 拨盘主题：没存过 = 原生。
         theme = DialTheme(rawValue: defaults.string(forKey: PrefKey.dialTheme) ?? "") ?? .native
+        // 玻璃浓度：没存过 = 1（定版外观）。夹到合法区间，防手改 plist。
+        glassOpacity = defaults.object(forKey: PrefKey.glassOpacity) != nil
+            ? GlassTint.normalize(defaults.double(forKey: PrefKey.glassOpacity)) : 1
     }
 }
 
@@ -523,6 +533,8 @@ private struct DialBackdrop: View, Equatable {
     let showTickGlass: Bool
     let theme: DialTheme
     let scheme: ColorScheme
+    /// 全局玻璃浓度，跟药丸共用同一个滑杆值。存属性才能让 Equatable 感知变化。
+    let opacity: Double
 
     private var center: CGPoint { layout.center }
     private var angle: CGFloat { layout.angle }
@@ -583,12 +595,13 @@ private struct DialBackdrop: View, Equatable {
             endPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 1),
                                 y: angle == 0 ? 1 : (angle == .pi ? 0 : 0.5))
         )
+        let scale = GlassTint.scale(1, by: opacity)
         let tint: Color = theme == .native
-            ? (scheme == .dark ? Color.black.opacity(0.16) : Color.white.opacity(0.10))
-            : theme.backdropTint
+            ? (scheme == .dark ? Color.black.opacity(0.16 * scale) : Color.white.opacity(0.10 * scale))
+            : theme.backdropTint.opacity(scale)
         let fallbackTint: Color = theme == .native
-            ? (scheme == .dark ? Color.black.opacity(0.06) : Color.white.opacity(0.09))
-            : theme.backdropTint.opacity(0.7)
+            ? (scheme == .dark ? Color.black.opacity(0.06 * scale) : Color.white.opacity(0.09 * scale))
+            : theme.backdropTint.opacity(0.7 * scale)
         return Group {
             if #available(macOS 26.0, *) {
                 band.fill(.clear)
@@ -640,12 +653,13 @@ private struct DialBackdrop: View, Equatable {
             endPoint: UnitPoint(x: angle == 0 ? 0.5 : (angle == .pi ? 0.5 : 1),
                                 y: angle == 0 ? 1 : (angle == .pi ? 0 : 0.5))
         )
+        let scale = GlassTint.scale(1, by: opacity)
         let tickTint: Color = theme == .native
-            ? (scheme == .dark ? Color.black.opacity(0.22) : Color.white.opacity(0.14))
-            : theme.backdropTint.opacity(0.8)
+            ? (scheme == .dark ? Color.black.opacity(0.22 * scale) : Color.white.opacity(0.14 * scale))
+            : theme.backdropTint.opacity(0.8 * scale)
         let tickFallback: Color = theme == .native
-            ? (scheme == .dark ? Color.black.opacity(0.20) : Color.white.opacity(0.28))
-            : theme.backdropTint.opacity(0.9)
+            ? (scheme == .dark ? Color.black.opacity(0.20 * scale) : Color.white.opacity(0.28 * scale))
+            : theme.backdropTint.opacity(0.9 * scale)
         return Group {
             if #available(macOS 26.0, *) {
                 // tint 压到药丸的一半上下：只托底、不抢眼。
@@ -1288,7 +1302,8 @@ struct RingView: View {
                          showTickGlass: (dialAppearance.tickGlass && !dialAppearance.backdrop)
                              || dialAppearance.theme != .native,
                          theme: dialAppearance.theme,
-                         scheme: scheme)
+                         scheme: scheme,
+                         opacity: dialAppearance.glassOpacity)
                 .equatable()
             // 主题氛围动画层：非原生主题专属（霓虹流动光 / 樱花飘落）。
             // 单独一层、不进静态盘底，封成 Equatable 让滚动时跳过重建；
@@ -1387,9 +1402,14 @@ struct RingView: View {
         .background {
             ZStack {
                 // 实底：底下那颗搜索药丸透出来会叠字，卡片必须完全盖住它。
+                // 玻璃浓度滑杆拖小时这层也跟着淡，否则它对滑杆完全没反应。
                 RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
-                    .fill(scheme == .dark ? Color.black.opacity(0.86) : Color.white.opacity(0.92))
-                ChipBackdrop(radius: metrics.chipRadius, theme: dialAppearance.theme, scheme: scheme)
+                    .fill(scheme == .dark
+                          ? Color.black.opacity(GlassTint.scale(0.86, by: dialAppearance.glassOpacity))
+                          : Color.white.opacity(GlassTint.scale(0.92, by: dialAppearance.glassOpacity)))
+                ChipBackdrop(radius: metrics.chipRadius,
+                             opacity: dialAppearance.glassOpacity,
+                             theme: dialAppearance.theme, scheme: scheme)
                     .equatable()
             }
         }
@@ -1479,7 +1499,7 @@ struct RingView: View {
             // 贴左/右时文字横向展开；贴上下时给够宽，别挤成竖排。
             // 和普通空页提示卡同宽，两页视觉一致。
             .frame(width: 170)
-            .background { ChipBackdrop(radius: metrics.chipRadius, theme: dialAppearance.theme, scheme: scheme).equatable() }
+            .background { ChipBackdrop(radius: metrics.chipRadius, opacity: dialAppearance.glassOpacity, theme: dialAppearance.theme, scheme: scheme).equatable() }
             .overlay {
                 RoundedRectangle(cornerRadius: metrics.chipRadius, style: .continuous)
                     .strokeBorder(dialAppearance.theme == .native
@@ -1515,7 +1535,8 @@ struct RingView: View {
                      themeColor: dialAppearance.themeColor,
                      theme: dialAppearance.theme,
                      onPick: onPickPage,
-                     motionStyle: dialAppearance.motionStyle)
+                     motionStyle: dialAppearance.motionStyle,
+                     glassOpacity: dialAppearance.glassOpacity)
             .position(dotsAnchor)
     }
 
@@ -1949,7 +1970,7 @@ struct RingView: View {
                 // 图标药丸的玻璃底：用户要求这个面板永远存在、不能关，
                 // 所以不受 dialAppearance.backdrop 控制；开关只管整盘那圈磨砂。
                 // tintScale 0.75：玻璃底再透一点，多露出壁纸；图标文字不动，保住认读。
-                .background { ChipBackdrop(radius: metrics.chipRadius, tintScale: 0.75, theme: dialAppearance.theme, scheme: scheme).equatable() }
+                .background { ChipBackdrop(radius: metrics.chipRadius, tintScale: 0.75, opacity: dialAppearance.glassOpacity, theme: dialAppearance.theme, scheme: scheme).equatable() }
                 .overlay {
                     if isDropTarget {
                         // 文件正悬停在这一颗上：蓝色实环 + 淡蓝底，明确「松手存进这里」。
@@ -2098,6 +2119,8 @@ struct PageDotsView: View {
     var guideMotion = false
     /// 动效样式：跟选中药丸共用同一个全局开关。
     var motionStyle: MotionStyle = .flow
+    /// 全局玻璃浓度：拨盘和拖文件时的落点提示共用同一块视图，跟着一起淡。
+    var glassOpacity: Double = 1
 
     @Environment(\.colorScheme) private var scheme
     private var ink: Color { scheme == .dark ? .white : .black }
@@ -2132,7 +2155,7 @@ struct PageDotsView: View {
                               : EdgeInsets(top: 4, leading: 3, bottom: 4, trailing: 3))
             // 页码条玻璃底：图标面板的一部分，始终保留，不受整盘背景开关影响。
             // tintScale 0.38：比药丸更透（本来就空、只有几个点，底太实反而抢眼）。
-            .background { ChipBackdrop(radius: 9, tintScale: 0.38, theme: theme, scheme: scheme).equatable() }
+            .background { ChipBackdrop(radius: 9, tintScale: 0.38, opacity: glassOpacity, theme: theme, scheme: scheme).equatable() }
             .overlay {
                 // 一圈极淡的静态描边，跟拨盘里的页码条完全同款。
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -2380,6 +2403,9 @@ struct ChipBackdrop: View, Equatable {
     /// tint 强度倍率。药丸里装着图标和名字，压得实一点才托得住；
     /// 页码条那种「空」的物件调到 0.55，否则一块实心黑片比里面三个点还抢眼。
     var tintScale: Double = 1
+    /// 全局玻璃浓度（1 = 定版外观，越小越透）。跟 tintScale 相乘；
+    /// 存成属性而不是读环境，Equatable 才能感知滑杆变化并重画这一层。
+    var opacity: Double = 1
     /// 主题：原生完全走原来的系统玻璃；霓虹/樱花换成主题底色 + 描边 + 外发光。
     var theme: DialTheme = .native
     /// 显式传入而非 @Environment：Equatable 只比较存储属性，环境值进不来比对；
@@ -2390,15 +2416,18 @@ struct ChipBackdrop: View, Equatable {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
     }
 
+    /// 最终 tint 倍率 = 各处相对权重 × 全局浓度。滑杆拖到 1 时逐字等于定版数值。
+    private var effectiveScale: Double { GlassTint.scale(tintScale, by: opacity) }
+
     private var glassTint: Color {
-        if theme != .native { return theme.chipTint.opacity(tintScale) }
-        return scheme == .dark ? Color.black.opacity(0.38 * tintScale)
-                               : Color.white.opacity(0.24 * tintScale)
+        if theme != .native { return theme.chipTint.opacity(effectiveScale) }
+        return scheme == .dark ? Color.black.opacity(0.38 * effectiveScale)
+                               : Color.white.opacity(0.24 * effectiveScale)
     }
     private var fallbackFill: Color {
-        if theme != .native { return theme.chipTint.opacity(min(1, tintScale + 0.15)) }
-        return scheme == .dark ? Color.black.opacity(0.42 * tintScale)
-                               : Color.white.opacity(0.55 * tintScale)
+        if theme != .native { return theme.chipTint.opacity(min(1, effectiveScale + 0.15)) }
+        return scheme == .dark ? Color.black.opacity(0.42 * effectiveScale)
+                               : Color.white.opacity(0.55 * effectiveScale)
     }
 
     var body: some View {
@@ -2479,6 +2508,8 @@ struct FolderActionMenu: View {
     var removeIcon: String = "folder.badge.minus"
     /// 自动页的 app 移不掉，只留「在访达中显示」一行。
     var showsRemove: Bool = true
+    /// 全局玻璃浓度：跟拨盘药丸同一套滑杆值，弹出菜单也一起淡。
+    var glassOpacity: Double = 1
     @ObservedObject var state = FolderActionMenuState()
 
     @Environment(\.colorScheme) private var scheme
@@ -2494,7 +2525,7 @@ struct FolderActionMenu: View {
         .padding(5)
         // 半径取内容高度的一半，做成跟药丸同款胶囊；少一行时半径也收一半。
         // tint 用药丸的满档。
-        .background { ChipBackdrop(radius: showsRemove ? 30 : 15, scheme: scheme).equatable() }
+        .background { ChipBackdrop(radius: showsRemove ? 30 : 15, opacity: glassOpacity, scheme: scheme).equatable() }
         .overlay {
             RoundedRectangle(cornerRadius: showsRemove ? 30 : 15, style: .continuous)
                 .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.12 : 0.10), lineWidth: 0.6)
@@ -2550,6 +2581,8 @@ struct AppPagePicker: View {
     let appName: String
     let onPick: (String) -> Void
     let onCancel: () -> Void
+    /// 全局玻璃浓度：跟拨盘药丸同一套滑杆值，选页窗口也一起淡。
+    var glassOpacity: Double = 1
     @ObservedObject var state = AppPagePickerState()
 
     @Environment(\.colorScheme) private var scheme
@@ -2616,7 +2649,7 @@ struct AppPagePicker: View {
         }
         .frame(width: 210)
         .padding(6)
-        .background { ChipBackdrop(radius: 14, scheme: scheme).equatable() }
+        .background { ChipBackdrop(radius: 14, opacity: glassOpacity, scheme: scheme).equatable() }
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.12 : 0.10), lineWidth: 0.6)

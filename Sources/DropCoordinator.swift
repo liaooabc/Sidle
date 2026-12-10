@@ -326,7 +326,8 @@ extension RingController {
                                                         vertical: vertical,
                                                         themeColor: dialAppearance.themeColor,
                                                         guideMotion: true,
-                                                        motionStyle: dialAppearance.motionStyle)
+                                                        motionStyle: dialAppearance.motionStyle,
+                                                        glassOpacity: dialAppearance.glassOpacity)
             .frame(width: size.width, height: size.height))
         guide.contentView = host
         guide.orderFrontRegardless()
@@ -552,7 +553,8 @@ extension RingController {
                                          self.refreshPage()
                                      }
                                  },
-                                 onCancel: { [weak self] in self?.dismissAppPicker() })
+                                 onCancel: { [weak self] in self?.dismissAppPicker() },
+                                 glassOpacity: dialAppearance.glassOpacity)
         picker.contentView = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
         picker.orderFrontRegardless()
         appPicker = picker

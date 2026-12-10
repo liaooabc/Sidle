@@ -36,6 +36,24 @@ enum PrefKey {
     static let motionStyle = "orbit.motionStyle"
     /// 刻度样式：紧凑（中间一簇、两端渐短）/ 经典（通栏、等长、透明度渐隐）。缺省=紧凑。
     static let tickStyle = "orbit.tickStyle"
+    /// 玻璃浓度倍率：1 = 定版外观（最实），越小越透。缺省=1。
+    static let glassOpacity = "orbit.glassOpacity"
+}
+
+/// 玻璃浓度计算：各处保留自己的相对权重（药丸 0.75、页码条 0.38、其余 1），
+/// 再乘全局倍率。1 = 当前定版外观，拖左更小 = 更透。纯函数，便于测试锁住行为。
+enum GlassTint {
+    static let min = 0.15
+    static let max = 1.0
+
+    static func scale(_ base: Double, by opacity: Double) -> Double {
+        Swift.min(max, Swift.max(min, base * opacity))
+    }
+
+    /// 读盘时夹到合法区间：防止手改 plist 写出负数 / 大于 1 的值。
+    static func normalize(_ value: Double) -> Double {
+        Swift.max(min, Swift.min(max, value))
+    }
 }
 
 /// 滚动音效音色：直接用系统自带音效，rawValue 是 /System/Library/Sounds 下的文件名（不含扩展名）。
@@ -521,6 +539,13 @@ final class SettingsStore: ObservableObject {
             controller?.dialAppearance.tickStyle = tickStyle
         }
     }
+    /// 玻璃浓度：1 = 定版外观，往左更透。读写同一个 DialAppearance（它自己落盘）。
+    @Published var glassOpacity: Double = 1 {
+        didSet {
+            guard ready else { return }
+            controller?.dialAppearance.glassOpacity = glassOpacity
+        }
+    }
 
     /// 页面名快照：展开「页面配色」时刷一次。页名在拨盘里改，
     /// 设置面板不常开，没必要为此加一层监听。
@@ -605,6 +630,7 @@ final class SettingsStore: ObservableObject {
         themeColor = controller.dialAppearance.themeColor
         motionStyle = controller.dialAppearance.motionStyle
         tickStyle = controller.dialAppearance.tickStyle
+        glassOpacity = controller.dialAppearance.glassOpacity
         dialTheme = controller.dialAppearance.theme
         // 页面配色列表：bind 时先载一次，展开就有页名（点「自定义…」时还会再刷）。
         refreshPageTitles()
@@ -1166,6 +1192,29 @@ struct SettingsView: View {
                                          title: { $0.title },
                                          selection: $store.tickStyle)
                             .frame(width: 190)
+                    }
+                    rowDivider
+                    // 玻璃浓度：一处滑杆管拨盘上所有玻璃，省得各处数字各调各的。
+                    // 1 = 定版外观；往左更透，不改图标和文字。
+                    VStack(spacing: 4) {
+                        HStack {
+                            settingLabel(L("玻璃浓度"))
+                            Spacer()
+                            Text("\(Int(store.glassOpacity * 100))%")
+                                .font(.system(size: 10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .frame(width: 34, alignment: .trailing)
+                        }
+                        Slider(value: $store.glassOpacity,
+                               in: GlassTint.min...GlassTint.max, step: 0.05)
+                        HStack {
+                            Text(L("更透"))
+                            Spacer()
+                            Text(L("更实"))
+                        }
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.tertiary)
                     }
                     rowDivider
                     settingRow(L("动效")) {

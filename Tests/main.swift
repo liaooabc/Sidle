@@ -228,6 +228,18 @@ expect("两帧按平方收敛", abs(Wheel.ease(0.4, dt: frame * 2) - 0.64) < 1e-
 expect("极小 dt 夹到 0.25 帧", abs(Wheel.ease(0.4, dt: 0.0001) - (1 - pow(0.6, 0.25))) < 1e-9)
 expect("超大 dt 夹到 8 帧", abs(Wheel.ease(0.4, dt: 5) - (1 - pow(0.6, 8))) < 1e-9)
 
+section("GlassTint（全局玻璃浓度）")
+
+// 防滑杆只作用到部分玻璃、默认值跟定版外观对不上、读入脏数值写出负数。
+expect("浓度 1 保留药丸原倍率", GlassTint.scale(0.75, by: 1) == 0.75)
+expect("浓度 1 保留页码条原倍率", abs(GlassTint.scale(0.38, by: 1) - 0.38) < 1e-9)
+expect("浓度减半倍率减半", abs(GlassTint.scale(0.75, by: 0.5) - 0.375) < 1e-9)
+expect("负数夹到下限", GlassTint.scale(1, by: -2) == GlassTint.min)
+expect("超大倍率夹到上限", GlassTint.scale(2, by: 2) == GlassTint.max)
+expect("归一化低于下限", GlassTint.normalize(0.01) == GlassTint.min)
+expect("归一化高于上限", GlassTint.normalize(3) == GlassTint.max)
+expect("归一化合法值原样", GlassTint.normalize(0.6) == 0.6)
+
 // MARK: - 汇总
 
 print("\n────────────────────────")
