@@ -2,13 +2,13 @@
    每段注释对应一个源文件，后续批次往各自段落追加即可。 */
 
 /* App.swift — 菜单栏 / 主菜单 / 检测更新 */
-"关于 Sidle" = "About Sidle";
-"设置 Sidle" = "Sidle Settings";
+"关于" = "About";
+"设置" = "Settings";
 "重新扫描" = "Rescan";
 "检测更新" = "Check for Updates";
-"退出 Sidle" = "Quit Sidle";
+"退出" = "Quit";
 "设置…" = "Settings…";
-"隐藏 Sidle" = "Hide Sidle";
+"隐藏" = "Hide";
 "编辑" = "Edit";
 "剪切" = "Cut";
 "拷贝" = "Copy";
@@ -75,7 +75,6 @@
 "从这个列表移除" = "Remove from List";
 "低音" = "Basso";
 "共 %d 页 · 页签双击改名、按住拖动可排序；左右横扫屏幕边缘可切页。" = "%d pages · Double-click a tab to rename, drag to reorder; swipe at the screen edge to switch pages.";
-"关于" = "About";
 "创建" = "Create";
 "删除" = "Delete";
 "加到本页" = "Add to Page";

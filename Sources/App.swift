@@ -208,12 +208,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 手绘栅格化符号又会发虚，索性全部去掉，清爽利落。
     private func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(menuItem(L("关于 Sidle"), action: #selector(showAbout)))
-        menu.addItem(menuItem(L("设置 Sidle"), action: #selector(openSettings), key: ","))
+        menu.addItem(menuItem(L("关于"), action: #selector(showAbout)))
+        menu.addItem(menuItem(L("设置"), action: #selector(openSettings), key: ","))
         menu.addItem(menuItem(L("重新扫描"), action: #selector(rescan)))
         menu.addItem(menuItem(L("检测更新"), action: #selector(checkForUpdates)))
         menu.addItem(.separator())
-        menu.addItem(menuItem(L("退出 Sidle"), action: #selector(quit), key: "q"))
+        menu.addItem(menuItem(L("退出"), action: #selector(quit), key: "q"))
         return menu
     }
 
@@ -320,16 +320,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "Sidle")
-        appMenu.addItem(withTitle: L("关于 Sidle"),
+        appMenu.addItem(withTitle: L("关于"),
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                         keyEquivalent: "")
         let settings = NSMenuItem(title: L("设置…"), action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         appMenu.addItem(settings)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: L("隐藏 Sidle"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: L("隐藏"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: L("退出 Sidle"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: L("退出"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
 
