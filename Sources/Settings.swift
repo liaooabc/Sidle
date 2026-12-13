@@ -1217,8 +1217,13 @@ struct SettingsView: View {
             VStack(spacing: 12) {
                 sectionCard {
                     groupTitle(L("操作"))
-                    AnchorPicker(selection: $store.anchor)
-                        .frame(height: 118)
+                    settingRow(L("位置")) {
+                        CapsuleMenuPicker(options: Anchor.sideAnchors,
+                                          optionTitle: { $0.title },
+                                          selection: $store.anchor)
+                            .frame(width: 190)
+                    }
+                    captionText(L("也可以直接把药丸拖到屏幕边换位置。"))
                     captionText(L("鼠标甩到屏幕边缘停一下就展开。"))
                     rowDivider
                     VStack(spacing: 4) {
@@ -2245,59 +2250,6 @@ final class PanelTabDrop: DropDelegate {
     private func hover(_ info: DropInfo) {
         let at = slot(info)
         if editor.panelDropInsertAt != at { editor.panelDropInsertAt = at }
-    }
-}
-
-// MARK: - 吸附位置选择器（无系统对应物，保留自绘）
-
-struct AnchorPicker: View {
-    @Binding var selection: Anchor
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(LinearGradient(colors: [Color.primary.opacity(0.055),
-                                                  Color.primary.opacity(0.012)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
-                Text(L("屏 幕"))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.primary.opacity(0.26))
-                ForEach(Anchor.sideAnchors) { anchor in marker(anchor, in: geo.size) }
-            }
-        }
-    }
-
-    private func point(_ anchor: Anchor, in size: CGSize) -> CGPoint {
-        let x: CGFloat = anchor.edge == .left ? 7 : size.width - 7
-        let top: CGFloat = 26
-        let y = top + (size.height - top * 2) * (1 - anchor.along)
-        return CGPoint(x: x, y: y)
-    }
-
-    private func marker(_ anchor: Anchor, in size: CGSize) -> some View {
-        let active = selection == anchor
-        return Button { selection = anchor } label: {
-            // 胶囊竖条：两端全圆弧，跟统一按钮语言一致。
-            Capsule()
-                .fill(active
-                      ? AnyShapeStyle(LinearGradient(colors: [Color.accentColor,
-                                                              Color.accentColor.opacity(0.72)],
-                                                     startPoint: .top, endPoint: .bottom))
-                      : AnyShapeStyle(Color.primary.opacity(0.16)))
-                .frame(width: active ? 9 : 5, height: active ? 52 : 24)
-                .overlay(Capsule()
-                    .strokeBorder(Color.white.opacity(active ? 0.4 : 0), lineWidth: 0.8))
-                .shadow(color: active ? Color.accentColor.opacity(0.5) : .clear, radius: 5)
-                .frame(width: 28, height: 64)
-                .contentShape(Rectangle())
-                .animation(.easeOut(duration: 0.15), value: active)
-        }
-        .buttonStyle(.plain)
-        .position(point(anchor, in: size))
-        .help(anchor.title)
     }
 }
 
