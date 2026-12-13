@@ -1175,39 +1175,6 @@ struct SettingsView: View {
                             .frame(width: 190)
                     }
                 }
-
-                sectionCard {
-                    groupTitle(L("声音"))
-                    // 开关和音色合成一行：分开两行时，音色下拉永远是一个
-                    // 被禁用的控件占着一整行，看着像少了什么。
-                    settingRow(L("音效")) {
-                        HStack(spacing: 10) {
-                            Toggle(L("音效"), isOn: $store.soundEnabled)
-                                .labelsHidden()
-                                .toggleStyle(.switch)
-                                .controlSize(.small)
-                            CapsuleMenuPicker(options: ScrollSound.allCases,
-                                              optionTitle: { $0.title },
-                                              selection: Binding(
-                                                get: { ScrollSound.named(store.soundName) },
-                                                set: { store.soundName = $0.rawValue }))
-                                .frame(width: 132)
-                                .disabled(!store.soundEnabled)
-                        }
-                    }
-                    rowDivider
-                    HStack(spacing: 10) {
-                        settingLabel(L("音量"))
-                            .foregroundStyle(store.soundEnabled ? Color.primary : Color.secondary)
-                        Slider(value: $store.soundVolume, in: 0...1, step: 0.05)
-                            .disabled(!store.soundEnabled)
-                        Text("\(Int(store.soundVolume * 100))%")
-                            .font(.system(size: 10.5))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .frame(width: 34, alignment: .trailing)
-                    }
-                }
             }
             // 垂直方向钉死成内容高度：外层 HStack 会被拉到满高并把高度提议下来，
             // 卡片里的 Spacer 会老实吃掉——内容不够就变成一张底下空一大片的卡。
@@ -1223,8 +1190,7 @@ struct SettingsView: View {
                                           selection: $store.anchor)
                             .frame(width: 190)
                     }
-                    captionText(L("也可以直接把药丸拖到屏幕边换位置。"))
-                    captionText(L("鼠标甩到屏幕边缘停一下就展开。"))
+                    captionText(L("甩到屏幕边停一下展开；也可以直接把药丸拖过去换位置。"))
                     rowDivider
                     VStack(spacing: 4) {
                         HStack {
@@ -1266,6 +1232,39 @@ struct SettingsView: View {
                             .labelsHidden()
                             .toggleStyle(.switch)
                             .controlSize(.small)
+                    }
+                }
+
+                sectionCard {
+                    groupTitle(L("声音"))
+                    // 开关和音色合成一行：分开两行时，音色下拉永远是一个
+                    // 被禁用的控件占着一整行，看着像少了什么。
+                    settingRow(L("音效")) {
+                        HStack(spacing: 10) {
+                            Toggle(L("音效"), isOn: $store.soundEnabled)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+                            CapsuleMenuPicker(options: ScrollSound.allCases,
+                                              optionTitle: { $0.title },
+                                              selection: Binding(
+                                                get: { ScrollSound.named(store.soundName) },
+                                                set: { store.soundName = $0.rawValue }))
+                                .frame(width: 132)
+                                .disabled(!store.soundEnabled)
+                        }
+                    }
+                    rowDivider
+                    HStack(spacing: 10) {
+                        settingLabel(L("音量"))
+                            .foregroundStyle(store.soundEnabled ? Color.primary : Color.secondary)
+                        Slider(value: $store.soundVolume, in: 0...1, step: 0.05)
+                            .disabled(!store.soundEnabled)
+                        Text("\(Int(store.soundVolume * 100))%")
+                            .font(.system(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(width: 34, alignment: .trailing)
                     }
                 }
             }
