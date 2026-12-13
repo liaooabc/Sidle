@@ -2084,6 +2084,12 @@ struct SettingsView: View {
                                                     width: side, height: side))
             picture.image = image
             picture.imageScaling = .scaleProportionallyUpOrDown
+            // 圆角交给图层按屏幕像素实时绘制，不烘焙进 PNG——深色底放大也没有锯齿。
+            // 半径按显示框 150pt 算；图片是正方且等比铺满，圆角正好裁在图片边缘。
+            picture.wantsLayer = true
+            picture.layer?.cornerRadius = 12
+            picture.layer?.cornerCurve = .continuous
+            picture.layer?.masksToBounds = true
             panel.addSubview(picture)
         }
         alert.accessoryView = panel
