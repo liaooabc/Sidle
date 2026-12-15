@@ -270,12 +270,39 @@ final class SearchCoordinator: ObservableObject {
         return abs(offset) <= controller.metrics.tickSpan + 0.08
     }
 
-    private static let keyTapCallback: CGEventTapCallBack = { _, _, event, refcon in
-        guard let refcon else { return Unmanaged.passRetained(event) }
+    /// 系统在回调超时或用户强制禁用后会把 tap 停掉。不在这里重开，
+    /// 搜索框会从此打不出字，直到退出重进搜索——所以先于一切逻辑处理。
+    static func tapNeedsReenable(_ type: CGEventType) -> Bool {
+        type == .tapDisabledByTimeout || type == .tapDisabledByUserInput
+    }
+
+    /// 搜索态下带 ⌘ 的按键：编辑类快捷键继续喂给输入框，其余放行给系统。
+    /// 否则 ⌘Q / ⌘W / ⌘Tab 会被 tap 静默吞掉，看起来像 App 卡死。
+    static func commandShortcutPassesThrough(keyCode: UInt16) -> Bool {
+        switch keyCode {
+        case 0, 6, 7, 8, 9: return false   // ⌘A / ⌘Z / ⌘X / ⌘C / ⌘V 留给输入框
+        default: return true
+        }
+    }
+
+    private static let keyTapCallback: CGEventTapCallBack = { _, type, event, refcon in
+        // 事件本身由系统持有，返回值只借用、不接管（passRetained 会每键泄漏一个引用）。
+        guard let refcon else { return Unmanaged.passUnretained(event) }
         let search = Unmanaged<SearchCoordinator>.fromOpaque(refcon).takeUnretainedValue()
+
+        if SearchCoordinator.tapNeedsReenable(type) {
+            if let tap = search.searchKeyTap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return Unmanaged.passUnretained(event)
+        }
+
         guard let controller = search.controller, search.searchActive,
               let nsEvent = NSEvent(cgEvent: event) else {
-            return Unmanaged.passRetained(event)
+            return Unmanaged.passUnretained(event)
+        }
+        // ⌘ 组合键：编辑类之外的（⌘Q、⌘W、⌘Tab…）交还系统。
+        if nsEvent.modifierFlags.contains(.command),
+           SearchCoordinator.commandShortcutPassesThrough(keyCode: nsEvent.keyCode) {
+            return Unmanaged.passUnretained(event)
         }
         // 先走快捷键；返回 true = 已消费，系统里这一下不再送给别的 App。
         if search.handleSearchKey(nsEvent) { return nil }

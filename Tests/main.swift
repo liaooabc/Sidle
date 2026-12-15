@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 // Sidle 纯函数测试（Tier 3）。与 Sources/*.swift 一起编进同一个可执行文件，
 // 因此 internal 类型直接可见，不需要 @testable import，也不拆 module。
@@ -246,6 +247,22 @@ expect("存档旧目录全部换新", !newJSON.contains("Sidle 收藏"))
 expect("存档新目录正确", newJSON.contains("/Users/x/Slide 收藏/a.png")
        && newJSON.contains("/Users/x/Slide 收藏/sub"))
 expect("无旧目录名时原样返回", Migration.rewriteShelfPath("{\"a\":1}") == "{\"a\":1}")
+
+section("SearchCoordinator 键盘钩子兜底")
+
+// 防系统在回调超时 / 用户强制禁用后停掉 tap，搜索框从此打不出字。
+expect("回调超时要重开 tap", SearchCoordinator.tapNeedsReenable(.tapDisabledByTimeout))
+expect("用户禁用要重开 tap", SearchCoordinator.tapNeedsReenable(.tapDisabledByUserInput))
+expect("普通按键不重开", !SearchCoordinator.tapNeedsReenable(.keyDown))
+
+// 防搜索态把 ⌘Q / ⌘W / ⌘Tab 一起吞掉，看起来像 App 卡死。
+expect("⌘Q 放行", SearchCoordinator.commandShortcutPassesThrough(keyCode: 12))
+expect("⌘W 放行", SearchCoordinator.commandShortcutPassesThrough(keyCode: 13))
+expect("⌘Tab 放行", SearchCoordinator.commandShortcutPassesThrough(keyCode: 48))
+// 防编辑类快捷键被放走：⌘V 粘贴、⌘A 全选、⌘C 复制仍要进输入框。
+expect("⌘V 不放行", !SearchCoordinator.commandShortcutPassesThrough(keyCode: 9))
+expect("⌘A 不放行", !SearchCoordinator.commandShortcutPassesThrough(keyCode: 0))
+expect("⌘C 不放行", !SearchCoordinator.commandShortcutPassesThrough(keyCode: 8))
 
 // MARK: - 汇总
 
