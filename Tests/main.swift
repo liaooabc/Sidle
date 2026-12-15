@@ -248,6 +248,17 @@ expect("存档新目录正确", newJSON.contains("/Users/x/Slide 收藏/a.png")
        && newJSON.contains("/Users/x/Slide 收藏/sub"))
 expect("无旧目录名时原样返回", Migration.rewriteShelfPath("{\"a\":1}") == "{\"a\":1}")
 
+// 改名表 key 是药丸 id：文件 / 文件夹药丸的 id 是绝对路径，带旧目录名。
+// 只换值不换 key 的话，这些药丸改过的名字升级后就丢了。
+let renamed = Migration.rewriteCustomNameKeys([
+    "/Users/x/Sidle 收藏/a.png": "合同",
+    "com.apple.Safari": "浏览器",
+])
+expect("改名表：旧路径 key 换成新目录", renamed["/Users/x/Slide 收藏/a.png"] == "合同")
+expect("改名表：旧 key 不再存在", renamed["/Users/x/Sidle 收藏/a.png"] == nil)
+expect("改名表：app 的 bundle id 原样保留", renamed["com.apple.Safari"] == "浏览器")
+expect("改名表：条数不变", renamed.count == 2)
+
 section("SearchCoordinator 键盘钩子兜底")
 
 // 防系统在回调超时 / 用户强制禁用后停掉 tap，搜索框从此打不出字。

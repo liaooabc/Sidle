@@ -70,6 +70,21 @@ enum Migration {
             let replaced = text.replacingOccurrences(of: oldPrefix, with: newPrefix)
             legacy.set(replaced.data(using: .utf8), forKey: key)
         }
+
+        // 改名表的 key 是药丸 id；文件 / 文件夹药丸的 id 就是绝对路径，
+        // 里面带着旧目录名。不跟着换，这些药丸改过的名字到新目录下就对不上了。
+        if let names = legacy.dictionary(forKey: "orbit.customNames") as? [String: String] {
+            legacy.set(rewriteCustomNameKeys(names), forKey: "orbit.customNames")
+        }
+    }
+
+    /// 纯函数：把改名表里含旧目录名的 key 换成新目录名，其余原样保留。
+    static func rewriteCustomNameKeys(_ names: [String: String]) -> [String: String] {
+        var next: [String: String] = [:]
+        for (key, value) in names {
+            next[rewriteShelfPath(key)] = value
+        }
+        return next
     }
 
     /// 纯函数：把存档 JSON 文本里的旧目录名换成新目录名。供测试，逻辑与 migrateShelf 一致。
