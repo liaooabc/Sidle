@@ -1,11 +1,11 @@
-# Sidle 架构说明
+# Slide 架构说明
 
 > 面向改代码的人。产品说明和用法在 [README](../README.md)，逐版本变化在 [CHANGELOG](../CHANGELOG.md)。
 
 ## 1. 运行形态
 
 - `LSUIElement = true`，accessory app：没有 Dock 图标、没有主窗口，常驻的是 `NSStatusItem`
-- 单进程、单模块（`-module-name Orbit`，15 个文件，约 11.2k 行 Swift + 一套纯函数测试），没有 SPM 依赖、也没有第三方库
+- 单进程、单模块（`-module-name Orbit`，16 个文件，约 12.1k 行 Swift + 一套 114 条断言的纯函数测试），没有 SPM 依赖、也没有第三方库
 - 全部 UI 是 SwiftUI，宿主在自建的 `NSPanel` 里（`RingPanel` / `NativeGlassWindow`），不是 `WindowGroup`
 - bundle id 仍是内部名 `com.hushixiong.Orbit`（历史原因，见 §10），偏好键一律 `orbit.*`
 
@@ -36,7 +36,7 @@
 
 ## 5. 模块拆分
 
-`RingController` 原来一个文件包办，0.1.6 起按职责拆开（行为不变，靠 80 条断言兜底）：
+`RingController` 原来一个文件包办，0.1.6 起按职责拆开（行为不变，靠 114 条断言兜底）：
 
 | 模块 | 职责 |
 | --- | --- |
@@ -44,6 +44,7 @@
 | `ItemActions.swift` | 药丸右键菜单、双击改名 |
 | `SearchCoordinator.swift` | 搜索态：键盘捕获、输入框、结果投影 |
 | `DropCoordinator.swift` | 拖入 / 拖出判定、落点模式与指示 |
+| `Migration.swift` | 改名迁移（旧名 Sidle → Slide）：偏好 suite、收藏目录、改名表 key |
 
 纯函数（滚动物理、聚焦位置、URL 解析、配置类型还原、落点计算）抽在 `Geometry.swift` / `ConfigTransfer.swift` / `App.swift` 里，由 `Tests/main.swift` 直接断言，`./Tests/run.sh` 或 `./build.sh --test` 运行。
 
@@ -78,11 +79,13 @@
 | `UserDefaults["orbit.customNames"]` | 药丸显示名覆盖表 |
 | `UserDefaults["orbit.recentSeeded"]` / `["orbit.recentMovedToFront"]` | 最近使用页的一次性状态 |
 | `UserDefaults["orbit.anchor"/"size"/"dwell"/"appearance"/"soundEnabled"/"soundVolume"/"dialBackdrop"/"dialTickGlass"/"themeColor"/"hotKey"/"persistent"]` | 各类偏好，键名集中在 `PrefKey` |
-| `~/Sidle 收藏/` | 拖进拨盘的文件真身（不按页套 UUID 子目录，访达里只进一层；0.7.x 以前的子目录结构有一次迁移） |
+| `~/Slide 收藏/` | 拖进拨盘的文件真身（不按页套 UUID 子目录，访达里只进一层；0.7.x 以前的子目录结构有一次迁移） |
 
 页 ID 约定：自动页 `orbit.panel.all` / `.recent` / `.frequent`；文件夹页 `orbit.panel.folder.<id>`；文件页 `orbit.panel.files.<id>`。
 
-配置备份 `.sidleconfig` 是 JSON（`Sources/ConfigTransfer.swift`）：`format = "SidleConfig"`、`version = 1`，打包含页模型、改名表、使用记录与全部偏好；导入前校验 format 与 version，未知字段忽略，`~/Sidle 收藏/` 里的实体文件不进备份包。
+改名迁移：v0.2.1 起 bundle id 换为 `com.hushixiong.Slide`，`Migration.runIfNeeded()` 在 `AppDelegate` 创建前跑一次，把旧 suite（`com.hushixiong.Orbit`）的 `orbit.*` 键搬到新 standard、把 `~/Sidle 收藏/` 复制到 `~/Slide 收藏/`（旧目录留底），并把存档与 `orbit.customNames` 里的旧路径前缀换新。
+
+配置备份 `.sidleconfig` 是 JSON（`Sources/ConfigTransfer.swift`）：`format = "SlideConfig"`（导入也认旧 `SidleConfig`）、`version = 1`，打包含页模型、改名表、使用记录与全部偏好；导入前校验 format 与 version，未知字段忽略，`~/Slide 收藏/` 里的实体文件不进备份包。
 
 ## 10. 应用扫描
 
@@ -93,7 +96,7 @@
 `build.sh` → `package.sh`，顺序固定：
 
 1. `swiftc -swift-version 5 -O -whole-module-optimization -target arm64-apple-macos14.0`，`Sources/*.swift` 一次编成单二进制，先写临时文件再 `mv` 覆盖（不删包，见下）
-2. `actool --compile … --platform macosx --minimum-deployment-target 26.0 --app-icon SidleIcon` 编 `.icon` → `Assets.car`。**输出目录必须 `mktemp -d`**：写在「文稿」下会被 BOMStorageCompact 拦，留下半成品
+2. `actool --compile … --platform macosx --minimum-deployment-target 26.0 --app-icon SlideIcon` 编 `.icon` → `Assets.car`。**输出目录必须 `mktemp -d`**：写在「文稿」下会被 BOMStorageCompact 拦，留下半成品
 3. `codesign --force --sign - --timestamp=none`（ad-hoc）+ `codesign --verify --strict`
 4. `hdiutil create -format UDZO -fs HFS+` 组装 dmg（App + `Applications` 软链 + 安装说明），顺手出 `.sha256`
 
@@ -103,11 +106,11 @@
 
 - ad-hoc 签名、无 notarization，所以首次打开要「右键 › 打开」或 `xattr -dr com.apple.quarantine`
 - 非沙盒，文件中转站直接 `moveItem` 到真实路径；沙盒下这条路走不通
-- 分发只在 GitHub Releases，`Sidle-<版本>-arm64.dmg` + `.sha256`
+- 分发只在 GitHub Releases，`Slide-<版本>-arm64.dmg` + `.sha256`
 
 ## 13. 技术债与后续
 
-- **bundle id 仍是 `com.hushixiong.Orbit`**、偏好键仍是 `orbit.*`：改名要迁移偏好与 `~/Sidle 收藏/` 的引用，还没做
+- **偏好键仍叫 `orbit.*`**（bundle id 已在 0.2.1 换成 `com.hushixiong.Slide`）：键名保留是为了迁移时不用改名，不再对用户可见
 - **测试只覆盖纯函数**：交互路径（拖拽、搜索键盘、切页）仍靠 `ORBIT_*` 环境变量钩子手工验，没有自动化
 - **搜索依赖 `CGEventTap`**：没权限时靠药丸提示引导授权，但没有「纯原生键盘」降级路径——`NSApp.activate` 那条路能不能收到字符尚未验证
 - **`RingController` 仍 2.1k 行**：拖放、右键、搜索已拆出，剩下的贴边轮询与滚动物理还值得再分一层

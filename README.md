@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/icon.png" alt="Sidle" width="132" height="132" />
+<img src="docs/icon.png" alt="Slide" width="132" height="132" />
 
-# Sidle
+# Slide
 
 **贴边拨盘启动器 · 12,000 行纯原生 SwiftUI · 零第三方依赖**
 
@@ -12,7 +12,7 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 
 </div>
 
-> 🧊 **Sidle 免费且完整**：没有广告、没有内购、不锁任何功能、不做任何上报。
+> 🧊 **Slide 免费且完整**：没有广告、没有内购、不锁任何功能、不做任何上报。
 > 唯一的联网动作是你主动点「检测更新」时向 GitHub 取一次最新 tag；不点就不联网。
 
 ## 特性
@@ -23,11 +23,11 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 
 **横扫切页** — 触控板横向滑动或按住 ⌥ 滚轮换页，带横向阈值，纵向滚动里的手抖不会误切。
 
-**三种入口** — 贴边、⌥ 空格、菜单栏图标（左键呼出 / 右键菜单）。热键走 Carbon `RegisterEventHotKey`，不需要辅助功能授权。另有 `sidle://`，可从快捷指令 / Raycast / Alfred 触发。
+**三种入口** — 贴边、⌥ 空格、菜单栏图标（左键呼出 / 右键菜单）。热键走 Carbon `RegisterEventHotKey`，不需要辅助功能授权。另有 `slide://`（旧的 `sidle://` 仍兼容），可从快捷指令 / Raycast / Alfred 触发。
 
 **盘内搜索** — 每页第一颗是搜索药丸，点开即变成输入框：一次搜全部 App + 全部收藏文件，App 在前、文件在后，组内按名字排。输入由药丸里真正的 `NSTextField` 接管，输入法的组合与候选完整保留。
 
-**文件中转站** — 拖进拨盘即**移动**到 `~/Sidle 收藏/`（不按页套 UUID 子目录），拖出即移动到落点，拖空原地回来；同名自动加序号，不覆盖。
+**文件中转站** — 拖进拨盘即**移动**到 `~/Slide 收藏/`（不按页套 UUID 子目录），拖出即移动到落点，拖空原地回来；同名自动加序号，不覆盖。
 
 **七套拨盘主题** — 原生之外还有霓虹、樱花、春节·烟花、春节·剪纸、马卡龙、星空六套：各自的强调色、盘底色调与逐帧光效（烟花、窗花、泡泡、星点与流星）。马卡龙是唯一的浅底盘，图标不跟随深色模式压暗。
 
@@ -37,7 +37,7 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 
 ## 下载
 
-到 [Releases](https://github.com/liaooabc/Sidle/releases/latest) 下载 `Sidle-<版本>-arm64.dmg`，打开后把 App 拖进「应用程序」。
+到 [Releases](https://github.com/liaooabc/Sidle/releases/latest) 下载 `Slide-<版本>-arm64.dmg`，打开后把 App 拖进「应用程序」。
 
 首次打开请**右键 › 打开**（没有开发者签名，双击会被系统拦）。
 
@@ -72,7 +72,7 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 
 ### 文件与文件夹
 
-- 中转站：从任何地方拖进拨盘，**真移动**到 `~/Sidle 收藏/`（访达里只进一层），收成药丸；再按住拖出到桌面 / 访达，也是真移动到落点，拖空 / 取消则原地回来。不拖也行——设置面板里有「添加文件 / 添加文件夹」
+- 中转站：从任何地方拖进拨盘，**真移动**到 `~/Slide 收藏/`（访达里只进一层），收成药丸；再按住拖出到桌面 / 访达，也是真移动到落点，拖空 / 取消则原地回来。不拖也行——设置面板里有「添加文件 / 添加文件夹」
 - 混合收纳页：文件夹在上、文件在下，点文件夹药丸钻进去浏览，点「返回收藏页」回顶层；子目录从你点的那颗药丸原位展开
 - 纯文件夹页顶层有「添加文件夹 / 新建文件夹」，目录内也能新建子文件夹；右键顶层文件夹可「移出收纳盘 / 在访达中显示」（只取消收录，不删磁盘文件）
 - 文件落进拨盘时播一声确认音（跟随音效开关与音量）
@@ -81,47 +81,50 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 ### 自定义、备份与外部调用
 
 - 设置里可改：吸附位置（左右各上中下）、尺寸、触发停留、圆盘背景（透明 / 刻度玻璃 / 整盘磨砂）、拨盘主题、页面配色（可逐页自定义）、动效样式（流光 / 呼吸）、滚动音效与音量音色、开机启动、常驻显示
-- 设置 › 关于 可导出 / 导入配置备份（`.sidleconfig`）：页面收藏、改名、使用记录和全部偏好打成一份 JSON（`format: "SidleConfig"`, `version: 1`），重装或换机后导入即可恢复；`~/Sidle 收藏/` 里的实际文件另行保留，不进备份包
-- URL scheme `sidle://`：`sidle://open` 呼出拨盘；`sidle://page/<页 id 或页名>` 打开指定页；`sidle://launch/<bundleID 或 App 名>` 直接启动 App。中文参数需百分号编码（如 `sidle://page/%E6%9C%80%E8%BF%91%E4%BD%BF%E7%94%A8`）
+- 设置 › 关于 可导出 / 导入配置备份（`.sidleconfig`）：页面收藏、改名、使用记录和全部偏好打成一份 JSON（`format: "SlideConfig"`, `version: 1`；导入同时接受旧版的 `SidleConfig`），重装或换机后导入即可恢复；`~/Slide 收藏/` 里的实际文件另行保留，不进备份包
+- URL scheme `slide://`：`slide://open` 呼出拨盘；`slide://page/<页 id 或页名>` 打开指定页；`slide://launch/<bundleID 或 App 名>` 直接启动 App。中文参数需百分号编码（如 `slide://page/%E6%9C%80%E8%BF%91%E4%BD%BF%E7%94%A8`）；旧前缀 `sidle://` 同样生效
 
 ## 兼容性
 
 - macOS 14.0 及以上可运行；macOS 26.0 及以上才是原生 Liquid Glass，14–25 回退到系统材质
 - 仅 Apple Silicon（构建为 arm64 thin binary）
 - 已知限制：不是 App Store 分发，也没有开发者证书，首次打开需手动放行；不做沙盒，文件中转站直接操作真实路径
-- 盘内搜索依赖键盘事件捕获，需要「辅助功能」权限：未授权时搜索药丸会显示提示和「去开启」按钮，授权后切回 Sidle 自动生效
+- 盘内搜索依赖键盘事件捕获，需要「辅助功能」权限：未授权时搜索药丸会显示提示和「去开启」按钮，授权后切回 Slide 自动生效
+
+**从 Sidle 升级**（v0.2.1 起改名 Slide）：bundle id 由 `com.hushixiong.Orbit` 改为 `com.hushixiong.Slide`。首次启动会把旧的 `orbit.*` 偏好、`~/Sidle 收藏/`（复制一份到 `~/Slide 收藏/`，旧目录留底）以及药丸改名表自动迁过来；旧的 `sidle://` 链接、旧版 `.sidleconfig` 备份继续可用。因为 bundle id 变了，辅助功能权限和登录时启动需要重新设置一次。
 
 ## 工程
 
 | 文件 | 行数 | 职责 |
 | --- | ---: | --- |
-| `Sources/RingView.swift` | 2,618 | 拨盘与药丸的视图层、布局、动画、七套拨盘主题 |
-| `Sources/Settings.swift` | 2,449 | 设置窗口与三个页签、偏好读写、胶囊控件、主题定义、关于页 |
-| `Sources/RingController.swift` | 2,136 | 拨盘状态机：贴边轮询、面板生命周期、滚动物理、启动与切页 |
+| `Sources/RingView.swift` | 2,639 | 拨盘与药丸的视图层、布局、动画、七套拨盘主题 |
+| `Sources/Settings.swift` | 2,406 | 设置窗口与三个页签、偏好读写、胶囊控件、主题定义、关于页 |
+| `Sources/RingController.swift` | 2,140 | 拨盘状态机：贴边轮询、面板生命周期、滚动物理、启动与切页 |
 | `Sources/Panels.swift` | 909 | 页模型、自动页（全部 / 最近 / 常用）、收藏目录、文件收纳 |
-| `Sources/DropCoordinator.swift` | 787 | 拖入 / 拖出判定、落点模式与落点指示 |
+| `Sources/DropCoordinator.swift` | 827 | 拖入 / 拖出判定、落点模式与落点指示 |
 | `Sources/Geometry.swift` | 590 | 吸附锚点、拨盘几何、滚动物理内核、应用扫描与图标 |
-| `Sources/App.swift` | 433 | 入口、菜单栏项、关于 / 更新检查、URL scheme 路由 |
+| `Sources/App.swift` | 438 | 入口、菜单栏项、关于 / 更新检查、URL scheme 路由 |
 | `Sources/NativeGlass.swift` | 406 | `NSGlassEffectView` 私有 variant 封装与材质回退 |
+| `Sources/SearchCoordinator.swift` | 402 | 搜索态：键盘捕获、输入框、结果投影 |
 | `Sources/PanelViews.swift` | 377 | 拨盘面板、宿主视图与拖出依赖 |
-| `Sources/SearchCoordinator.swift` | 375 | 搜索态：键盘捕获、输入框、结果投影 |
 | `Sources/Onboarding.swift` | 371 | 首次引导与「使用指南」窗口（四页） |
 | `Sources/ItemActions.swift` | 209 | 药丸右键菜单、双击改名 |
-| `Sources/ConfigTransfer.swift` | 197 | `.sidleconfig` 导出 / 导入与校验 |
+| `Sources/ConfigTransfer.swift` | 198 | `.sidleconfig` 导出 / 导入与校验 |
 | `Sources/HotKeyManager.swift` | 107 | Carbon 全局热键 |
+| `Sources/Migration.swift` | 94 | Sidle → Slide 一次性迁移：偏好、收藏目录、改名表 |
 | `Sources/Localization.swift` | 28 | `L()` 文案查表与语言判定 |
-| 合计 | **11,992** | 单模块，无 SPM 依赖，无第三方库 |
+| 合计 | **12,141** | 单模块，无 SPM 依赖，无第三方库 |
 
-另有 `Tests/main.swift`（80 条纯函数断言）与 `tools/check_localization.py`（构建时检查缺译），不编进 App。
+另有 `Tests/main.swift`（114 条纯函数断言）与 `tools/check_localization.py`（构建时检查缺译），不编进 App。
 
 构建链路：`swiftc` 单次编译（`-O -whole-module-optimization`）→ `actool` 把 `Resources/SidleIcon.icon` 编成 `Assets.car`（Aqua / DarkAqua / Tinted 三套）→ ad-hoc 签名 → `hdiutil` 打 UDZO dmg。细节与时序坑记在 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 
 ## 自己编译
 
 ```bash
-./build.sh              # 编译到 build/Sidle.app 并装进 /Applications（后台静默重启）
+./build.sh              # 编译到 build/Slide.app 并装进 /Applications（后台静默重启）
 ./build.sh --no-install # 只编译
-./package.sh            # 出 dist/Sidle-<版本>-arm64.dmg 及同名 .sha256
+./package.sh            # 出 dist/Slide-<版本>-arm64.dmg 及同名 .sha256
 ```
 
 需要 Xcode（`actool` 用于编译 macOS 26 图标格式），不需要 SPM 解析、不需要网络。
@@ -136,9 +139,9 @@ macOS 26 Liquid Glass · Apple 芯片 · 免费 · 无广告 · 不采集数据
 
 见 [CHANGELOG.md](CHANGELOG.md)。
 
-## 支持 Sidle
+## 支持 Slide
 
-Sidle 完全免费，不锁任何功能。如果它帮你省了时间，欢迎扫码请我喝杯咖啡，金额随意 —— 你的支持让我继续打磨。
+Slide 完全免费，不锁任何功能。如果它帮你省了时间，欢迎扫码请我喝杯咖啡，金额随意 —— 你的支持让我继续打磨。
 
 微信　|　支付宝
 :---: | :---:
@@ -157,19 +160,19 @@ Sidle 完全免费，不锁任何功能。如果它帮你省了时间，欢迎�
 
 > 🚫 **官方版本只有一个出口**：GitHub 上 [@liaooabc](https://github.com/liaooabc) 的 [Releases](https://github.com/liaooabc/Sidle/releases)，永久免费。
 >
-> 如果你遇到的「Sidle」要求付费、输入卡密、开通会员，或夹带广告与捆绑安装，那一定不是官方版本。本项目**从未、也不会**加入付费解锁、卡密、广告或任何形式的内购——它的全部功能本来就是开着的。
+> 如果你遇到的「Slide」要求付费、输入卡密、开通会员，或夹带广告与捆绑安装，那一定不是官方版本。本项目**从未、也不会**加入付费解锁、卡密、广告或任何形式的内购——它的全部功能本来就是开着的。
 >
 > 第三方修改版与作者无关，代码改动不透明、安全性无法验证，请勿下载、勿付费；已经装上的建议卸载，改用官方 Release 包。
 
 ## English
 
-Sidle is a free, native app launcher for Apple silicon Macs. Push the pointer to the edge of the screen, wait a beat, and a radial dial slides out; scroll to pick an app, swipe sideways to change pages.
+Slide is a free, native app launcher for Apple silicon Macs. Push the pointer to the edge of the screen, wait a beat, and a radial dial slides out; scroll to pick an app, swipe sideways to change pages.
 
 - Edge trigger with configurable dwell, global hotkey (⌥ Space), menu bar item, and a `sidle://` URL scheme
 - 1:1 scroll physics, trackpad swipe for pages, in-dial search with full IME (Chinese input method) support
-- Drop files or folders into the dial to stage them in `~/Sidle 收藏/`, drag them out to move them elsewhere
+- Drop files or folders into the dial to stage them in `~/Slide 收藏/`, drag them out to move them elsewhere
 - Pure SwiftUI + AppKit, no third-party dependencies; macOS 26 Liquid Glass with a fallback for macOS 14–25
 - No ads, no telemetry, no background network access — the only request is a manual "Check for Updates"
 - License: PolyForm Noncommercial 1.0.0 (free for personal use; commercial use requires a license)
 
-Download the latest `Sidle-<version>-arm64.dmg` from [Releases](https://github.com/liaooabc/Sidle/releases/latest). Right-click › Open on first launch (unsigned build).
+Download the latest `Slide-<version>-arm64.dmg` from [Releases](https://github.com/liaooabc/Sidle/releases/latest). Right-click › Open on first launch (unsigned build).
