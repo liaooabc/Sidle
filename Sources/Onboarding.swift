@@ -24,7 +24,7 @@ private struct OnboardingPage: Identifiable {
 
 private let onboardingPages: [OnboardingPage] = [
     .init(kicker: L("欢迎"), title: L("把常用的，放在手边"),
-          body: L("Sidle 贴着屏幕边缘待命。一个热键或一次悬停，常用的 app、文件和文件夹就沿边展开。"),
+          body: L("Slide 贴着屏幕边缘待命。一个热键或一次悬停，常用的 app、文件和文件夹就沿边展开。"),
           art: .welcome),
     .init(kicker: L("呼出与切页"), title: L("一键呼出，滚动切换"),
           body: L("按 ⌥空格 呼出拨盘，滚轮沿边滑动挑 app，点一下启动。左右滑动还能翻到下一页。"),

@@ -1983,7 +1983,7 @@ final class RingController {
 
         let alert = NSAlert()
         alert.messageText = L("新建文件夹")
-        alert.informativeText = atTop ? L("建立在这个收纳盘的专属目录里（~/Sidle 收藏）") : String(format: L("建立在 %@"), parent.lastPathComponent)
+        alert.informativeText = atTop ? L("建立在这个收纳盘的专属目录里（~/Slide 收藏）") : String(format: L("建立在 %@"), parent.lastPathComponent)
         alert.addButton(withTitle: L("创建"))
         alert.addButton(withTitle: L("取消"))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
@@ -2053,7 +2053,7 @@ final class RingController {
 
         let alert = NSAlert()
         alert.messageText = L("新建文件")
-        alert.informativeText = L("建立在这个收纳盘的专属目录里（~/Sidle 收藏）")
+        alert.informativeText = L("建立在这个收纳盘的专属目录里（~/Slide 收藏）")
         alert.addButton(withTitle: L("创建"))
         alert.addButton(withTitle: L("取消"))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))

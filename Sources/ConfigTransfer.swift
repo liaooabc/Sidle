@@ -53,7 +53,7 @@ enum ConfigTransfer {
             }
         }
         let payload = Payload(
-            format: "SidleConfig",
+            format: "SlideConfig",
             version: 1,
             exportedAt: Date(),
             prefs: prefs,
@@ -67,8 +67,8 @@ enum ConfigTransfer {
         guard let data = try? JSONEncoder().encode(payload) else { return false }
 
         let panel = NSSavePanel()
-        panel.title = L("导出 Sidle 配置")
-        panel.nameFieldStringValue = String(format: L("Sidle 配置备份.%@"), fileExtension)
+        panel.title = L("导出 Slide 配置")
+        panel.nameFieldStringValue = String(format: L("Slide 配置备份.%@"), fileExtension)
         panel.allowedContentTypes = [UTType(filenameExtension: fileExtension) ?? .json]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return false }
@@ -85,15 +85,16 @@ enum ConfigTransfer {
     @discardableResult
     static func importConfig(into controller: RingController) -> Bool {
         let panel = NSOpenPanel()
-        panel.title = L("导入 Sidle 配置")
+        panel.title = L("导入 Slide 配置")
         panel.allowedContentTypes = [UTType(filenameExtension: fileExtension) ?? .json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return false }
         guard let data = try? Data(contentsOf: url),
               let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              payload.format == "SidleConfig", payload.version == 1 else {
-            showAlert(title: L("导入失败"), message: L("这个文件不是有效的 Sidle 配置备份。"))
+              (payload.format == "SlideConfig" || payload.format == "SidleConfig"),
+              payload.version == 1 else {
+            showAlert(title: L("导入失败"), message: L("这个文件不是有效的 Slide 配置备份。"))
             return false
         }
 

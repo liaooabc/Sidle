@@ -85,8 +85,12 @@ expect("sidle://launch/bundleID → .launch", SidleCommand.parse(URL(string: "si
 expect("三斜杠 launch 同解", SidleCommand.parse(URL(string: "sidle:///launch/com.apple.Safari")!) == .launch("com.apple.Safari"))
 expect("app 动词别名 → .launch", SidleCommand.parse(URL(string: "sidle://app/com.apple.Safari")!) == .launch("com.apple.Safari"))
 expect("动词大小写不敏感", SidleCommand.parse(URL(string: "sidle://LAUNCH/x")!) == .launch("x"))
+// 改名后 slide:// 是新 scheme，旧 sidle:// 保持兼容。
+expect("slide:// 裸 → reveal", SidleCommand.parse(URL(string: "slide://")!) == .reveal)
+expect("slide://launch → .launch", SidleCommand.parse(URL(string: "slide://launch/com.apple.Safari")!) == .launch("com.apple.Safari"))
+expect("slide://page → .page", SidleCommand.parse(URL(string: "slide:///page/%E5%8A%9E%E5%85%AC")!) == .page("办公"))
 // 防乱七八糟的 URL 被当成命令误触发。
-expect("非 sidle scheme → nil", SidleCommand.parse(URL(string: "https://example.com")!) == nil)
+expect("非 sidle/slide scheme → nil", SidleCommand.parse(URL(string: "https://example.com")!) == nil)
 expect("未知动词 → nil", SidleCommand.parse(URL(string: "sidle://frobnicate/x")!) == nil)
 
 // MARK: - 拖拽落点纯函数（Tier 2④ 前置安全网）
@@ -227,6 +231,21 @@ expect("60Hz 基准等于原系数", abs(Wheel.ease(0.4, dt: frame) - 0.4) < 1e-
 expect("两帧按平方收敛", abs(Wheel.ease(0.4, dt: frame * 2) - 0.64) < 1e-9)
 expect("极小 dt 夹到 0.25 帧", abs(Wheel.ease(0.4, dt: 0.0001) - (1 - pow(0.6, 0.25))) < 1e-9)
 expect("超大 dt 夹到 8 帧", abs(Wheel.ease(0.4, dt: 5) - (1 - pow(0.6, 8))) < 1e-9)
+
+// MARK: - Sidle → Slide 迁移
+
+section("Migration（改名迁移）")
+
+expect("旧目录名常量", Migration.legacyShelfName == "Sidle 收藏")
+expect("新目录名常量", Migration.shelfName == "Slide 收藏")
+expect("旧 bundle id 常量", Migration.legacyBundleID == "com.hushixiong.Orbit")
+// 防存档路径只换了一半：整段绝对路径里的目录名必须完整替换。
+let oldJSON = #"[{"filePaths":["/Users/x/Sidle 收藏/a.png"],"folderPaths":["/Users/x/Sidle 收藏/sub"]}]"#
+let newJSON = Migration.rewriteShelfPath(oldJSON)
+expect("存档旧目录全部换新", !newJSON.contains("Sidle 收藏"))
+expect("存档新目录正确", newJSON.contains("/Users/x/Slide 收藏/a.png")
+       && newJSON.contains("/Users/x/Slide 收藏/sub"))
+expect("无旧目录名时原样返回", Migration.rewriteShelfPath("{\"a\":1}") == "{\"a\":1}")
 
 // MARK: - 汇总
 

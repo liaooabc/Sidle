@@ -1,4 +1,4 @@
-/* Sidle 英文文案：key = 中文原文（中文界面直接显示 key，不走查表）。
+/* Slide 英文文案：key = 中文原文（中文界面直接显示 key，不走查表）。
    每段注释对应一个源文件，后续批次往各自段落追加即可。 */
 
 /* App.swift — 菜单栏 / 主菜单 / 检测更新 */
@@ -26,19 +26,19 @@
 "打开发布页" = "Open Releases Page";
 
 /* ConfigTransfer.swift — 配置导入导出 */
-"导出 Sidle 配置" = "Export Sidle Configuration";
-"Sidle 配置备份.%@" = "Sidle Backup.%@";
+"导出 Slide 配置" = "Export Slide Configuration";
+"Slide 配置备份.%@" = "Slide Backup.%@";
 "导出失败" = "Export Failed";
-"导入 Sidle 配置" = "Import Sidle Configuration";
+"导入 Slide 配置" = "Import Slide Configuration";
 "导入失败" = "Import Failed";
-"这个文件不是有效的 Sidle 配置备份。" = "This is not a valid Sidle configuration backup.";
+"这个文件不是有效的 Slide 配置备份。" = "This is not a valid Slide configuration backup.";
 "导入成功" = "Import Successful";
 "页面收藏、使用记录和偏好已恢复。" = "Pages, recents, and preferences have been restored.";
 
 /* Onboarding.swift — 首次引导 / 使用指南 */
 "欢迎" = "Welcome";
 "把常用的，放在手边" = "Your favorites, within reach";
-"Sidle 贴着屏幕边缘待命。一个热键或一次悬停，常用的 app、文件和文件夹就沿边展开。" = "Sidle waits at the edge of your screen. A hotkey or a hover reveals your apps, files, and folders.";
+"Slide 贴着屏幕边缘待命。一个热键或一次悬停，常用的 app、文件和文件夹就沿边展开。" = "Slide waits at the edge of your screen. A hotkey or a hover reveals your apps, files, and folders.";
 "呼出与切页" = "Open & Switch Pages";
 "一键呼出，滚动切换" = "One key to open, scroll to switch";
 "按 ⌥空格 呼出拨盘，滚轮沿边滑动挑 app，点一下启动。左右滑动还能翻到下一页。" = "Press ⌥Space to open the dial, scroll along the edge to pick an app, and click to launch. Swipe sideways to switch pages.";
@@ -67,8 +67,8 @@
 "%d 个文件夹 · %d 个文件" = "%d folders · %d files";
 "GitHub 反馈" = "GitHub Feedback";
 "PolyForm Noncommercial 1.0.0 · 个人使用免费，商业使用需授权 · © 2026 小夭" = "PolyForm Noncommercial 1.0.0 · Free for personal use, commercial license required · © 2026 Xiaoyao";
-"Sidle 反馈" = "Sidle Feedback";
-"Sidle 设置" = "Sidle Settings";
+"Slide 反馈" = "Slide Feedback";
+"Slide 设置" = "Slide Settings";
 "中" = "Medium";
 "乒乓" = "Ping";
 "从本页移除" = "Remove from Page";
@@ -100,7 +100,7 @@
 "屏 幕" = "SCREEN";
 "已收录应用" = "Apps Collected";
 "常用页" = "Frequent";
-"建立在这个收纳盘的专属目录里（~/Sidle 收藏）" = "Created in this page's dedicated folder (~/Sidle 收藏)";
+"建立在这个收纳盘的专属目录里（~/Slide 收藏）" = "Created in this page's dedicated folder (~/Slide 收藏)";
 "开机启动" = "Launch at Login";
 "微信或支付宝扫码，金额随意。感谢你的支持！" = "Scan with WeChat or Alipay; any amount. Thanks for your support!";
 "慢" = "Slow";
@@ -149,7 +149,7 @@
 "还没有面板。点「新建页」开始搭一页。" = "No pages yet. Click New Page to start building one.";
 "这一页按启动次数自动排序，用得多就排在前面，不能编辑。" = "Sorted automatically by launch count, most used first. Cannot be edited.";
 "这一页是一个收纳盘：顶层列出你添加的文件夹，点一个进入浏览它的文件和子文件夹。把文件拖到拨盘上会自动弹出这页，松在某个文件夹上就把文件存进去（按住 Option 为移动）。文件夹内容每次展开都会重新读取。" = "This page is a shelf: folders you add are listed at the top; click one to browse its files and subfolders. Dropping a file on the dial reveals this page — release it on a folder to file it there (hold Option to move). Folder contents are re-read each time.";
-"这一页是混合收纳盘：文件夹在上、文件在下。只需一个「添加文件」入口——文件或文件夹都能加入，也会真移动到专属目录（~/Sidle 收藏/），药丸指向新位置；文件夹往上排，文件往下排。拖进来会自动分辨类型。点药丸用默认程序打开，右键可移出收藏。" = "This page is a mixed shelf: folders first, files below. A single Add File entry accepts both files and folders, moves them into the dedicated folder (~/Sidle 收藏/), and repoints the chip. Drag in to detect the type automatically. Click a chip to open it with the default app; right-click to remove it.";
+"这一页是混合收纳盘：文件夹在上、文件在下。只需一个「添加文件」入口——文件或文件夹都能加入，也会真移动到专属目录（~/Slide 收藏/），药丸指向新位置；文件夹往上排，文件往下排。拖进来会自动分辨类型。点药丸用默认程序打开，右键可移出收藏。" = "This page is a mixed shelf: folders first, files below. A single Add File entry accepts both files and folders, moves them into the dedicated folder (~/Slide 收藏/), and repoints the chip. Drag in to detect the type automatically. Click a chip to open it with the default app; right-click to remove it.";
 "这一页自动收录全部应用，不能编辑。想自己排就新建一个页面。" = "Automatically collects all apps. Cannot be edited. Create a custom page to arrange them yourself.";
 "这一页自动收录最近使用的应用，按启动时间排序，不能编辑。想固定顺序就用自定义页。" = "Automatically collects recently used apps by launch time. Cannot be edited. Use a custom page to fix the order.";
 "选一个或多个文件夹加入这个收纳盘" = "Choose one or more folders to add to this shelf";

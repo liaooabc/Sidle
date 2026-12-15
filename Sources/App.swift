@@ -11,7 +11,8 @@ enum SidleCommand: Equatable {
     /// host + path 逐段百分号解码（中文页名 / App 名）；裸 sidle:// 当呼出。
     /// 非 sidle scheme / 未知动词返回 nil（不派发）。
     static func parse(_ url: URL) -> SidleCommand? {
-        guard url.scheme?.lowercased() == "sidle",
+        // 改名后同时认 slide:// 与旧的 sidle://，老链接不断。
+        guard let scheme = url.scheme?.lowercased(), scheme == "slide" || scheme == "sidle",
               let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { return nil }
 
@@ -43,6 +44,10 @@ enum OrbitApp {
     private static var delegate: AppDelegate?
 
     static func main() {
+        // Sidle → Slide 一次性迁移：必须在 AppDelegate（及其属性 RingController/PanelStore）
+        // 创建之前跑完，否则那些 store 会从新 plist 读到空数据。
+        Migration.runIfNeeded()
+
         let app = NSApplication.shared
         let delegate = AppDelegate()
         Self.delegate = delegate
@@ -67,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.hushixiong.Orbit"
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.hushixiong.Slide"
         if NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).count > 1 {
             NSApp.terminate(nil)
             return
@@ -192,7 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
             button.image = makeMenuBarIcon(anchor: controller.anchor)
-            button.setAccessibilityLabel("Sidle")
+            button.setAccessibilityLabel("Slide")
             // 左右键都走 button 的 action，自己在 statusItemClicked 里分流：
             // 左键 toggle 面板，右键弹菜单。不能给 item.menu 赋值——那会让左键被系统拿去弹菜单。
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -319,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let main = NSMenu()
 
         let appItem = NSMenuItem()
-        let appMenu = NSMenu(title: "Sidle")
+        let appMenu = NSMenu(title: "Slide")
         appMenu.addItem(withTitle: L("关于"),
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
                         keyEquivalent: "")

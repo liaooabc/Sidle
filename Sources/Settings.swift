@@ -788,7 +788,7 @@ struct SettingsView: View {
         guard let panel = currentPanel, panel.isFilePage else { return }
         let alert = NSAlert()
         alert.messageText = L("新建文件")
-        alert.informativeText = L("建立在这个收纳盘的专属目录里（~/Sidle 收藏）")
+        alert.informativeText = L("建立在这个收纳盘的专属目录里（~/Slide 收藏）")
         alert.addButton(withTitle: L("创建"))
         alert.addButton(withTitle: L("取消"))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
@@ -1680,7 +1680,7 @@ struct SettingsView: View {
                     .buttonStyle(CapsuleButtonStyle())
                 }
 
-                captionText(L("这一页是混合收纳盘：文件夹在上、文件在下。只需一个「添加文件」入口——文件或文件夹都能加入，也会真移动到专属目录（~/Sidle 收藏/），药丸指向新位置；文件夹往上排，文件往下排。拖进来会自动分辨类型。点药丸用默认程序打开，右键可移出收藏。"))
+                captionText(L("这一页是混合收纳盘：文件夹在上、文件在下。只需一个「添加文件」入口——文件或文件夹都能加入，也会真移动到专属目录（~/Slide 收藏/），药丸指向新位置；文件夹往上排，文件往下排。拖进来会自动分辨类型。点药丸用默认程序打开，右键可移出收藏。"))
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -2002,7 +2002,7 @@ struct SettingsView: View {
                 HStack(spacing: 14) {
                     appBadge(size: 52)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Sidle")
+                        Text("Slide")
                             .font(.system(size: 17, weight: .semibold))
                         Text(L("贴边拨盘启动器"))
                             .font(.system(size: 12))
@@ -2053,7 +2053,7 @@ struct SettingsView: View {
 
     /// 邮件反馈：拉起系统邮件 App，收件人和主题都填好，用户补正文即可。
     private func openFeedbackMail() {
-        let subject = L("Sidle 反馈").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "Sidle"
+        let subject = L("Slide 反馈").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "Slide"
         guard let url = URL(string: "mailto:195864606@qq.com?subject=\(subject)") else { return }
         NSWorkspace.shared.open(url)
     }
@@ -2339,7 +2339,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // 实际内容高度给足，打开即铺平、不用滚动。
         hosting.sizingOptions = []
         let window = NSWindow(contentViewController: hosting)
-        window.title = L("Sidle 设置")
+        window.title = L("Slide 设置")
         // 补齐交通灯三键：红关闭 / 黄最小化 / 绿缩放。原来只开了 .closable，
         // 所以没有最小化和最大化按钮。
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]

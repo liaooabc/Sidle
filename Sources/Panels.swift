@@ -65,7 +65,7 @@ struct OrbitPanel: Codable, Identifiable, Equatable {
 /// 参数保留是为了兼容调用点，语义上已忽略。
 func sidleShelfDirectory(for panelID: String) -> URL {
     let dir = URL(fileURLWithPath: NSHomeDirectory())
-        .appendingPathComponent("Sidle 收藏", isDirectory: true)
+        .appendingPathComponent("Slide 收藏", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
 }

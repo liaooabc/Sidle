@@ -1,5 +1,5 @@
 #!/bin/bash
-# 编译 Sidle.app 并同步安装到 /Applications，后台静默重启（不会弹窗、不抢焦点）。
+# 编译 Slide.app 并同步安装到 /Applications，后台静默重启（不会弹窗、不抢焦点）。
 # 用法：./build.sh            编译 + 安装 + 重启
 #       ./build.sh --no-install  只编译到 build/
 #       ./build.sh --test        先跑纯函数测试，失败即中止（可与 --no-install 组合）
@@ -10,7 +10,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 BUILD="$ROOT/build"
-APP="$BUILD/Sidle.app"
+APP="$BUILD/Slide.app"
 SDK="$(xcrun --show-sdk-path)"
 TARGET_MIN="14.0"
 
@@ -27,9 +27,9 @@ swiftc -swift-version 5 -O -whole-module-optimization \
   -target "arm64-apple-macos$TARGET_MIN" -sdk "$SDK" \
   -module-name Orbit \
   "$ROOT"/Sources/*.swift \
-  -o "$BUILD/Sidle.new"
+  -o "$BUILD/Slide.new"
 
-mv -f "$BUILD/Sidle.new" "$APP/Contents/MacOS/Sidle"
+mv -f "$BUILD/Slide.new" "$APP/Contents/MacOS/Slide"
 cp "$ROOT/Info.plist" "$APP/Contents/Info.plist"
 
 # en.lproj 放 Localizable.strings：L() 查不到时原样返回中文 key，
@@ -65,10 +65,10 @@ rm -f "$APP/Contents/Resources/Sidle.icns" \
 cp "$ROOT/Resources/QR-WeChat.png" "$ROOT/Resources/QR-Alipay.png" "$APP/Contents/Resources/"
 rm -f "$APP/Contents/Resources/WeChatPay.jpg" "$APP/Contents/Resources/WeChatPay-round.png"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
-chmod +x "$APP/Contents/MacOS/Sidle"
+chmod +x "$APP/Contents/MacOS/Slide"
 
 # 清掉上次中断留下的签名临时文件，否则 codesign 会报 "code object is not signed at all"
-rm -f "$APP/Contents/.BC."* "$APP/Contents/MacOS/.BC."* "$APP/Contents/MacOS/Sidle.cstemp" 2>/dev/null || true
+rm -f "$APP/Contents/.BC."* "$APP/Contents/MacOS/.BC."* "$APP/Contents/MacOS/Slide.cstemp" 2>/dev/null || true
 
 echo "==> Signing ad-hoc"
 codesign --force --sign - --timestamp=none "$APP"
@@ -78,12 +78,13 @@ codesign --verify --strict "$APP" && echo "==> Signature OK"
 echo "==> Built $APP"
 
 if [[ " $* " != *" --no-install "* ]]; then
-  INSTALLED="/Applications/Sidle.app"
+  INSTALLED="/Applications/Slide.app"
   pkill -x Orbit 2>/dev/null || true
+  pkill -x Slide 2>/dev/null || true
   pkill -x Sidle 2>/dev/null || true
   sleep 0.4
   mkdir -p "$INSTALLED/Contents/MacOS" "$INSTALLED/Contents/Resources"
-  cp "$APP/Contents/MacOS/Sidle" "$INSTALLED/Contents/MacOS/Sidle"
+  cp "$APP/Contents/MacOS/Slide" "$INSTALLED/Contents/MacOS/Slide"
   cp "$APP/Contents/Info.plist" "$INSTALLED/Contents/Info.plist"
   cp "$APP/Contents/Resources/Assets.car" "$INSTALLED/Contents/Resources/"
   if [ -f "$APP/Contents/Resources/en.lproj/Localizable.strings" ]; then
@@ -96,10 +97,13 @@ if [[ " $* " != *" --no-install "* ]]; then
         "$INSTALLED/Contents/Resources/SidleDark.icns" "$INSTALLED/Contents/Resources/SidleLight.icns"
   printf 'APPL????' > "$INSTALLED/Contents/PkgInfo"
   rm -f "$INSTALLED/Contents/.BC."* "$INSTALLED/Contents/MacOS/.BC."* \
-        "$INSTALLED/Contents/MacOS/Sidle.cstemp" 2>/dev/null || true
+        "$INSTALLED/Contents/MacOS/Slide.cstemp" 2>/dev/null || true
   codesign --force --sign - --timestamp=none "$INSTALLED"
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$INSTALLED" >/dev/null 2>&1 || true
-  # 旧包和新包是同一个 bundle id，留着会互踢（先启动的那个会把后启动的顶掉），装好新版就清掉。
+  # 旧名字的 app 留着会和新包并列、且 bundle id 相同会互踢。移到废纸篓（可恢复），不直接删。
+  if [ -d "/Applications/Sidle.app" ]; then
+    mv "/Applications/Sidle.app" "$HOME/.Trash/Sidle.app.$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
+  fi
   rm -rf "/Applications/Orbit.app"
   # accessory app，open 只把它放回后台，不会出现窗口或 Dock 图标；
   # 面板仍然靠鼠标贴边触发，不要为了「看一眼」去动指针。
